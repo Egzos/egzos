@@ -6,7 +6,9 @@ the move and the pass, and the uploads' own `person_of` reads the opener the sam
 `agent_copy` is the one reading of "a copy an agent made", from the copy's own `item.copy` entry
 (`copy_entry`); `agent_file` walks a removed item's chain for (a) and (b), `held` answers (c), and
 `deletable` is what a decision that would delete bytes asks, every failure of it reading as held;
-`move` sets a removed file's bytes aside, with their record and `blob.delete`."""
+`move` sets a removed file's bytes aside, with their record and `blob.delete`; and `settle`, after
+the COMMIT, deletes the promoted copy, asking `held` itself so that a failure leaves its record
+not settled, for the pass to ask again."""
 
 from __future__ import annotations
 
@@ -172,3 +174,25 @@ def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
     except Exception as e:
         log.warning("a removal's bytes could not be set aside (%s)", type(e).__name__)
         raise StorageBusy("the bytes could not be set aside") from e
+
+
+def settle(backend: Any, blobs: Any, sha: str) -> None:
+    """After the COMMIT of a removal whose bytes `move` set aside (storage.md §4), in a short block
+    that holds the lock from its re-check through the delete: the copy in the promoted store goes
+    where nothing holds the address now (`held`) and the deleted copy is there, and the record is
+    marked settled whether the copy went or was kept. A record already settled, purged or absent is
+    left as it is. Appends nothing. Any failure, the lock not taken in time, a lookup or the store's
+    delete, is logged by its kind and leaves the record not settled, for the pass: it never reaches
+    the removal, which has committed, nor the work queued after this."""
+    try:
+        with backend.atomic():
+            record = backend.get_deleted(sha)
+            if record is None or record["settled"] or record["purged"]:
+                return
+            gone = not held(backend, sha) and blobs._deleted_has(sha)
+            backend.put_deleted({**record, "settled": True})
+            if gone:
+                blobs._unpromote(sha)  # last: a failure rolls the mark back
+    except Exception as e:
+        kind = e.args[0] if isinstance(e, Unread) else type(e).__name__
+        log.warning("a removal's bytes were not settled (%s); the pass settles them", kind)

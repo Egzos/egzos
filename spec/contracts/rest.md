@@ -372,7 +372,8 @@ row and these bullets:
   its status now: any process that can run the terminal could run `rm`, so a promoted item is
   tombstoned only at the door, where the confirm asks the person. A quarantined item reads as absent,
   as at the door. An agent's kept file it removes sends its bytes to the place for deleted bytes as
-  the door does (`storage.md` §4; not running). **a1p.**
+  the door does (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step
+  has run, as the door's). **a1p.**
 
 ### 4.1 · Success responses (#187)
 

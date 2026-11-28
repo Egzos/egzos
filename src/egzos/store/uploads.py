@@ -33,7 +33,7 @@ from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
 from egzos.store.blobs import BlobStore
-from egzos.store.deleted import deletable, move
+from egzos.store.deleted import deletable, move, settle
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
 
@@ -689,7 +689,8 @@ class Uploads:
         committed before it keeps them (`release`). Promoted bytes are never deleted ([0.3 · 44]),
         but for an agent's kept file no person promoted, whose bytes go to the place for deleted
         bytes in this step (`move`), the item's entry the same either way; a copy there that fails
-        raises `StorageBusy`, and nothing is written. Its upload then frees its slot (`holds`).
+        raises `StorageBusy`, and nothing is written. Its promoted copy goes after the COMMIT
+        (`settle`), which never fails the caller. Its upload then frees its slot (`holds`).
         The confirm a promoted item needs is the caller's; with `unpromoted_only`, a promoted item
         raises `Promoted` under the lock and nothing is written.
         """
@@ -717,9 +718,10 @@ class Uploads:
             entry = self.ledger.append("item.tombstone", actor=token.owner,
                                        principal=token.principal, subject=item.id,
                                        scope=item.scope, **details)
-            if aside:
-                move(self.backend, self.blobs, self.ledger, item=item,
-                     sha=item.content["sha256"], tombstone=entry)
+            at = item.content.get("sha256")
+            if aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
+                              tombstone=entry):  # the promoted copy goes after the COMMIT
+                self.backend.after_commit(lambda: settle(self.backend, self.blobs, at))
         return item
 
     # -- what `GET /v1/pending` lists ------------------------------------------------------------
