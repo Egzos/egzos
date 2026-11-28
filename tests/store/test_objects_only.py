@@ -11,12 +11,14 @@ import hashlib
 import signal
 import subprocess
 import sys
+from functools import reduce
 from pathlib import Path
 
 import opendal
 import pytest
 from opendal.layers import CapabilityOverrideLayer
 
+from egzos._ids import ulid
 from egzos.store.objects import ObjectBlobStore, fs_operator
 
 DATA = b"some bytes"
@@ -121,3 +123,13 @@ def test_it_imports_without_opendal_and_names_the_extra_when_used(monkeypatch, r
     monkeypatch.setitem(sys.modules, "opendal", None)
     with pytest.raises(ImportError, match=r"egzoscore\[objects\]"):
         fs_operator(root)
+
+
+@pytest.mark.parametrize(("off", "by"), [((), "rename"), (("rename",), "copy+delete"),
+                                         (("rename", "copy"), "read+write+delete")])
+def test_settle_moves_a_transfers_copy_the_way_the_service_can(root, off, by):
+    blobs, name = ObjectBlobStore(reduce(_without, off, fs_operator(root))), ulid()
+    assert blobs.settles_by == by
+    blobs.stage_as(name, DATA)
+    blobs.settle(name, SHA)
+    assert blobs._own_names() == [] and blobs.op.read(f"staging/{SHA}") == DATA

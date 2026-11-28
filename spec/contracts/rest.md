@@ -1225,6 +1225,9 @@ storage (v0.7 §S).
      ends without reaching it, that copy alone is deleted, appending nothing of its own, since the
      upload is not discarded, and no bytes at the shared address are touched. A copy a crash leaves
      is deleted by the open-time sweep (`storage.md` §3.6, §4) once no live mark names its transfer.
+     Running on item 2's route, where no mark is set yet: the copy's name is a ULID made after its
+     upload was found live, and an open-time sweep takes it once an upload's hour has passed since,
+     when no step can record it (**a1p**). Not running on the address route, nor the mark's rule.
    - **On success** the bytes are staged as item 2 stages them, the bytes step is spent, and
      `upload.put` (`outcome: staged`) is appended, attributed to the opener. `200` `{"upload",
      "sha256"}` with §3's headers.

@@ -27,3 +27,8 @@ def ulid(ts_ms: int | None = None) -> str:
 
 def is_ulid(value: str) -> bool:
     return len(value) == 26 and all(c in _ALPHABET for c in value)
+
+
+def ulid_ms(value: str) -> int:
+    """The millisecond timestamp a ULID was made with."""
+    return int("".join(f"{_ALPHABET.index(c):05b}" for c in value[:10]), 2)

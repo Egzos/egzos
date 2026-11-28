@@ -10,6 +10,8 @@ import hashlib
 
 import pytest
 
+from egzos._ids import ulid
+
 DATA, OTHER = b"some bytes", b"other bytes"
 SHA, OTHER_SHA = (hashlib.sha256(b).hexdigest() for b in (DATA, OTHER))
 
@@ -95,3 +97,29 @@ def test_the_store_lists_its_staged_addresses_for_the_sweep_alone(blobs):
     blobs.stage(DATA)
     blobs.stage(OTHER)
     assert blobs._staged_names() == sorted([SHA, OTHER_SHA])
+
+
+def test_a_transfers_own_name_is_never_an_address_and_settles_to_one_whole(blobs, staged):
+    """rest.md §4.4 item 2a: bytes staged before the lock sit under a name no address takes, and
+    reach their address whole in the step that records them, or are dropped where it holds them."""
+    name, other = ulid(), ulid()
+    for bad in (SHA, name.lower(), "../" + name, name + "0", name[:25]):
+        with pytest.raises(ValueError):
+            blobs.stage_as(bad, DATA)
+    with pytest.raises(ValueError):
+        blobs.settle(SHA, SHA)
+    with pytest.raises(FileNotFoundError):  # nothing under that name: the step records nothing
+        blobs.settle(name, SHA)
+    blobs.stage_as(name, bytearray(DATA))
+    assert staged(blobs, SHA) is None and blobs._staged_names() == [] and blobs.get(SHA) is None
+    root = getattr(blobs, "root", None)  # a directory: the address gets that very file, renamed
+    inode = root and (root / "staging" / name).stat().st_ino
+    blobs.settle(name, SHA)
+    assert root is None or (root / "staging" / SHA).stat().st_ino == inode
+    blobs.stage_as(other, DATA)
+    blobs.settle(other, SHA)  # bytes already staged there: this copy is dropped
+    assert staged(blobs, SHA) == DATA and blobs._own_names() == [] and blobs.get(SHA) is None
+    with pytest.raises(ValueError):  # a transfer's delete never reaches an address
+        blobs._drop(SHA)
+    assert staged(blobs, SHA) == DATA
+

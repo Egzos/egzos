@@ -13,6 +13,7 @@ check (a3-store charter). Store only renders the `BlobGrant` Trust minted into i
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -45,6 +46,24 @@ class BlobStore:
         sha = self.digest(data)
         (self.root / "staging" / sha).write_bytes(data)
         return sha
+
+    def stage_as(self, name: str, data: bytes | bytearray) -> None:
+        """Write `data` to `staging/<name>`, a transfer's own name that no address takes, before
+        the write lock (rest.md §4.4 item 2a); one cut short leaves a copy its caller deletes."""
+        _check_own(name)
+        (self.root / "staging" / name).write_bytes(data)
+
+    def settle(self, name: str, sha: str) -> None:
+        """Move `staging/<name>` to its address `staging/<sha>` by a rename, so no reader and no
+        `promote` sees it part-written, or delete it where bytes are staged there. A missing copy
+        raises, and the step records nothing."""
+        _check_own(name)
+        _check(sha)
+        src, dst = self.root / "staging" / name, self.root / "staging" / sha
+        if dst.exists():
+            src.unlink()
+        else:
+            os.replace(src, dst)
 
     def promote(self, sha: str) -> bool:
         """approve → the staged bytes are copied to the real store (v0.3 §5), and the staged copy
@@ -95,6 +114,15 @@ class BlobStore:
         own listing, no `BlobStore` method and no reader's."""
         return sorted(p.name for p in (self.root / "staging").iterdir() if _is_digest(p.name))
 
+    def _drop(self, name: str) -> None:
+        """Delete a transfer's own copy now, if there is one; never an address."""
+        _check_own(name)
+        (self.root / "staging" / name).unlink(missing_ok=True)
+
+    def _own_names(self) -> list[str]:
+        """Every transfer's own name in staging, for the open-time sweep alone."""
+        return sorted(p.name for p in (self.root / "staging").iterdir() if _is_own(p.name))
+
 
 #: rest.md §6: a grant's fields in its URL's query, in this order; `sha256` is the path's.
 GRANT_QUERY = ("item", "token", "expires_at", "sig")
@@ -130,3 +158,17 @@ def _is_digest(sha: object) -> bool:
 def _check(sha: object) -> None:
     if not _is_digest(sha):
         raise ValueError("not a sha256 digest")
+
+
+#: A transfer's own name in staging: a ULID, Crockford base32 in capitals, which no lowercase hex
+#: digest can be, so no address takes it (rest.md §4.4 item 2a).
+_OWN = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+
+
+def _is_own(name: object) -> bool:
+    return isinstance(name, str) and _OWN.fullmatch(name) is not None
+
+
+def _check_own(name: object) -> None:
+    if not _is_own(name):
+        raise ValueError("not a transfer's own name")
