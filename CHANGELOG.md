@@ -24,16 +24,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outside the container, each part under the container's write lock, saying what it made and how
   long it held; run again it changes nothing, and it refuses where another role would hold anything
   on them. `downgrade_schema` takes them away until the first record or an agent's kept file. A new
-  schema, and every sqlite open, has them already. Nothing reads them yet.
+  schema, and every sqlite open, has them already. Nothing reads them yet. The undo refuses,
+  dropping nothing, where a relation of another kind holds one of the step's names; an index of
+  its name is dropped whatever its definition. A sqlite open makes again a place index held with
+  another definition, keeping every record.
 - **Detection and the indexed lookups of the place for deleted bytes** (`storage.md` §2, §3.4,
   §3.8, §4; #405): `deleted_ready` says whether a store holds every object the place needs, by
   definition, valid and granted, and logs the missing piece by kind. `items_naming` (every item
   naming an address) and `upload_of` (an item's upload) read their index, or raise `NotIndexed`
-  and read nothing. Nothing calls them yet.
+  and read nothing. Nothing calls them yet. Every index of the place orders its text byte-wise,
+  on Postgres too, and `upload_of` and `copy_entry` compare the same way.
 - **The record of a deleted address, and who made a copy** (`storage.md` §3.8, §4; #405): one
   record per address, replaced in place and never deleted, read back as written; the records due
-  and those not settled are read from their own indexes. `copy_entry` finds the `item.copy` a copy
-  starts with from the chain's index, and `agent_copy` reads an agent's copy from it alone: a
+  and those not settled are read from their own indexes, the records due by time, then address.
+  `copy_entry` finds the `item.copy` a copy starts with from the chain's index, and `agent_copy`
+  reads an agent's copy from it alone: a
   `client` principal, an `agent:` actor and the person its grant acted for. A copy a person made,
   approved or confirmed, or a client container `Token` made, is not an agent's. Nothing calls them
   yet.

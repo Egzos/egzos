@@ -301,3 +301,52 @@ def test_the_marked_records_are_listed_by_the_read_limits_index_once_the_step_ha
     old.owner.execute("DROP INDEX uploads_marked")
     again, plan = listed()
     assert again == without and "uploads_marked" not in plan
+
+
+def test_a_schema_stepped_with_the_older_due_index_is_not_ready_until_undone_and_stepped_again(
+        old, make_backend, caplog):
+    _step(old)
+    old.owner.execute("DROP INDEX deleted_blobs_due; CREATE INDEX deleted_blobs_due"
+                      " ON deleted_blobs (purge_after) WHERE settled AND NOT purged")
+    assert make_backend().deleted_ready() is False
+    assert caplog.messages[-1].endswith(": index deleted_blobs_due")
+    before = _catalog(old.owner, old.schema)
+    assert _step(old)["objects"] == dict.fromkeys(STEP, "already there")
+    assert _catalog(old.owner, old.schema) == before  # the step rewrites nothing that is there
+    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(STEP, "dropped")
+    _step(old)
+    assert make_backend().deleted_ready() is True
+
+
+@pytest.mark.parametrize(("name", "other"), [
+    ("deleted_blobs_due", "DROP INDEX deleted_blobs_due; CREATE TABLE deleted_blobs_due (x int)"),
+    ("uploads_marked", "DROP INDEX uploads_marked; CREATE TABLE uploads_marked (x int)"),
+    ("deleted_blobs", "DROP TABLE deleted_blobs; CREATE VIEW deleted_blobs AS SELECT 1 AS x")])
+def test_the_undo_refuses_a_relation_of_another_kind_under_one_of_its_names_dropping_nothing(
+        old, name, other):
+    _step(old)
+    old.owner.execute(other)
+    before = _catalog(old.owner, old.schema)
+    with pytest.raises(SchemaRefused, match=f"a relation {name} is there, of another kind"):
+        downgrade_schema(old.owner, old.schema)
+    assert _catalog(old.owner, old.schema) == before
+
+
+@pytest.mark.parametrize("held", ["a record", "an agent's kept file"])
+def test_the_undo_reads_the_schemas_own_records_whatever_tables_the_owners_session_holds(
+        old, make_backend, held):
+    _step(old)
+    if held == "a record":
+        old.owner.execute("INSERT INTO deleted_blobs VALUES (%s, %s, true, true, '{}')",
+                          ("a" * 64, "2026-12-28T00:00:00Z"))
+    else:
+        make_backend().put_upload(_upload("a", principal_id("c", "s"), True))
+    old.owner.execute("CREATE TEMP TABLE deleted_blobs (sha256 text);"
+                      " CREATE TEMP TABLE uploads (doc text)")
+    try:
+        before = _catalog(old.owner, old.schema)
+        with pytest.raises(SchemaRefused, match="holds a record" if held == "a record" else "kept"):
+            downgrade_schema(old.owner, old.schema)
+        assert _catalog(old.owner, old.schema) == before
+    finally:
+        old.owner.execute("DROP TABLE pg_temp.deleted_blobs, pg_temp.uploads")

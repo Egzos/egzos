@@ -500,13 +500,15 @@ its substrate and never delegated (F3), out of §1's three contracts and the doo
 deleted_ready(role=None)                         -> bool                  # every object the place needs is there, as defined, and usable
 get_deleted(sha256)                              -> DeletedRecord | None
 put_deleted(record)                              -> None                  # insert or replace on sha256; none is ever deleted
-deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, from an index
+deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, by time then address, from an index
 deleted_unsettled()                              -> list[DeletedRecord]   # not settled, from an index
 copy_entry(item_id)                              -> AuditEntry | None     # the item's earliest entry, where it is its item.copy
 ```
 
 - **A container tells whether its substrate holds the place, exactly.** sqlite adds it at every
-  open; on Postgres the owner's schema step adds it from outside (§3.7). `deleted_ready` is True only
+  open, and makes again there, in one transaction, an index of one of the place's names held with
+  another definition (no other object is dropped and no record lost); on Postgres the owner's
+  schema step adds it from outside (§3.7). `deleted_ready` is True only
   where each object is as the step defines it, compared by definition, never by name: the function
   the indexes read documents through, its body, attributes and settings; the records' table, its
   columns, key and no row security; each index, valid; one owner for them and the tables they index;
@@ -527,7 +529,11 @@ copy_entry(item_id)                              -> AuditEntry | None     # the 
   whose two marks are not true or false is refused, as is U+0000 in its address or time. The
   records due, settled and not purged with `purge_after` reached, and the records not settled are
   each read from an index of their own, never by reading every record, so a record not settled is
-  never due (§4). The schema step gives the container's role `SELECT`,
+  never due (§4). The records due come by `purge_after`, then by address, the order of their index
+  on those two columns, so records due in the same second come in one fixed order; the index
+  serves that order, so a read need not sort them. A Postgres schema stepped with an older
+  definition of that index is not ready until the step's undo and the step run again (§3.7). The
+  schema step gives the container's role `SELECT`,
   `INSERT` and `UPDATE` on the records' table before any method uses them, since the owner runs it
   once: §3.7's "only what its methods need" is read as what the code the owner then deploys needs.
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run.
@@ -537,6 +543,13 @@ copy_entry(item_id)                              -> AuditEntry | None     # the 
   for the exact subject alone, so an entry its index reads as `?` is not found. Any other entry, or
   none, is None, read as no agent's copy (§4). **a1p**; running on sqlite, and on
   Postgres once the owner's schema step has run.
+- **Every index of the place orders its text byte-wise**, as every column the container orders,
+  ranges or matches does: sqlite's own order, and on Postgres `COLLATE "C"` on each text key the
+  step defines (the records' columns and the items' documents are byte-wise already), so that no
+  index depends on a collation library. `upload_of` and `copy_entry` compare the same way; a
+  comparison for equality answers the same in either order. A Postgres schema stepped with an
+  older definition of one of them is not ready until the step's undo and the step run again
+  (§3.7). **a1p**; running.
 
 ## 4 · `BlobStore` — content-addressed, staged
 

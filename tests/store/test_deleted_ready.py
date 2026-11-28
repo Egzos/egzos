@@ -46,13 +46,13 @@ PLACE_READS = [("DELETED_DUE", "2026-12-05T00:00:00Z", "deleted_blobs", "deleted
                ("COPY_ENTRY", "i00042", "audit", "audit_subject")]
 
 
-#: What every sqlite store holds since the place was added, written out, so that a change to the
-#: statements cannot leave the stores already made never ready.
+#: What every sqlite store holds once opened, written out, so that a change to a statement is seen
+#: here; an open makes again an index of the place's name held otherwise.
 SQLITE_PLACE = {
     "deleted_blobs": "CREATE TABLE deleted_blobs (sha256 TEXT PRIMARY KEY, purge_after TEXT NOT"
                      " NULL,\n  settled INTEGER NOT NULL, purged INTEGER NOT NULL,"
                      " doc TEXT NOT NULL)",
-    "deleted_blobs_due": "CREATE INDEX deleted_blobs_due ON deleted_blobs(purge_after)\n"
+    "deleted_blobs_due": "CREATE INDEX deleted_blobs_due ON deleted_blobs(purge_after, sha256)\n"
                          "  WHERE settled = 1 AND purged = 0",
     "deleted_blobs_unsettled": "CREATE INDEX deleted_blobs_unsettled ON deleted_blobs(sha256)"
                                " WHERE settled = 0",
@@ -122,9 +122,8 @@ def test_sqlite_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_not
             read()
     assert not [s for s in seen if any(f"{w} {t}" in s for w in ("FROM", "INTO")
                                        for t in ("items", "uploads", "deleted_blobs", "audit"))]
-    if "CREATE" in change:  # defined otherwise: no open replaces it, and a first lookup reads it
-        with pytest.raises(NotIndexed):
-            SqliteBackend(tmp_path / "container.db").items_naming(SHA)
+    if "CREATE" in change:  # defined otherwise: the next open makes it again as written
+        assert SqliteBackend(tmp_path / "container.db").items_naming(SHA) == []
 
 
 def _every_read(backend):
@@ -205,6 +204,96 @@ def test_each_lookup_reads_a_schema_whose_name_needs_quoting(where):
 
 
 @on_postgres
+def test_the_records_due_on_postgres_come_in_their_index_order_with_no_sort(where, make_backend):
+    backend = make_backend()
+    _fill(backend)
+    _owner(where, "ANALYZE {s}.deleted_blobs")
+    with backend.db.transaction(force_rollback=True):
+        backend.db.execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
+        plan = " | ".join(r[0] for r in backend.db.execute(
+            "EXPLAIN " + backend._reads["DELETED_DUE"], ["2026-12-05T00:00:00Z"]))
+    assert "Index Scan using deleted_blobs_due" in plan and "Sort" not in plan, plan
+
+
+#: Ids an ICU locale folds or reorders, each its own: case, a letter whole and composed, a sharp s,
+#: a hyphen, a ligature, and `?` itself.
+IDS = ["i1", "I1", "i-1", "\u00e9", "e\u0301", "\u00df", "ss", "\ufb00", "ff", "z\u00e4", "?"]
+
+
+def _bytewise(owner, schema, backend):
+    """Every text key of every place index is byte-wise; the two lookups it changes answer each id
+    as a comparison in the database's own collation does, and each is served by its index."""
+    from egzos.backends.postgres import _PLACE_DEFS, BYTEWISE
+
+    held = dict(owner.execute(
+        "SELECT c.relname::text, array_agg(co.collname::text ORDER BY k.n) FROM pg_index i"
+        " JOIN pg_class c ON c.oid = i.indexrelid"
+        " CROSS JOIN unnest(i.indcollation::oid[]) WITH ORDINALITY AS k(coll, n)"
+        " JOIN pg_collation co ON co.oid = k.coll WHERE c.relnamespace = quote_ident(%s)"
+        "::regnamespace AND c.relname = ANY(%s) GROUP BY 1", (schema, list(_PLACE_DEFS))))
+    assert held == {n: ["C"] * (1 + (n == "deleted_blobs_due")) for n in _PLACE_DEFS}
+    with backend.atomic():
+        for n, x in enumerate(IDS):
+            backend.put_upload({"id": f"u{n}", "principal": "t1", "item": x})
+            backend.audit_append({"ts": "t", "hash": f"h{n}", "prev_hash": f"p{n}",
+                                  "event": "item.copy", "subject": x})
+        backend.put_upload({"id": "odd", "principal": "t1", "item": "j9", "n": float("nan")})
+    for n, x in enumerate(IDS):
+        assert backend.upload_of(x)["id"] == f"u{n}"
+        assert backend.copy_entry(x)["seq"] == n + 1
+        for name in ("UPLOAD_OF", "COPY_ENTRY"):
+            query = backend._reads[name]
+            rows = sorted(backend.db.execute(query, (x,)).fetchall())
+            assert rows == sorted(backend.db.execute(query.replace(" " + BYTEWISE, ""), (x,)))
+            # its own, and for an upload every record the index reads as `?`, `odd` and `u10`
+            assert len(rows) == (2 + (x != "?") if name == "UPLOAD_OF" else 1), (x, rows)
+    with backend.db.transaction(force_rollback=True):
+        backend.db.execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
+        for name, index in [("UPLOAD_OF", "uploads_item"), ("COPY_ENTRY", "audit_subject")]:
+            plan = " | ".join(r[0] for r in backend.db.execute(
+                "EXPLAIN " + backend._reads[name], ["i1"]))
+            assert f"Index Scan using {index}" in plan and "Sort" not in plan, plan
+
+
+@on_postgres
+def test_the_places_indexes_are_bytewise_and_their_lookups_answer_as_before(where, make_backend):
+    _bytewise(where.owner, where.schema, make_backend())
+
+
+@on_postgres
+def test_the_place_is_bytewise_on_a_database_whose_default_collation_is_icu(where):
+    from psycopg import connect, errors
+    from psycopg.conninfo import make_conninfo
+    from psycopg.sql import SQL, Identifier
+
+    from egzos.backends.postgres import PostgresBackend, apply_schema
+
+    if where.owner.info.server_version < 150000:
+        pytest.skip("a default ICU collation needs PostgreSQL 15")
+    db = Identifier(f"{where.schema}_icu")
+    try:
+        where.owner.execute(SQL("CREATE DATABASE {} TEMPLATE template0 LOCALE_PROVIDER icu"
+                                " ICU_LOCALE 'en-US'").format(db))
+    except (errors.FeatureNotSupported, errors.InsufficientPrivilege) as e:
+        pytest.skip(f"this server cannot make one: {type(e).__name__}")
+    opened = []
+    try:
+        opened.append(owner := connect(make_conninfo(POSTGRES, dbname=f"{where.schema}_icu"),
+                                       autocommit=True))
+        assert owner.execute("SELECT datlocprovider FROM pg_database"
+                             " WHERE datname = current_database()").fetchone()[0] == "i"
+        apply_schema(owner, where.schema, where.schema)
+        backend = PostgresBackend(make_conninfo(where.conninfo, dbname=f"{where.schema}_icu"),
+                                  where.schema)
+        opened.append(backend.db)
+        _bytewise(owner, where.schema, backend)
+    finally:
+        for connection in opened:
+            connection.close()
+        where.owner.execute(SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(db))
+
+
+@on_postgres
 def test_postgres_holds_the_place_under_any_search_path_and_for_the_role_it_is_asked_about(
         where, make_backend):
     from egzos.backends.postgres import PostgresBackend
@@ -230,6 +319,11 @@ def test_postgres_holds_the_place_under_any_search_path_and_for_the_role_it_is_a
      " deleted_blobs_pkey; CREATE UNIQUE INDEX deleted_blobs_pkey ON {s}.deleted_blobs (sha256)"),
     ("index items_sha256", "DROP INDEX {s}.items_sha256; CREATE INDEX items_sha256 ON {s}.items"
      " (doc)"),
+    ("index deleted_blobs_due", "DROP INDEX {s}.deleted_blobs_due; CREATE INDEX deleted_blobs_due"
+     " ON {s}.deleted_blobs (purge_after) WHERE settled AND NOT purged"),  # the older definition
+    *[(f"index {n}", f"DROP INDEX {{s}}.{n}; CREATE INDEX {n} ON {{s}}.{t}"  # without the clause
+       f" ({{s}}.doc_path(doc, '{{{{{p}}}}}'){k})") for n, t, p, k in [
+        ("uploads_item", "uploads", "item", ""), ("audit_subject", "audit", "subject", ", seq")]],
     ("function doc_path", "CREATE OR REPLACE FUNCTION {s}.doc_path(doc text, path text[]) RETURNS"
      " text LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $$BEGIN RETURN '?';"
      " END$$"),
