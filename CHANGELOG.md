@@ -9,16 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **An upload's address is refused at the door by its first four checks** (`rest.md` §2 items 5
+- **An upload's address delivers its bytes at the door** (`rest.md` §2 items 5
   and 7, §3, §4.4 item 2a; #405): a `PUT /v1/uploads/{id}` with no `Authorization` header and any
-  of the address's parameters is read as an address, with no bearer, and checks 1 to 4 run before
+  of the address's parameters is read as an address, with no bearer, and checks 1 to 6 run before
   a byte of the body is read, each answering §3's one refusal. A malformed or forged address is
-  counted by the throttle and tallied under `forged`; one refused at check 3 or 4 appends
+  counted by the throttle and tallied under `forged`; one refused at checks 3 to 6 appends
   `context.fetch` with the check and the upload's id, attributed to its opener, and counts in the
   opener's bucket, and while that bucket holds its addresses are refused unspent and untraced.
-  Check 4 spends the address. The transfer is not served yet, so an address past check 4 is spent
-  and refused, appending nothing; no route issues an address yet. A `PUT` that carries the header
-  is answered as before.
+  Check 4 spends the address. The transfer is then admitted, read and staged as a bearer `PUT`'s
+  is, with its answers and `upload.put` entries, attributed to the opener, and cut off 900 seconds
+  after the address's `expires_at`; an upload whose hour passes meanwhile still gets its bytes.
+  No route issues an address yet. A `PUT` that carries the header is answered as before.
 - **The schema step for the place for deleted bytes** (`storage.md` §3.7, §4, v0.7 §AN; #405):
   `upgrade_schema` gives a postgres schema made before it the place's objects, as the owner from
   outside the container, each part under the container's write lock, saying what it made and how

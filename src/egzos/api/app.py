@@ -16,7 +16,7 @@ artifact arrives through an upload (§4.4): open, bytes, item, and leaves throug
 (§6): `GET /v1/fetch` and `GET /v1/items/{id}` carry one beside an artifact whose bytes do not ride
 inline, and `GET /v1/blobs/{sha256}` redeems it, by the descriptor alone, never a bearer. A `PUT`
 to an upload with no `Authorization` header and an address's parameters is an address (§4.4 item
-2a), read with no bearer; its checks 1 to 4 run, and the transfer itself is not served yet. An admin
+2a), read with no bearer; its checks run, and its bytes are then read as a bearer's are. An admin
 lists the grants, grants access with the confirm, and ends one (§4.3), with the confirm where it is
 someone else's. A person lists the agents serving them, registers one with the confirm, ends one,
 and reads what one did for them (§4.3): an admin ends one serving someone else with the confirm.
@@ -338,9 +338,9 @@ def create_app(
                 yield
         finally:
             task.cancel()
-            # A body still staging finishes, and its read is freed, before the door ends. The next
-            # run's workers are put in place first, so a request reaching them meanwhile finds
-            # workers that take it.
+            # A body still staging on this run's workers finishes, and its read is freed, before
+            # the door ends; one handed to the next run's workers, put in place first so a request
+            # reaching them meanwhile finds workers that take it, is finished when they shut down.
             ended, workers = workers, ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
             await asyncio.to_thread(ended.shutdown)
 
@@ -648,10 +648,8 @@ def create_app(
     @app.put("/v1/uploads/{upload_id}")
     async def upload_bytes(request: Request, upload_id: str):
         token: Token | None = request.state.token
-        if token is None:  # an address (§4.4 item 2a); no byte of the body is read
-            source = request.client.host if request.client else None
-            addresses.refuse(c, d.throttle, source, upload_id, request.query_params)
-            return refusal()
+        if token is None:  # an address (§4.4 item 2a)
+            return await addressed(request, upload_id)
         _only(request.query_params, set())
         taken = c.uploads.admit(token, upload_id)  # before a byte of the body is read
         if taken is None:
@@ -660,20 +658,52 @@ def create_app(
             return refusal()
         if isinstance(taken, str):
             return invalid() if taken == "receiving" else _json(429, {"error": taken})
+        return await transfer(request, token, taken, lambda: d.probe(token, upload_id))
+
+    async def addressed(request: Request, upload_id: str) -> Response:
+        """Item 2a: checks 1 to 6 before a byte of the body is read, then item 2's admission, and
+        the bytes under the address's cut-off; every entry is the opener's, as it stands now."""
+        source = request.client.host if request.client else None
+        found = addresses.checked(c, d.throttle, source, upload_id, request.query_params)
+        if found is None:
+            return refusal()
+        opener, token, marked = found
+
+        def lost() -> None:  # the upload gone, discarded, or its mark no longer this transfer's
+            addresses.refused(c, d.throttle, opener, upload_id, 5)
+
+        with attributed(token):
+            try:
+                taken = c.uploads.admit(token, upload_id, marked)
+            except BaseException:
+                c.uploads.unmark(upload_id, marked.name)
+                raise
+            if taken is None:
+                lost()
+                return refusal()
+            if isinstance(taken, str):
+                return _json(429, {"error": taken})
+            return await transfer(request, token, taken, lost, address=True)
+
+    async def transfer(request: Request, token: Token, taken: Admission,
+                       lost: Callable[[], None], *, address: bool = False) -> Response:
+        """An admitted transfer's bytes, read up to its cut-off, staged, then recorded; `lost`
+        traces §3's refusal where its upload is no longer one it may stage."""
+        upload_id = taken.record["id"]
         try:
             data = await _exactly(request, taken.record["size"], taken.until, c.uploads.clock)
         except Stalled:
-            if c.uploads.cut(token, upload_id, taken.name):
+            if c.uploads.cut(token, upload_id, taken.name, address=address):
                 return invalid()
-            d.probe(token, upload_id)  # its hour passed or it was discarded meanwhile
+            lost()  # its hour passed (on item 2's route) or it was discarded meanwhile
             return refusal()
         except BaseException:
             c.uploads.unmark(upload_id, taken.name)
             raise
         staged = None if data is None else await _staged(c.uploads, data, taken, workers)
-        outcome = c.uploads.commit_bytes(token, upload_id, staged, taken.name)
+        outcome = c.uploads.commit_bytes(token, upload_id, staged, taken.name, address)
         if outcome is None:
-            d.probe(token, upload_id)
+            lost()
             return refusal()
         if outcome == "too_many_uploads":
             return _json(429, {"error": "too_many_uploads"})

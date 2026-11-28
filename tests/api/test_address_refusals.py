@@ -1,20 +1,21 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """rest.md §4.4 item 2a at the door: a `PUT /v1/uploads/{id}` with no `Authorization` header and an
-address's parameters is an address. Checks 1 to 4 run in order before a byte of the body is read,
+address's parameters is an address. Checks 1 to 6 run in order before a byte of the body is read,
 each refusing with §3's one refusal, with the trace and the bucket item 2a's "Traces" and §2 item 7
-give it; check 4 spends the address, and one past it is spent and refused, as the transfer is not
-served yet. On sqlite, and on postgres when `EGZOS_TEST_POSTGRES` names a database."""
+give it; check 4 spends the address. Then item 2's admission, and the bytes under the address's
+cut-off. On sqlite, and on postgres when `EGZOS_TEST_POSTGRES` names a database."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import secrets
-from dataclasses import fields
+from dataclasses import fields, replace
 from urllib.parse import quote, urlencode, urlsplit
 
 import pytest
@@ -25,12 +26,13 @@ from egzos.api.app import Door, create_app
 from egzos.api.throttle import GLOBAL, PER_TOKEN, RATE, WINDOW_SECONDS, Throttle
 from egzos.binding import DATABASE_URL
 from egzos.container import OWNER, Container
-from egzos.identity import GrantToken
+from egzos.identity import GrantToken, principal_id
 from egzos.store.blobs import ADDRESS_QUERY, put_url
-from egzos.trust import TrustEngine, _utc
+from egzos.trust import TrustEngine, _utc, grant_expiry
 
 POSTGRES = os.environ.get("EGZOS_TEST_POSTGRES")
 NOT_FOUND = b'{"error":"not_found"}'
+INVALID = b'{"error":"invalid_request"}'
 T0 = 1_900_000_200.0  # the start of a throttle window, so a test's arrivals share one
 SHA = hashlib.sha256(b"hello").hexdigest()  # what `_put` sends, so only a route refuses it
 GHOST = "01ARZ3NDEKTSV4RRFFQ69G5FAV"  # an upload id no record holds
@@ -136,13 +138,16 @@ def _traced(c, before: int, check: int, upload: str) -> None:
 
 
 # -- checks 3 and 4, and past them ---------------------------------------------------------------
-def test_an_address_that_passes_check_four_is_spent_and_refused_appending_nothing(c):
+def test_a_delivered_address_stages_its_bytes_for_the_opener_and_answers_as_a_bearer_put_does(c):
     address, before = _address(c), len(_log(c))
-    assert _refused(_put(c, address))
-    assert len(_log(c)) == before and _bucket(c) == 0 and _forged(c) == 0
+    r = _put(c, address)
+    assert (r.status_code, r.json()) == (200, {"upload": address["upload"], "sha256": SHA})
+    (entry,) = _log(c)[before:]
+    assert (entry["event"], entry["actor"], entry["subject"], entry["details"]["outcome"]) == (
+        "upload.put", "bot", address["upload"], "staged")
     record = c.backend.get_upload(address["upload"])
-    assert not record["staged"] and "receiving" not in record  # nothing marked or staged
-    assert not c.trust.spend_address(address)  # check 4 spent it
+    assert record["staged"] and "receiving" not in record and c.blobs._own_names() == []
+    assert _bucket(c) == 0 and _forged(c) == 0 and not c.trust.spend_address(address)
 
 
 def test_a_replayed_address_is_refused_at_check_four_each_time_counting_in_its_openers_bucket(c):
@@ -169,19 +174,17 @@ def test_a_refusals_entry_is_stamped_for_the_person_an_agent_opener_serves(c, mo
                        acting_for="user:alice")
     monkeypatch.setattr(c.trust, "named", lambda token_id: agent)
     address = _address(c)
-    _put(c, address)
-    _put(c, address)
-    assert _log(c)[-1]["details"]["for"] == "user:alice"
+    _put(c, address)  # delivered: its `upload.put`
+    _put(c, address)  # replayed: check 4's `context.fetch`
+    assert [e["details"].get("for") for e in _log(c)[-2:]] == ["user:alice"] * 2
 
 
-def test_a_true_signature_for_an_upload_that_does_not_exist_reads_no_record(c, monkeypatch):
+def test_an_address_that_does_not_verify_reads_no_record(c, monkeypatch):
     def looked(*args, **kw):
-        raise AssertionError("no lookup before the checks that come after 4")
+        raise AssertionError("no lookup before check 2")
     for name in ("get_upload", "list_uploads", "get_token"):
         monkeypatch.setattr(c.backend, name, looked, raising=False)
-    forged = _signed(c) | {"sig": "0" * 64}
-    for address in (_signed(c), forged):
-        assert _refused(_put(c, address))
+    assert _refused(_put(c, _signed(c) | {"sig": "0" * 64}))
 
 
 # -- checks 1 and 2: no caller is named ---------------------------------------------------------
@@ -278,8 +281,8 @@ def test_while_the_openers_bucket_holds_its_addresses_are_refused_unspent_and_un
     c.clock.now += WINDOW_SECONDS  # the window closes and the hold lifts
     assert not c.throttle.token_holds(c.bot.id)
     before = len(_log(c))
-    assert _refused(_put(c, fresh)) and len(_log(c)) == before  # past check 4 at last
-    assert not c.trust.spend_address(fresh)
+    assert _put(c, fresh).status_code == 200  # evaluated at last, and delivered
+    assert [e["event"] for e in _log(c)[before:]] == ["upload.put"]
 
 
 def test_while_an_outer_bucket_holds_an_address_is_refused_and_not_evaluated(c):
@@ -325,8 +328,8 @@ def test_another_method_with_an_addresss_parameters_is_the_bearer_routes_401(c):
 def test_no_refusal_awaits_a_byte_of_the_body(c):
     app, replayed, expired = create_app(c, door=Door(c, c.throttle)), _address(c), _address(c)
     _put(c, replayed)
-    # One passes check 4, one is replayed, one forged, one malformed, and one expired.
-    urls = [urlsplit(_path(a)) for a in (_address(c), replayed, expired | {"size": "6"})]
+    # One names no upload, one is replayed, one forged, one malformed, and one expired.
+    urls = [urlsplit(_path(a)) for a in (_signed(c), replayed, expired | {"size": "6"})]
     urls.append(urlsplit(_path(replayed))._replace(query="sig=x"))
 
     async def run(url) -> list[dict]:
@@ -352,16 +355,18 @@ def test_no_refusal_awaits_a_byte_of_the_body(c):
     c.clock.now += 900
     sent = asyncio.run(run(urlsplit(_path(expired))))
     assert (sent[0]["status"], sent[1]["body"]) == (404, NOT_FOUND)
-    assert [e["details"]["check"] for e in _log(c) if e["event"] == "context.fetch"] == [4, 3]
+    assert [e["details"]["check"] for e in _log(c) if e["event"] == "context.fetch"] == [5, 4, 3]
 
 
 def test_no_entry_log_line_body_or_header_holds_an_addresss_sig_expires_at_or_url(c, caplog):
     caplog.set_level(logging.DEBUG)
     address = _address(c)
-    late = _address(c)
+    late, wrong = _address(c), _address(c)
     secrets_ = {address["sig"], address["expires_at"], _path(address), urlsplit(_path(
-        address)).query, quote(address["expires_at"]), late["sig"], late["expires_at"]}
-    answers = [_put(c, address), _put(c, address), _put(c, address | {"sig": "0" * 64})]
+        address)).query, quote(address["expires_at"]), late["sig"], late["expires_at"],
+        wrong["sig"], wrong["expires_at"]}
+    answers = [_put(c, address), _put(c, address), _put(c, address | {"sig": "0" * 64}),
+               c.door.put(_path(wrong), content=b"hellx")]
     c.clock.now += 900
     answers.append(_put(c, late))
     kept = [json.dumps(e) for e in _log(c)] + [r.text + json.dumps(dict(r.headers))
@@ -375,3 +380,285 @@ def test_no_entry_log_line_body_or_header_holds_an_addresss_sig_expires_at_or_ur
     assert [s for s in secrets_ for text in kept if s in text] == []
     assert {e["details"]["ref"] for e in _log(c) if e["event"] == "context.fetch"} == {
         address["upload"], late["upload"]}
+
+
+# -- checks 5 and 6 -------------------------------------------------------------------------------
+FIVE = ["no such upload", "a discarded upload", "another opener's upload", "an expired upload",
+        "another size", "another sha256", "its bytes arrived", "a bearer transfer running",
+        "another address's transfer marked"]
+SIX = {"a revoked opener": None, "an opener without remember": {"capabilities": ["fetch"]},
+       "an opener not covering its scope": {"scopes": [GHOST]},
+       "an opener granted again since its issue": {"created_at": _utc(T0 + 1)}}
+
+
+def _case(c, case: str, monkeypatch) -> dict:
+    """A true address that `case` makes wrong at check 5 or 6."""
+    record = c.uploads.open(c.owner if case == "another opener's upload" else c.bot,
+                            scope=c.nodes.user_root(), name="a.bin", mime="a/b",
+                            size=6 if case == "another size" else 5,
+                            sha256="ab" * 32 if case == "another sha256" else SHA)
+    uid = record["id"]
+    if case == "a discarded upload":
+        c.uploads.discard(c.bot, uid, admin=False)
+    elif case == "an expired upload":
+        c.clock.now += 3600
+    elif case == "its bytes arrived":
+        assert _put(c, _signed(c, upload=uid, expires_at=_utc(T0 + 899))).status_code == 200
+    elif case == "a bearer transfer running":
+        assert c.uploads.admit(c.bot, uid).record["id"] == uid
+    elif case == "another address's transfer marked":
+        assert c.uploads.mark(c.bot, uid, 5, SHA, c.clock() + 60) is not None
+    elif case == "a revoked opener":
+        c.auth.revoke(c.bot.id, actor=OWNER, principal="interactive")
+    elif case in SIX:
+        monkeypatch.setattr(c.trust, "named", lambda token_id: replace(c.bot, **SIX[case]))
+    return _signed(c, upload=GHOST if case == "no such upload" else uid)
+
+
+@pytest.mark.parametrize("case", FIVE + list(SIX))
+def test_an_address_wrong_at_check_five_or_six_gets_check_ones_refusal_its_trace_and_bucket(
+        c, case, monkeypatch):
+    malformed = c.door.put(f"/v1/uploads/{GHOST}?sig=x", content=b"hello")
+    address = _case(c, case, monkeypatch)
+    before, marks = len(_log(c)), [r.get("receiving") for r in c.backend.list_uploads()]
+    r = _put(c, address)
+    assert (r.status_code, r.content, r.headers.items()) == (
+        malformed.status_code, malformed.content, malformed.headers.items())
+    _traced(c, before, 5 if case in FIVE else 6, address["upload"])
+    assert _bucket(c) == 1 and not c.trust.spend_address(address)
+    assert [r.get("receiving") for r in c.backend.list_uploads()] == marks  # its own is cleared
+
+
+def test_an_address_wrong_at_checks_five_and_six_gets_check_fives_trace(c):
+    c.auth.revoke(c.bot.id, actor=OWNER, principal="interactive")
+    before = len(_log(c))
+    assert _refused(_put(c, _signed(c)))
+    _traced(c, before, 5, GHOST)
+
+
+# -- the admission, the bytes and the cut-off ----------------------------------------------------
+class Body:
+    """An ASGI `receive`: `messages` in turn, then nothing ever; `calls` counts what was read."""
+
+    def __init__(self, *messages):
+        self.messages, self.calls = list(messages), 0
+
+    async def __call__(self):
+        self.calls += 1
+        if not self.messages:
+            await asyncio.Event().wait()
+        return self.messages.pop(0)
+
+
+PART = {"type": "http.request", "body": b"hel", "more_body": True}
+
+
+async def _sent(c, address: dict, receive) -> tuple[int, bytes]:
+    """The door's answer to an address's PUT whose body `receive` gives: (status, body)."""
+    url, sent = urlsplit(_path(address)), []
+    scope = {"type": "http", "method": "PUT", "path": url.path,
+             "query_string": url.query.encode(), "headers": [(b"content-length", b"5")]}
+
+    async def send(message):
+        sent.append(message)
+    await c.door.app(scope, receive, send)
+    return sent[0]["status"], b"".join(m.get("body", b"") for m in sent[1:])
+
+
+def _reason(c) -> str:
+    (put,) = [e for e in _log(c)[-1:] if e["event"] == "upload.put"]
+    return put["details"].get("reason", put["details"]["outcome"])
+
+
+def _unmarked(c) -> bool:
+    return not any(r.get("receiving") for r in c.backend.list_uploads())
+
+
+def test_an_address_transfer_takes_its_openers_one_read_on_either_route(c):
+    address, other = _address(c), _address(c)
+    taken = c.uploads.admit(c.bot, other["upload"])  # a bearer transfer of the opener's runs
+    before = len(_log(c))
+    r = _put(c, address)
+    assert (r.status_code, r.content) == (429, b'{"error":"too_many_transfers"}')
+    assert _reason(c) == "too_many_transfers" and len(_log(c)) == before + 1 and _bucket(c) == 0
+    assert "receiving" not in c.backend.get_upload(address["upload"])
+    assert not c.trust.spend_address(address)  # spent at its admission's refusal
+    c.uploads.unmark(other["upload"], taken.name)
+    body, fresh = Body(PART), _address(c)
+
+    async def run():
+        task = asyncio.ensure_future(_sent(c, fresh, body))
+        while body.calls < 2:
+            await asyncio.sleep(0.01)
+        r = c.door.put(f"/v1/uploads/{other['upload']}", content=b"hello",
+                       headers={"Authorization": f"Bearer {c.bot.secret}"})
+        task.cancel()  # its client goes away
+        await asyncio.gather(task, return_exceptions=True)
+        return r
+    r = asyncio.run(run())
+    assert (r.status_code, r.content) == (429, b'{"error":"too_many_transfers"}') and _unmarked(c)
+
+
+@pytest.mark.parametrize(("body", "reason"), [(b"hell", "length"), (b"hellx", "hash"),
+                                              (b"hello!", "length")])
+def test_an_address_whose_bytes_are_wrong_is_400_with_upload_put_and_leaves_them_unarrived(
+        c, body, reason):
+    held, address = _address(c), _address(c)
+    assert _put(c, held).status_code == 200  # its bytes are at the address this one declares
+    r = c.door.put(_path(address), content=body)
+    assert (r.status_code, r.content, _reason(c), _bucket(c)) == (400, INVALID, reason, 0)
+    assert not c.backend.get_upload(address["upload"])["staged"] and _unmarked(c)
+    assert c.blobs._own_names() == [] and c.blobs._staged_names() == [SHA]
+
+
+def test_a_check_six_that_raises_is_a_500_that_clears_its_mark_and_leaves_the_address_spent(
+        c, monkeypatch):
+    address, before = _address(c), len(_log(c))
+    monkeypatch.setattr(c.trust, "remembers", None)  # calling it raises
+    r = _put(c, address)
+    assert (r.status_code, r.content) == (500, b'{"error":"internal"}') and _unmarked(c)
+    assert len(_log(c)) == before and not c.trust.spend_address(address)
+
+
+def test_an_address_whose_client_goes_away_is_400_length_and_its_mark_cleared(c):
+    body = Body(PART, {"type": "http.disconnect"})
+    assert asyncio.run(_sent(c, _address(c), body)) == (400, INVALID)
+    assert _reason(c) == "length" and _unmarked(c) and body.calls == 2
+
+
+def test_an_address_transfer_is_cut_off_900_seconds_past_its_expiry_not_1800_past_its_admission(
+        c, monkeypatch):
+    monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    address, body = _address(c), Body(PART)
+    cut_off = grant_expiry(address["expires_at"]) + 900
+    c.clock.now += 600  # admitted 600 seconds after its issue
+
+    async def run():
+        task = asyncio.ensure_future(_sent(c, address, body))
+        while body.calls < 2:
+            await asyncio.sleep(0.01)
+        c.clock.now = cut_off - 0.5
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        c.clock.now = cut_off
+        return await asyncio.wait_for(task, 5)  # a hang is a failure
+    assert asyncio.run(run()) == (400, INVALID)
+    assert _reason(c) == "stalled" and _unmarked(c) and c.blobs._own_names() == []
+
+
+@pytest.mark.parametrize("end", ["delivered", "cut off"])
+def test_an_upload_whose_hour_passes_during_its_address_transfer_still_answers_it(c, end,
+                                                                                  monkeypatch):
+    monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    record = c.uploads.open(c.bot, scope=c.nodes.user_root(), name="a", mime="a/b", size=5,
+                            sha256=SHA)
+    c.clock.now += 2700  # an address is given with 900 seconds of its hour left
+    address, calls = c.trust.address(record, c.bot), []
+
+    async def receive():
+        calls.append(1)
+        if len(calls) == 2:
+            c.clock.now += 1000  # its hour passes
+            if end == "cut off":
+                c.clock.now += 800
+                await asyncio.Event().wait()
+        return [PART, {"type": "http.request", "body": b"lo"}][len(calls) - 1]
+    status, _ = asyncio.run(asyncio.wait_for(_sent(c, address, receive), 5))
+    assert (status, _reason(c)) == {"delivered": (200, "staged"), "cut off": (400, "stalled")}[end]
+    assert c.uploads.orphan(c.backend.get_upload(record["id"])) == (end == "delivered")
+
+
+# -- busy -----------------------------------------------------------------------------------------
+BUSY = {"check 4's spend": None, "the entry after a refusal at check 3": "count_token",
+        "the entry after a refusal at check 4": "count_token", "check 5": "spend_address",
+        "the entry after a refusal at check 6": "count_token", "its admission": "remembers",
+        "its last step": "stage"}
+
+
+@pytest.mark.parametrize("place", BUSY)
+def test_an_address_that_waits_past_the_bounded_wait_answers_busy_and_appends_nothing(
+        c, place, monkeypatch):
+    if hasattr(c.backend.db, "iterdump"):
+        c.backend.db.execute("PRAGMA busy_timeout = 50")
+    else:
+        c.backend._begin = c.backend._begin.replace("'10s'", "'50ms'")
+    address, other, held = _address(c), Container(c.home), contextlib.ExitStack()
+    if place.endswith("check 4"):
+        _put(c, address)
+    if place.endswith("check 3"):
+        c.clock.now += 900
+    if place.endswith("check 6"):
+        monkeypatch.setattr(c.trust, "named", lambda token_id: replace(c.bot, scopes=[GHOST]))
+    owner = {"count_token": c.throttle, "stage": c.uploads}.get(BUSY[place], c.trust)
+    if BUSY[place] is None:
+        held.enter_context(other.backend.atomic())
+    else:
+        done = getattr(owner, BUSY[place])
+
+        def then_held(*args, **kw):
+            out = done(*args, **kw)
+            held.enter_context(other.backend.atomic())  # the lock is another's from here on
+            return out
+        monkeypatch.setattr(owner, BUSY[place], then_held)
+    before = len(_log(c))
+    with held:
+        r = _put(c, address)
+    monkeypatch.undo()
+    assert (r.status_code, r.content, r.headers["retry-after"]) == (503, b'{"error":"busy"}', "1")
+    assert len(_log(c)) == before and c.blobs._own_names() == []
+    c.uploads.unmark()  # a clear that was busy too is made at the next step, or lapses
+    assert _unmarked(c) and c.backend.get_upload(address["upload"])["staged"] == (
+        place.endswith("check 4"))  # delivered before, then replayed
+    assert c.trust.spend_address(address) == (place in ("check 4's spend",
+                                                        "the entry after a refusal at check 3"))
+    other.close()
+
+
+def test_a_last_step_that_finds_the_mark_another_transfers_is_check_fives_refusal(c):
+    address = _address(c)
+    marked = c.uploads.mark(c.bot, address["upload"], 5, SHA, c.clock() + 60)
+    taken = c.uploads.admit(c.bot, address["upload"], marked)
+    staged = c.uploads.stage(b"hello", taken.record, taken.name)
+    c.clock.now += 60  # its mark lapses, and a bearer transfer marks the upload
+    assert c.uploads.admit(c.bot, address["upload"]).name != taken.name
+    assert c.uploads.commit_bytes(c.bot, address["upload"], staged, taken.name, True) is None
+    assert c.blobs._own_names() == [] and not c.backend.get_upload(address["upload"])["staged"]
+
+
+def test_the_open_time_sweep_takes_an_address_transfers_copy_a_minute_past_its_cut_off(c):
+    upload = _address(c)["upload"]
+    taken = c.uploads.admit(c.bot, upload, c.uploads.mark(c.bot, upload, 5, SHA, c.clock() + 60))
+    assert c.uploads.stage(b"hello", taken.record, taken.name).name == taken.name
+    c.clock.now += 119.5
+    assert c.uploads.sweep() == 0 and c.blobs._own_names() == [taken.name]
+    c.clock.now += 0.5
+    assert c.uploads.sweep() == 1 and c.blobs._own_names() == []
+
+
+def test_an_agents_address_is_refused_at_its_admission_while_its_person_holds_sixteen(c):
+    address = _address(c)
+    for n in range(16):
+        c.uploads.add_file(c.bot, scope=c.nodes.user_root(), name="f", mime="a/b",
+                           data=b"%d" % n, key=None, tags=[])
+    r = _put(c, address)
+    assert (r.status_code, r.content, _reason(c), _bucket(c)) == (
+        429, b'{"error":"too_many_uploads"}', "too_many_uploads", 0)
+    assert _unmarked(c) and not c.backend.get_upload(address["upload"])["staged"]
+
+
+def test_a_terminals_address_is_refused_while_its_person_reads_two_and_names_the_terminal(
+        c, monkeypatch):
+    at = {t.id: t for t in (GrantToken(
+        id=principal_id(t, "alice", "terminal"), principal="interactive", owner="user:alice",
+        client=t, capabilities=["remember"], scopes=["*"], sub="alice", client_id=t, terminal=t)
+        for t in ("t1", "t2", "t3"))}
+    monkeypatch.setattr(c.trust, "named", at.get)
+    opened = {t.id: c.uploads.open(t, scope=c.nodes.user_root(), name="a", mime="a/b", size=5,
+                                   sha256=SHA) for t in at.values()}
+    for t in list(at.values())[:2]:  # her two reads, each through a terminal of hers
+        assert c.uploads.admit(t, opened[t.id]["id"]).record["id"] == opened[t.id]["id"]
+    third = list(at.values())[2]
+    r = _put(c, c.trust.address(opened[third.id], third))
+    assert (r.status_code, r.content) == (429, b'{"error":"too_many_transfers"}')
+    assert _log(c)[-1]["details"]["terminal"] == "t3" and _reason(c) == "too_many_transfers"
+    assert "receiving" not in c.backend.get_upload(opened[third.id]["id"])

@@ -399,11 +399,11 @@ local add of a file included, which reads the file before its block and writes i
 lock is held for a write of the file's size; in a container both stores hand a staged delete to
 the backend's work after the COMMIT, which re-checks in a block of its own, and the sweep runs at
 every open. The same sweep deletes a transfer's
-own copy that no transfer can record any more (`rest.md` §4.4 item 2a): running on item 2's
-route. A transfer holds the lock only to record its bytes and move them to their address: they
-are read, hashed and written before it. **a1p**; running on item 2's route, where the body is
+own copy that no transfer can record any more (`rest.md` §4.4 item 2a): running on both
+routes. A transfer holds the lock only to record its bytes and move them to their address: they
+are read, hashed and written before it. **a1p**; running on both routes, where the body is
 still read whole into memory, once. `TODO(a1p)`, #283, before a container serves more than one
-person: the address route's transfer, and a body read in parts.
+person: a body read in parts.
 
 ## 3.7 · What every substrate keeps, and how it is named
 
