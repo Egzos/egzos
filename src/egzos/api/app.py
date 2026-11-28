@@ -14,7 +14,9 @@ promote — answer in two legs on one route: the first issues a challenge and sa
 see the item, the second spends it with a proof, and the act lands in the same transaction. An
 artifact arrives through an upload (§4.4): open, bytes, item, and leaves through a `BlobGrant`
 (§6): `GET /v1/fetch` and `GET /v1/items/{id}` carry one beside an artifact whose bytes do not ride
-inline, and `GET /v1/blobs/{sha256}` redeems it, by the descriptor alone, never a bearer. An admin
+inline, and `GET /v1/blobs/{sha256}` redeems it, by the descriptor alone, never a bearer. A `PUT`
+to an upload with no `Authorization` header and an address's parameters is an address (§4.4 item
+2a), read with no bearer; its checks 1 to 4 run, and the transfer itself is not served yet. An admin
 lists the grants, grants access with the confirm, and ends one (§4.3), with the confirm where it is
 someone else's. A person lists the agents serving them, registers one with the confirm, ends one,
 and reads what one did for them (§4.3): an admin ends one serving someone else with the confirm.
@@ -47,6 +49,7 @@ from starlette.responses import Response, StreamingResponse
 
 from egzos._ids import is_ulid
 from egzos._types import StorageBusy
+from egzos.api import addresses
 from egzos.api.blobs import PULL_HEADERS, redeem
 from egzos.api.throttle import Throttle, throttle_key
 from egzos.backends.base import malformed
@@ -68,7 +71,7 @@ from egzos.places import children, place
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
 from egzos.serving import readable
-from egzos.store.blobs import grant_url
+from egzos.store.blobs import ADDRESS_QUERY, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
@@ -96,8 +99,11 @@ ORPHAN_KEYS = ("name", "size", "sha256", "scope", "opened_at")
 #: identity.md §7: MCP's endpoint, and where its protected-resource metadata (RFC 9728) lives.
 MCP_PATH = "/mcp"
 METADATA_PATH = "/.well-known/oauth-protected-resource"
-#: rest.md §6: the one route no bearer is read on, for GET only.
+#: rest.md §6: a route no bearer is read on, for GET only.
 PULL_PATH = re.compile(r"/v1/blobs/[^/]+")
+#: §4.4 item 2a: the path an upload's address names, read with no bearer on a PUT that carries no
+#: `Authorization` header and any of the address's parameters.
+ADDRESS_PATH = re.compile(r"/v1/uploads/[^/]+")
 
 
 def _json(status: int, payload: Any, extra: dict[str, str] | None = None) -> Response:
@@ -399,14 +405,20 @@ def create_app(
             return out(resource_metadata() if request.method == "GET" else refusal())
         metadata = public() + METADATA_PATH if path == MCP_PATH else None
         address = request.client.host if request.client else None
-        # §6: a redemption is the descriptor's alone, so no Authorization header is read on it.
-        # Decided on the path the router matches, so no other route is reached without a caller.
-        pull = request.method == "GET" and PULL_PATH.fullmatch(request.scope["path"]) is not None
+        # §6 and §4.4 item 2a: a redemption and an upload's address are the descriptor's alone, so
+        # no Authorization header is read on them. Decided on the path the router matches, so no
+        # other route is reached without a caller; on a PUT, the header's presence, not its value,
+        # keeps the request on the bearer route.
+        routed = request.scope["path"]
+        bare = (request.method == "GET" and PULL_PATH.fullmatch(routed) is not None) or (
+            request.method == "PUT" and "authorization" not in request.headers
+            and ADDRESS_PATH.fullmatch(routed) is not None
+            and any(k in ADDRESS_QUERY for k in request.query_params))
         if d.throttle.holds(address):
             d.throttle.count(address, refused=True)
-            return out(refusal() if pull else unauthorized(metadata))
-        token = None if pull else d.caller(request.headers.get("authorization"))
-        if token is None and not pull:
+            return out(refusal() if bare else unauthorized(metadata))
+        token = None if bare else d.caller(request.headers.get("authorization"))
+        if token is None and not bare:
             d.throttle.count(address, refused=False)
             return out(unauthorized(metadata))
         if path == MCP_PATH and token.principal == "interactive" and not isinstance(
@@ -635,7 +647,11 @@ def create_app(
 
     @app.put("/v1/uploads/{upload_id}")
     async def upload_bytes(request: Request, upload_id: str):
-        token: Token = request.state.token
+        token: Token | None = request.state.token
+        if token is None:  # an address (§4.4 item 2a); no byte of the body is read
+            source = request.client.host if request.client else None
+            addresses.refuse(c, d.throttle, source, upload_id, request.query_params)
+            return refusal()
         _only(request.query_params, set())
         taken = c.uploads.admit(token, upload_id)  # before a byte of the body is read
         if taken is None:
