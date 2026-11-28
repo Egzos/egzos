@@ -967,12 +967,35 @@ class NotIndexed(Exception):
     """A lookup found no index to read (storage.md §3.8): it reads nothing, rather than scan."""
 
 
+class DeletedRecord(TypedDict):
+    """storage.md §3.8: one address in the place for deleted bytes. No field holds a secret."""
+
+    sha256: str
+    purge_after: str  # UTC, as the chain's `ts` is written: 30 days after the latest removal
+    settled: bool  # the after-COMMIT block, or the pass, has re-checked the promoted copy
+    purged: bool  # its deleted copy is deleted for good
+    item: str  # the item whose removal moved it last
+    delete: int  # the `seq` of the latest `blob.delete` of the address
+    actor: str  # that removal's, as its `blob.delete` names them
+    principal: str
+
+
 class DeletedState(Protocol):
     """The place for deleted bytes' records (storage.md §3.8), never delegated (F3)."""
 
     def deleted_ready(self, role: str | None = None) -> bool: ...
     #: ^ whether the substrate holds every object the place needs, as the schema step defines them,
     #:   valid, and usable by `role` (the connection's own by default); False on any doubt
+    def get_deleted(self, sha256: str) -> DeletedRecord | None: ...
+    def put_deleted(self, record: DeletedRecord) -> None: ...
+    #: ^ insert or replace on `sha256`: one record per address, and none is ever deleted
+    def deleted_due(self, now: str) -> list[DeletedRecord]: ...
+    #: ^ settled and not purged, `purge_after` at or before `now`, from an index, oldest first
+    def deleted_unsettled(self) -> list[DeletedRecord]: ...
+    #: ^ every record not settled, from an index
+    def copy_entry(self, item_id: str) -> AuditEntry | None: ...
+    #: ^ the earliest chain entry about the item, from an index, where it is its `item.copy`
+    #:   (a copy's first entry); None for any other
 
 
 class Transactional(Protocol):
@@ -1047,6 +1070,7 @@ __all__ = [
     "ContainerState",
     "ContainerType",
     "ContextItem",
+    "DeletedRecord",
     "DeletedState",
     "DeviceRedemptionCause",
     "DoorFeature",

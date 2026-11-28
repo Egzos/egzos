@@ -1,7 +1,7 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Whether a store holds the place for deleted bytes (storage.md §3.8), read by definition, and the
-two indexed lookups (§2, §3.4) reading their index, never a scan. It reaches a backend's own
+indexed lookups (§2, §3.4, §3.8) reading their index, never a scan. It reaches a backend's own
 connection and the owner's, so `test_backend_agnostic.py` exempts it."""
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from egzos.model import ContextItem
 
 SHA = "a" * 64
 ROWS = 5000
+REST = {"item": "i1", "delete": 7, "actor": "user:alice", "principal": "interactive"}
 POSTGRES = os.environ.get("EGZOS_TEST_POSTGRES")
 on_postgres = pytest.mark.skipif(not POSTGRES, reason="no postgres database is named")
 
@@ -31,6 +32,18 @@ def _fill(backend):
             backend.put_upload({"id": f"u{n:05}", "principal": "t1", "item": f"i{n:05}"})
         backend.put(ContextItem(id="j1", kind="artifact", scope="n", content={"sha256": SHA}))
         backend.put_upload({"id": "v1", "principal": "t1", "item": "j1"})
+        for n in range(ROWS):  # records mostly purged, and a chain whose subjects are all apart
+            backend.put_deleted({"sha256": f"{n:064x}", "settled": n % 500 != 0, **REST,
+                                 "purge_after": f"2026-12-{n % 28 + 1:02}T00:00:00Z",
+                                 "purged": n % 10 != 0})
+            backend.audit_append({"ts": "t", "hash": f"h{n}", "prev_hash": f"p{n}",
+                                  "event": "item.copy", "subject": f"i{n:05}"})
+
+
+#: Each record and chain lookup (storage.md §3.8), with a value, its table and its index.
+PLACE_READS = [("DELETED_DUE", "2026-12-05T00:00:00Z", "deleted_blobs", "deleted_blobs_due"),
+               ("DELETED_UNSETTLED", None, "deleted_blobs", "deleted_blobs_unsettled"),
+               ("COPY_ENTRY", "i00042", "audit", "audit_subject")]
 
 
 #: What every sqlite store holds since the place was added, written out, so that a change to the
@@ -74,6 +87,13 @@ def test_each_lookup_on_sqlite_reads_its_index_and_never_scans_its_table(tmp_pat
     assert backend.upload_of("j1")["id"] == "v1"
     assert [s for s in seen if " FROM items" in s or " FROM uploads" in s] == [q.replace(
         "(?,", f"('{v}',") for q, v in [(sqlite.ITEMS_NAMING, SHA), (sqlite.UPLOAD_OF, "j1")]]
+    for name, value, table, index in PLACE_READS:  # each in its index's order: nothing sorted
+        args = [value] if value else []
+        plan = " | ".join(r[-1] for r in backend.db.execute(
+            f"EXPLAIN QUERY PLAN {getattr(sqlite, name)}", args))
+        assert f"SEARCH {table} USING INDEX {index}" in plan or plan == (
+            f"SCAN {table} USING INDEX {index}"), plan
+        assert "TEMP B-TREE" not in plan, plan
     backend.db.execute("UPDATE items SET doc = 'not json' WHERE id = 'i00001'")  # never passed over
     with pytest.raises(ValueError):
         backend.items_naming(SHA)
@@ -97,14 +117,23 @@ def test_sqlite_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_not
     backend.db.set_trace_callback(seen.append)
     assert backend.deleted_ready() is False
     assert caplog.messages == [f"the place for deleted bytes is not ready: {name}"]
-    with pytest.raises(NotIndexed):
-        backend.items_naming(SHA)
-    with pytest.raises(NotIndexed):
-        backend.upload_of("j1")
-    assert not [s for s in seen if "FROM items" in s or "FROM uploads" in s]
+    for read in _every_read(backend):
+        with pytest.raises(NotIndexed):
+            read()
+    assert not [s for s in seen if any(f"{w} {t}" in s for w in ("FROM", "INTO")
+                                       for t in ("items", "uploads", "deleted_blobs", "audit"))]
     if "CREATE" in change:  # defined otherwise: no open replaces it, and a first lookup reads it
         with pytest.raises(NotIndexed):
             SqliteBackend(tmp_path / "container.db").items_naming(SHA)
+
+
+def _every_read(backend):
+    record = {"sha256": SHA, "purge_after": "2026-12-05T00:00:00Z", "settled": False,
+              "purged": False, **REST}
+    return [lambda: backend.items_naming(SHA), lambda: backend.upload_of("j1"),
+            lambda: backend.get_deleted(SHA), lambda: backend.put_deleted(record),
+            lambda: backend.deleted_due("2026-12-05T00:00:00Z"), backend.deleted_unsettled,
+            lambda: backend.copy_entry("j1")]
 
 
 # --- postgres ------------------------------------------------------------------------------------
@@ -126,12 +155,18 @@ def test_each_lookup_on_postgres_reads_its_index_and_never_scans_its_table(where
 
     backend = make_backend()
     _fill(backend)
-    _owner(where, "ANALYZE {s}.items; ANALYZE {s}.uploads")
+    _owner(where, "ANALYZE {s}.items; ANALYZE {s}.uploads; ANALYZE {s}.deleted_blobs;"
+           " ANALYZE {s}.audit")
     for query, value, index in [(postgres.ITEMS_NAMING, SHA, "items_sha256"),
                                 (postgres.UPLOAD_OF, "j1", "uploads_item")]:
         plan = " | ".join(r[0] for r in backend.db.execute("EXPLAIN " + query, (value,)))
         assert f"Index Scan using {index}" in plan or f"Bitmap Index Scan on {index}" in plan, plan
         assert "Seq Scan" not in plan, plan
+    for name, value, _, index in PLACE_READS:  # a copy's first entry in its index's order
+        plan = " | ".join(r[0] for r in backend.db.execute(
+            "EXPLAIN " + getattr(postgres, name), [value] if value else []))
+        assert f"Index Scan using {index}" in plan or f"Bitmap Index Scan on {index}" in plan, plan
+        assert "Seq Scan" not in plan and (name != "COPY_ENTRY" or "Sort" not in plan), plan
     seen, run = [], backend._all  # and the lookups run those very statements
     monkeypatch.setattr(backend, "_all", lambda q, *a: seen.append(q) or run(q, *a))
     assert [i.id for i in backend.items_naming(SHA)] == ["j1"]
@@ -196,8 +231,9 @@ def test_postgres_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_n
         make_backend().upload_of("j1")
     assert backend.deleted_ready() is False
     assert caplog.messages == [f"the place for deleted bytes is not ready: {name}"] * 2
-    with pytest.raises(NotIndexed):
-        backend.items_naming(SHA)
+    for read in _every_read(backend):
+        with pytest.raises(NotIndexed):
+            read()
 
 
 @on_postgres

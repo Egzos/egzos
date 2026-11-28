@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   definition, valid and granted, and logs the missing piece by kind. `items_naming` (every item
   naming an address) and `upload_of` (an item's upload) read their index, or raise `NotIndexed`
   and read nothing. Nothing calls them yet.
+- **The record of a deleted address, and who made a copy** (`storage.md` §3.8, §4; #405): one
+  record per address, replaced in place and never deleted, read back as written; the records due
+  and those not settled are read from their own indexes. `copy_entry` finds the `item.copy` a copy
+  starts with from the chain's index, and `agent_copy` reads an agent's copy from it alone: a
+  `client` principal, an `agent:` actor and the person its grant acted for. A copy a person made,
+  approved or confirmed, or a client container `Token` made, is not an agent's. Nothing calls them
+  yet.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it

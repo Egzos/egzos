@@ -23,8 +23,10 @@ from psycopg import errors, pq
 from psycopg.sql import SQL, Identifier
 
 from egzos._types import (
+    AuditEntry,
     ConfirmChallenge,
     ConfirmCredential,
+    DeletedRecord,
     NotIndexed,
     Registration,
     StorageBusy,
@@ -32,7 +34,16 @@ from egzos._types import (
     UploadRecord,
     UserGrant,
 )
-from egzos.backends.base import ChainConflict, naming, place_ready, refuse_nul
+from egzos.backends.base import (
+    PUT_DELETED,
+    ChainConflict,
+    deleted_row,
+    first_copy,
+    naming,
+    place_ready,
+    refuse_nul,
+    utc,
+)
 from egzos.model import ContextItem, Node, Token
 from egzos.store.deleted import agent_kept
 
@@ -152,6 +163,13 @@ _PLACE_COLUMNS = [("sha256", "text", True, "C"), ("purge_after", "text", True, "
 #: The indexed lookups (storage.md §2, §3.4) by the indexes' own expression, each found re-read.
 ITEMS_NAMING = "SELECT doc FROM items WHERE doc_path(doc, '{content,sha256}') IN (%s, '?')"
 UPLOAD_OF = "SELECT doc FROM uploads WHERE doc_path(doc, '{item}') IN (%s, '?')"
+#: The records by their partial indexes (storage.md §3.8), each predicate the index's own, and a
+#: copy's first entry by `audit_subject`: the exact key alone, so the earliest is the index's first
+#: and an entry the index reads as `?` is not found.
+DELETED_DUE = ("SELECT doc FROM deleted_blobs WHERE settled AND NOT purged"
+               " AND purge_after <= %s ORDER BY purge_after")
+DELETED_UNSETTLED = "SELECT doc FROM deleted_blobs WHERE NOT settled ORDER BY sha256"
+COPY_ENTRY = "SELECT seq, doc FROM audit WHERE doc_path(doc, '{subject}') = %s ORDER BY seq LIMIT 1"
 #: The vendor's own API roles: where one exists, the step takes back what a default gave it.
 VENDOR_ROLES = ("anon", "authenticated", "service_role")
 
@@ -480,13 +498,39 @@ class PostgresBackend:
         rows = self._indexed_read(ITEMS_NAMING, sha256)
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
 
-    def _indexed_read(self, query: str, value: str) -> list[Any]:
+    def _place(self) -> None:
         if self._indexed is None:
             self.deleted_ready()
         if not self._indexed:
             raise NotIndexed("the place for deleted bytes' indexes are not there")
+
+    def _indexed_read(self, query: str, value: str) -> list[Any]:
+        self._place()
         # `doc_path` reads an escaped U+0000 as U+0001, so a value spelling one is looked up so
         return self._all(query, (value.replace("\\u0000", "\\u0001"),))
+
+    def get_deleted(self, sha256: str) -> DeletedRecord | None:
+        refuse_nul(sha256)
+        self._place()
+        return self._get("deleted_blobs", sha256=sha256)
+
+    def put_deleted(self, record: DeletedRecord) -> None:
+        values = deleted_row(record)
+        self._place()
+        self._write(PUT_DELETED, values)
+
+    def deleted_due(self, now: str) -> list[DeletedRecord]:
+        utc(now)
+        self._place()
+        return [json.loads(doc) for (doc,) in self._all(DELETED_DUE, (now,))]
+
+    def deleted_unsettled(self) -> list[DeletedRecord]:
+        self._place()
+        return [json.loads(doc) for (doc,) in self._all(DELETED_UNSETTLED)]
+
+    def copy_entry(self, item_id: str) -> AuditEntry | None:
+        refuse_nul(item_id)
+        return first_copy(self._indexed_read(COPY_ENTRY, item_id), item_id)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:
