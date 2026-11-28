@@ -61,9 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copied whole to `deleted/<hash>` in the removal's own step, recorded with a `purge_after` 30 days
   after it, and `blob.delete` is appended. Bytes the promoted store lost, or that do not hash to
   their address, move nothing; a copy that fails answers busy and writes nothing; a lookup that
-  fails keeps the bytes and the removal lands. The answer is the same either way. The copy in the
-  promoted store stays until the step after COMMIT lands; on postgres, nothing moves until the
-  owner's schema step has run.
+  fails keeps the bytes and the removal lands. The answer is the same either way. On postgres,
+  nothing moves until the owner's schema step has run.
+- **The promoted copy of a removed agent's file goes after the removal commits** (`storage.md`
+  §4; #405): in a short block under the lock, the copy in the promoted store is deleted where
+  nothing holds its address by then and its copy in `deleted/` is there, and the record is marked
+  settled whether it went or was kept; nothing is appended. A write of the same bytes before that
+  block keeps them. Where that block fails, the lock busy, a lookup or the store's delete, it is
+  logged, the record stays not settled for the pass to come, the removal still answers as it did,
+  and work queued after it still runs. On postgres, once the owner's schema step has run.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it

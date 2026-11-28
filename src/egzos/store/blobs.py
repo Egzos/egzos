@@ -193,7 +193,8 @@ class BlobStore:
 
     def _unpromote(self, sha: str) -> None:
         """Delete the copy at the promoted address `sha` now: only for one a failed write left
-        there that no item names (rest.md §4.7), never a `BlobStore` method."""
+        there that no item names (rest.md §4.7), or one whose bytes a removal set aside and that
+        nothing holds (storage.md §4), never a `BlobStore` method."""
         _check(sha)
         (self.root / "sha256" / sha).unlink(missing_ok=True)
 

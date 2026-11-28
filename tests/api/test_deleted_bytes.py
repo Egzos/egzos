@@ -55,7 +55,7 @@ def _kept_its_bytes(c):
             and _events(c, "blob.delete") == [])
 
 
-def test_removing_an_agents_kept_file_sets_its_bytes_aside_with_its_record_and_blob_delete(
+def test_removing_an_agents_kept_file_sets_its_bytes_aside_and_settles_after_the_commit(
         c, door, sign, places):
     kept = _kept(c, door, sign, places)
     answer = door.delete(f"/v1/items/{kept}", headers=sign())
@@ -67,9 +67,9 @@ def test_removing_an_agents_kept_file_sets_its_bytes_aside_with_its_record_and_b
         SHA, places[0].id, "user:alice", "interactive")
     assert entry["details"] == {"item": kept, "tombstone": tombstone["seq"], "purge_after": after}
     assert c.backend.get_deleted(SHA) == {
-        "sha256": SHA, "purge_after": after, "settled": False, "purged": False, "item": kept,
+        "sha256": SHA, "purge_after": after, "settled": True, "purged": False, "item": kept,
         "delete": entry["seq"], "actor": "user:alice", "principal": "interactive"}
-    assert c.blobs._deleted_has(SHA) and c.blobs.get(SHA) == DATA
+    assert c.blobs._deleted_has(SHA) and c.blobs.get(SHA) is None  # settled after the COMMIT
 
 
 def test_egzos_rm_sets_an_agents_kept_file_aside_and_answers_as_for_any_item(

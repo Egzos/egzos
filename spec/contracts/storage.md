@@ -730,8 +730,13 @@ store's `promote` keeps its name).
   copy is whole. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run,
   for the copy, the record and `blob.delete` inside the step, a failed copy's `StorageBusy`, and a
   missing copy, which `get` reads, so bytes in the promoted store that do not hash to their
-  address are missing however the store would copy them; not running for the delete after COMMIT
-  and the pass, so until they land the bytes sit in both places.
+  address are missing however the store would copy them, and for the delete after COMMIT, which
+  keeps the promoted copy where `deleted/<hash>` is not there; not running for the pass. A delete
+  after COMMIT that fails, its lock not taken in time, a lookup of what holds the address or the
+  store's delete failing, is logged and leaves the record not settled, as a crash does, and never
+  answers the removal, which has committed, nor stops the work queued after it (**a1p**; running
+  on sqlite, and on Postgres once the owner's schema step has run); until the pass lands such a
+  record's bytes sit in both places.
 - **One record per address.** The same address removed again while its record is not purged copies
   nothing: only `purge_after` moves to 30 days from the latest removal, and the new `blob.delete`
   says so, and the record is no longer settled. Where the record is purged, the bytes are copied
