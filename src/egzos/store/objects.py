@@ -3,8 +3,8 @@
 """
 Blob store on an object store, through OpenDAL (v0.7 §S): the directory store's surface and
 refusals (storage.md §4) over a synchronous `opendal.Operator`, whose root is the blob root, with
-`sha256/<hash>` and `staging/<hash>` under it. Using it needs `pip install "egzoscore[objects]"`;
-importing this module does not.
+`sha256/<hash>`, `staging/<hash>` and `deleted/<hash>` under it. Using it needs
+`pip install "egzoscore[objects]"`; importing this module does not.
 
 What each method relies on is read from `capability()`, never assumed:
 - `promote` copies where the service can (an S3-style store: one server-side copy, whole or not
@@ -14,6 +14,9 @@ What each method relies on is read from `capability()`, never assumed:
   its copy is written in place.
   Its delete, as `discard`'s, waits for the act's COMMIT (`defer`, §3.6); a crash before it leaves
   a staged copy a retried `promote` or the next open's sweep removes (§4).
+- `set_aside` copies promoted bytes to `deleted/<hash>` by `promote`'s way: a server-side copy,
+  through a name of its own in staging where the service renames too, else a `get`, which
+  re-hashes, and one write.
 - `settle` moves a transfer's copy (`stage_as`) to its address whole: a rename where the service
   has one, else a server-side copy and a delete, else a read, a write and a delete.
 - A blob is written as whole bytes in one `write`, never through `open(..., "wb")`, whose exit
@@ -168,6 +171,64 @@ class ObjectBlobStore:
             return False
         self.defer(sha)
         return True
+
+    def set_aside(self, sha: str) -> bool:
+        """The directory store's `set_aside` (storage.md §4), by the way `promotes_by` names: the
+        promoted bytes at `sha` copied whole to `deleted/<sha>`; False where there are none."""
+        _check(sha)
+        src, dst = f"sha256/{sha}", f"deleted/{sha}"
+        if self.promotes_by == "read+write+delete":
+            data = self.get(sha)
+            if data is None:
+                return False
+            self.op.write(dst, data)
+            return True
+        if not self.op.exists(src):
+            return False
+        try:
+            if self.promotes_by == "copy+rename+delete":
+                tmp = f"staging/{ulid()}"  # the sweep's, if a crash leaves it (§4)
+                self.op.copy(src, tmp)
+                self.op.rename(tmp, dst)
+            else:
+                self.op.copy(src, dst)
+        except self._missing:
+            return False
+        return True
+
+    def purge(self, sha: str) -> bool:
+        """The directory store's `purge`: `deleted/<sha>` deleted now, True if there was a copy."""
+        _check(sha)
+        key = f"deleted/{sha}"
+        if not self.op.exists(key):  # `delete` is silent on a missing key
+            return False
+        self.op.delete(key)
+        return True
+
+    def _deleted_has(self, sha: str) -> bool:
+        """The directory store's `_deleted_has`: whether `deleted/<sha>` holds a copy."""
+        _check(sha)
+        return self.op.exists(f"deleted/{sha}")
+
+    def _deleted_names(self) -> list[str]:
+        """Every address in `deleted/`, for the place's pass alone: the store's own listing."""
+        names = (entry.path.rpartition("/")[2] for entry in self.op.list("deleted/"))
+        return sorted(name for name in names if _is_digest(name))
+
+    def _restore(self, sha: str) -> bool:
+        """The directory store's `_restore`: the copy at `deleted/<sha>` written back whole, only
+        where it hashes to `sha`, over whatever at the address does not; True only where `get`
+        now answers with it."""
+        _check(sha)
+        try:
+            data = self.op.read(f"deleted/{sha}")
+        except self._missing:
+            return False
+        if self.digest(data) != sha:
+            return False
+        if self.get(sha) is None:
+            self.op.write(f"sha256/{sha}", data)  # one whole write, never create-only
+        return self.get(sha) is not None
 
     def _unstage(self, sha: str) -> bool:
         """Delete the bytes staged at `sha` now, True if there were any: what `defer` runs."""

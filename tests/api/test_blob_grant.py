@@ -331,6 +331,17 @@ def test_bytes_the_item_no_longer_names_or_no_longer_held_are_refused(c, door, t
     assert door.get(url).content == NOT_FOUND and _check(c) == 4
 
 
+def test_bytes_only_in_the_place_for_deleted_bytes_are_never_served(c, door, tmp_path):
+    """storage.md §4: `deleted/<hash>` is a location no read path addresses; a grant for bytes
+    that sit only there is spent at check 8, as for bytes no longer held."""
+    item = _artifact(c, tmp_path)
+    url, sha = _url(door, c.owner, item), item.content["sha256"]
+    assert c.blobs.set_aside(sha) is True
+    c.blobs._unpromote(sha)
+    assert door.get(url).content == NOT_FOUND and _check(c) == 8
+    assert c.store.blob_pull(item, token=c.owner, **KW) is None and not _events(c, "blob.pull")
+
+
 @pytest.mark.parametrize("fault", ["cut short", "other bytes"])
 def test_bytes_that_no_longer_hash_to_their_address_are_never_served(c, door, tmp_path, fault):
     """storage.md §4: a store can lose bytes but never substitute them, on the route and in

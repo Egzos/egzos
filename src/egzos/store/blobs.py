@@ -1,7 +1,8 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """
-Blob store — content-addressed (sha256), with a staging prefix invisible to resolution (v0.3 §5).
+Blob store — content-addressed (sha256), with a staging prefix invisible to resolution (v0.3 §5)
+and a place for deleted bytes that nothing reads (storage.md §4, v0.7 §AN).
 Lives inside the store module on the Store/Vault seam (v0.5 §D, R5): no back-references into
 nodes, resolver or items, so it moves to Vault whole at Phase 5.
 
@@ -29,6 +30,7 @@ class BlobStore:
         self.root = Path(root)
         (self.root / "sha256").mkdir(parents=True, exist_ok=True)
         (self.root / "staging").mkdir(parents=True, exist_ok=True)
+        (self.root / "deleted").mkdir(parents=True, exist_ok=True)
         # What a staged delete waits for (storage.md §3.6): the container hands it to its backend's
         # after-commit work, which re-checks that nothing holds the address; unwired, it runs now.
         self.defer: Callable[[str], object] = self._unstage
@@ -123,6 +125,61 @@ class BlobStore:
             return False
         self.defer(sha)
         return True
+
+    def set_aside(self, sha: str) -> bool:
+        """Copy the promoted bytes at `sha` whole to `deleted/<sha>`, the place for deleted bytes,
+        which `get` and `exists` never address (storage.md §4). A hard link where the root's
+        filesystem has one, its integrity the store's; else a read that re-hashes, so bytes that
+        do not hash count as missing. False where there are none, and nothing is written."""
+        _check(sha)
+        dst, tmp = self.root / "deleted" / sha, self.root / "staging" / ulid()
+        try:
+            os.link(self.root / "sha256" / sha, tmp)
+        except OSError:
+            data = self.get(sha)
+            if data is None:
+                return False
+            self._whole(dst, lambda tmp: tmp.write_bytes(data))
+            return True
+        try:
+            os.replace(tmp, dst)
+        finally:
+            tmp.unlink(missing_ok=True)  # a rename onto a link of the same file leaves its source
+        _sync(dst.parent)
+        return True
+
+    def purge(self, sha: str) -> bool:
+        """Delete `deleted/<sha>` now, True if there was a copy; never `sha256/` or `staging/`."""
+        _check(sha)
+        path = self.root / "deleted" / sha
+        if not path.exists():
+            return False
+        path.unlink(missing_ok=True)
+        return True
+
+    def _deleted_has(self, sha: str) -> bool:
+        """Whether `deleted/<sha>` holds a copy, whole by `set_aside`'s construction: for the
+        place's own code alone, never a reader's."""
+        _check(sha)
+        return (self.root / "deleted" / sha).exists()
+
+    def _deleted_names(self) -> list[str]:
+        """Every address in `deleted/`, for the place's pass alone (storage.md §4): the store's own
+        listing, no `BlobStore` method and no reader's."""
+        return sorted(p.name for p in (self.root / "deleted").iterdir() if _is_digest(p.name))
+
+    def _restore(self, sha: str) -> bool:
+        """Put the copy at `deleted/<sha>` back at its promoted address whole, only where it hashes
+        to `sha`, replacing whatever there does not: repair, never the return of a removed file
+        (storage.md §4). True only where `get` now answers with those bytes."""
+        _check(sha)
+        path = self.root / "deleted" / sha
+        data = path.read_bytes() if path.exists() else None
+        if data is None or self.digest(data) != sha:
+            return False
+        if self.get(sha) is None:
+            self._whole(self.root / "sha256" / sha, lambda tmp: tmp.write_bytes(data))
+        return self.get(sha) is not None
 
     def _unstage(self, sha: str) -> bool:
         """Delete the bytes staged at `sha` now, True if there were any: what `defer` runs."""

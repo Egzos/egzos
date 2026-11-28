@@ -45,7 +45,7 @@ CONTAINER_STATE = frozenset(
 )
 
 BLOB_STORE = frozenset({"put", "stage", "stage_as", "settle", "promote", "get", "exists",
-                        "discard"})
+                        "discard", "set_aside", "purge"})
 
 
 def _methods(protocol: type) -> frozenset[str]:
@@ -90,9 +90,18 @@ def test_blob_store_exposes_no_read_path_into_staging():
     `get` and `exists` address `sha256/<hash>` only; the guard here is that no *additional* reader
     appears alongside them, since a `get_staged`/`list_staging` would make staging resolvable.
     """
-    writers = {"put", "stage", "stage_as", "settle", "promote", "discard"}
+    writers = {"put", "stage", "stage_as", "settle", "promote", "discard", "set_aside", "purge"}
     readers = {name for name in _methods(t.BlobStore) if name not in writers}
     assert readers == {"get", "exists"}
+
+
+def test_the_place_for_deleted_bytes_has_a_copy_in_and_a_delete_and_no_reader():
+    """storage.md §4: `deleted/<hash>` is a location, as staging is; the move's copy and the pass's
+    delete report to their internal caller, and nothing in the Protocol reads or lists it."""
+    hints = typing.get_type_hints
+    assert hints(t.BlobStore.set_aside)["return"] is bool
+    assert hints(t.BlobStore.purge)["return"] is bool
+    assert not {name for name in _methods(t.BlobStore) if "deleted" in name or "list" in name}
 
 
 def test_promote_reports_to_its_internal_caller():

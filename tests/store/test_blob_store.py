@@ -67,10 +67,9 @@ def test_a_name_that_is_not_a_digest_is_refused(blobs, staged, name):
     blobs.put(DATA)
     blobs.stage(DATA)
     assert blobs.get(name) is None and blobs.exists(name) is False
-    with pytest.raises(ValueError):
-        blobs.promote(name)
-    with pytest.raises(ValueError):
-        blobs.discard(name)
+    for write in (blobs.promote, blobs.discard, blobs.set_aside, blobs.purge):
+        with pytest.raises(ValueError):
+            write(name)
     assert blobs.get(SHA) == DATA and staged(blobs, SHA) == DATA
 
 

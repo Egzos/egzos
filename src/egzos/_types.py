@@ -706,6 +706,7 @@ class BlobStore(Protocol):
 
     The staging prefix is invisible to resolution: `get`/`exists` address `sha256/<hash>` ONLY, and
     no flag or alternate method reads `staging/`. A staged blob is unaddressable until `promote`.
+    The place for deleted bytes, `deleted/<hash>`, is a third location no reader addresses either.
 
     Moves to Vault whole at Phase 5 (R5) — no back-reference into nodes, resolver or items, and
     addressing is by `sha256` alone.
@@ -725,6 +726,10 @@ class BlobStore(Protocol):
     def discard(self, sha: str) -> bool: ...
     #: ^ deletes STAGED bytes only, never promoted ones ([0.3 · 44]); True if there were any.
     #:   Internal: rest.md §4.4's discard of an orphan and a staged item's tombstone.
+    def set_aside(self, sha: str) -> bool: ...
+    #: ^ promoted bytes copied whole to `deleted/<hash>`; False where none. Internal: the move.
+    def purge(self, sha: str) -> bool: ...
+    #: ^ deletes `deleted/<hash>` only; True if there was a copy. Internal: the place's pass.
 
 
 #: The two contracts F3 split out of the skeleton's union, and the third seam that was already
