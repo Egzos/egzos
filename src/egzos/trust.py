@@ -39,6 +39,7 @@ from egzos.ledger import Ledger
 from egzos.model import RING_RANK, ROLE_BUNDLES, ContextItem, Node, Token, canonical, now_iso
 from egzos.store.blobs import ADDRESS_QUERY, _is_digest
 from egzos.store.nodes import NodeService
+from egzos.store.uploads import Uploads
 
 
 class TrustError(Exception):
@@ -239,8 +240,8 @@ class TrustEngine:
         except (TypeError, ValueError):
             return None
         now = self.clock()
-        if (key is None or node is None or record["principal"] != token.id
-                or record["actor"] != token.owner or not token.has("remember")
+        if (key is None or node is None or not Uploads.opened(token, record)
+                or not token.has("remember")
                 or not self.covers(token, node) or record["discarded"] or record["staged"]
                 or record["item"] is not None or ends - now < UPLOAD_ADDRESS_LIFETIME_SECONDS):
             return None
@@ -279,6 +280,14 @@ class TrustEngine:
         a block of its own after it."""
         digest = hashlib.sha256(address["sig"].encode()).hexdigest()
         return self.backend.spend_grant(digest, address["expires_at"])
+
+    def remembers(self, token: Token, record: UploadRecord, issued: float) -> bool:
+        """Item 2a check 6, read now: the opener is live and holds `remember` on the upload's
+        scope, and was not granted after `issued` (revoked and granted again since, it is not the
+        one its address named), as §6's check 5 reads a grant's token."""
+        node = self.backend.get_node(record["scope"])
+        return (node is not None and token.has("remember") and self.covers(token, node)
+                and not _after(token.created_at, issued))
 
     def pull_refusal(
         self, token: Token | None, item: ContextItem | None, minted: float | None = None

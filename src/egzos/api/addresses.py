@@ -11,8 +11,9 @@ counts it, and the window's `rest.tally` tallies it under `forged`. One that ver
 opener's: that token's bucket is read before check 3, and a refusal at check 3 or 4 counts in it
 and appends `context.fetch` with the check, its `ref` the upload's id, attributed to the opener.
 No entry carries the address's `sig` or `expires_at`. Check 4 spends the address, whatever the
-later checks decide. Checks 5 to 7 and the transfer are not served yet, so an address past check 4
-is spent and answered with §3's refusal, and appends nothing.
+later checks decide. Check 5 marks the opener's upload as receiving until the address's cut-off,
+and check 6 reads the opener once; a refusal at either is traced and counted as one at check 3
+is, its mark cleared. The door then admits the transfer and reads its bytes as item 2 does.
 """
 
 from __future__ import annotations
@@ -20,12 +21,14 @@ from __future__ import annotations
 from typing import Any
 
 from egzos._ids import is_ulid
-from egzos._types import UploadAddress
+from egzos._types import UPLOAD_ADDRESS_LIFETIME_SECONDS, UploadAddress
 from egzos.api.blobs import _SIG, _TOKEN
 from egzos.api.throttle import Throttle
 from egzos.container import Container
 from egzos.ledger import attributed
+from egzos.model import Token
 from egzos.store.blobs import ADDRESS_QUERY, _is_digest
+from egzos.store.uploads import ADDRESS_CUTOFF_SECONDS, Admission
 from egzos.trust import _SIZE, grant_expiry
 
 
@@ -44,26 +47,52 @@ def descriptor(upload_id: str, params: Any) -> UploadAddress | None:
     return None
 
 
-def refuse(c: Container, throttle: Throttle, source: str | None, upload_id: str,
-           params: Any) -> None:
-    """Checks 1 to 4 on an address, with the trace and the bucket each refusal takes. The caller
-    answers §3's refusal in every case."""
+def checked(c: Container, throttle: Throttle, source: str | None, upload_id: str,
+            params: Any) -> tuple[str, Token, Admission] | None:
+    """Checks 1 to 6 on an address, with the trace and the bucket each refusal takes: None for
+    §3's refusal, or the opener's id, its token as it stands now, and check 5's mark. A store
+    that waits past the bounded wait at check 4, 5 or a refusal's entry raises `StorageBusy`."""
     address = descriptor(upload_id, params)                                 # 1
     if address is None or not c.trust.verify_address(address):              # 2
         throttle.count(source, refused=False, forged=True)
-        return
+        return None
     opener = address["opener"]
     if throttle.token_holds(opener):
         # §2 item 7: counted and not evaluated, so neither spent nor traced; its release is.
         throttle.count_token(opener, refused=True)
-        return
-    if (grant_expiry(address["expires_at"]) or 0.0) <= c.trust.clock():    # 3
+        return None
+    expires = grant_expiry(address["expires_at"]) or 0.0
+    if expires <= c.trust.clock():                                          # 3
         failed = 3
     elif not c.trust.spend_address(address):                                # 4
         failed = 4
     else:
-        return  # spent; checks 5 to 7 and the transfer are not served yet
-    # The opener as it stands now: never None, as an id no record holds is a revoked stand-in.
+        # The opener as it stands now: never None, as an id no record holds is a revoked stand-in.
+        token = c.trust.named(opener)
+        # A busy store here appends nothing: the entry would need the very lock that did not
+        # come free (a1p). The address stays spent.
+        taken = c.uploads.mark(token, upload_id, int(address["size"]), address["sha256"],
+                               expires + ADDRESS_CUTOFF_SECONDS)            # 5
+        if taken is None:
+            failed = 5
+        else:
+            held = False
+            try:
+                held = c.trust.remembers(token, taken.record,
+                                         expires - UPLOAD_ADDRESS_LIFETIME_SECONDS)  # 6
+            finally:
+                if not held:  # refused, or failed: its mark is cleared either way
+                    c.uploads.unmark(upload_id, taken.name)
+            if held:
+                return opener, token, taken
+            failed = 6
+    refused(c, throttle, opener, upload_id, failed)
+    return None
+
+
+def refused(c: Container, throttle: Throttle, opener: str, upload_id: str, failed: int) -> None:
+    """A refusal at check 3 or later, of an address whose `sig` verified: counted in the opener's
+    bucket, then `context.fetch` with the check, attributed to the opener as it stands now."""
     token = c.trust.named(opener)
     throttle.count_token(opener, refused=False)
     with attributed(token):

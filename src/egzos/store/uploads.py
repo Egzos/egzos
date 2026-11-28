@@ -52,6 +52,8 @@ FILE_CALL_MAX_BYTES = 131072
 OPENER_READS, PERSON_READS, AGENT_READS = 1, 2, 1
 #: §4.4 item 2: a bearer transfer's mark lapses this long after its admission, and is cut off.
 TRANSFER_CUTOFF_SECONDS = 1800
+#: §4.4 item 2a: an address's transfer is cut off this long after the address's `expires_at`.
+ADDRESS_CUTOFF_SECONDS = 900
 #: §4.4 item 2a: how long past its mark's time the open-time sweep leaves a transfer's own copy,
 #: so a door whose clock runs a little ahead takes none from a transfer still writing it.
 SWEEP_GRACE_SECONDS = 60
@@ -178,7 +180,8 @@ class Uploads:
         return (not record["discarded"] and record["staged"] and record["item"] is None
                 and self.expired(record))
 
-    def opened(self, token: Token, record: UploadRecord) -> bool:
+    @staticmethod
+    def opened(token: Token, record: UploadRecord) -> bool:
         """Whether `token` opened `record`: the `Token.id` and `owner` recorded at open."""
         return record["principal"] == token.id and record["actor"] == token.owner
 
@@ -232,6 +235,12 @@ class Uploads:
             return None
         return record
 
+    def _found(self, upload_id: str) -> UploadRecord | None:
+        """The upload, unless it is gone or discarded: an address's transfer, after its check 5,
+        checks no more than this (item 2a), its upload's own hour included."""
+        record = self.backend.get_upload(upload_id)
+        return None if record is None or record["discarded"] else record
+
     # -- 2 · bytes ------------------------------------------------------------------------------
     @staticmethod
     def _mark(record: UploadRecord | None, now: float, *, admitted: bool = False) -> str | None:
@@ -258,17 +267,41 @@ class Uploads:
                 agents += bool(r.get("client"))
         return held, opener, person, agents
 
-    def admit(self, token: Token, upload_id: str) -> Admission | str | None:
-        """§4.4 item 2, in one step before the body is read: the caller's live upload is refused
-        (`receiving`, `too_many_uploads`, `too_many_transfers`, each with `upload.put`), or marked
-        as receiving for `TRANSFER_CUTOFF_SECONDS`; None, appending nothing, if it is not one."""
+    def mark(self, token: Token, upload_id: str, size: int, sha256: str, until: float
+             ) -> Admission | None:
+        """§4.4 item 2a's check 5, in one step: `token`'s live upload of this `size` and `sha256`,
+        its bytes not arrived and no transfer to it running by either route, marked as receiving
+        until `until`, its address's cut-off; None, appending nothing, for any other. The mark is
+        no read until `admit` takes one."""
         with self.backend.atomic():
             self._cleared()
-            record = self.live(token, upload_id)
-            if record is None:
+            record, now = self.live(token, upload_id), self.clock()
+            if (record is None or (record["size"], record["sha256"]) != (size, sha256)
+                    or record["staged"] or self._mark(record, now) is not None):
                 return None
+            taken = Admission(record, ulid(int(now * 1000)), until)
+            self.backend.put_upload({**record, "receiving": {
+                "by": taken.name, "until": until, "admitted": False}})
+        return taken
+
+    def admit(self, token: Token, upload_id: str, marked: Admission | None = None
+              ) -> Admission | str | None:
+        """§4.4 item 2, in one step before the body is read: the caller's live upload is refused
+        (`receiving`, `too_many_uploads`, `too_many_transfers`, each with `upload.put`), or marked
+        as receiving for `TRANSFER_CUTOFF_SECONDS`; None, appending nothing, if it is not one.
+        With `marked`, an address's transfer past its check 6: its mark, still its own on an upload
+        not discarded, takes its read, or is cleared with the refusal; None if it is not there."""
+        with self.backend.atomic():
+            self._cleared()
+            record = self.live(token, upload_id) if marked is None else self._found(upload_id)
             now, reason = self.clock(), None
-            if self._mark(record, now) is not None:
+            if record is not None and marked is not None and self._mark(record, now) != marked.name:
+                record = None
+            if record is None:
+                if marked is not None:
+                    self._unmark(upload_id, marked.name)
+                return None
+            if marked is None and self._mark(record, now) is not None:
                 reason = "receiving"
             else:
                 held, opener, person, agents = self._census(record, now)
@@ -278,10 +311,13 @@ class Uploads:
                       or (record.get("client") and agents >= AGENT_READS)):
                     reason = "too_many_transfers"
             if reason is not None:
+                if marked is not None:
+                    self._unmark(upload_id, marked.name)
                 self._put_entry(token, record, {"outcome": "refused", "reason": reason})
                 return reason
             # Made from the clock its upload's hour is kept by (`sweep`), after it was found live.
-            taken = Admission(record, ulid(int(now * 1000)), now + TRANSFER_CUTOFF_SECONDS)
+            taken = marked or Admission(
+                record, ulid(int(now * 1000)), now + TRANSFER_CUTOFF_SECONDS)
             self.backend.put_upload({**record, "receiving": {
                 "by": taken.name, "until": taken.until, "admitted": True}})
         return taken
@@ -315,13 +351,14 @@ class Uploads:
         except Exception as e:
             log.warning("a transfer's mark was not cleared (%s); it lapses", type(e).__name__)
 
-    def cut(self, token: Token, upload_id: str, name: str) -> bool:
+    def cut(self, token: Token, upload_id: str, name: str, *, address: bool = False) -> bool:
         """§4.4 item 2's cut-off: the read freed and `upload.put` (`refused`, `stalled`) appended;
-        False, appending nothing, where the id is no longer the caller's live upload."""
+        False, appending nothing, where the id is no longer the caller's live upload (with
+        `address`, gone or discarded)."""
         with self.backend.atomic():
             self._cleared()
             self._unmark(upload_id, name)
-            record = self.live(token, upload_id)
+            record = self._found(upload_id) if address else self.live(token, upload_id)
             if record is not None:
                 self._put_entry(token, record, {"outcome": "refused", "reason": "stalled"})
         return record is not None
@@ -359,19 +396,22 @@ class Uploads:
         return staged
 
     def commit_bytes(self, token: Token, upload_id: str, staged: Staged | None,
-                     name: str | None = None) -> str | None:
+                     name: str | None = None, address: bool = False) -> str | None:
         """`put`'s half under the write lock, answering as `put` does, which moves the copy to its
         address (`BlobStore.settle`) last. Short of the move, any end deletes that copy alone;
         after it, a failed COMMIT leaves the address's bytes to the sweep. Transfer `name`'s mark
-        is cleared at any end, and found lapsed or another's, it is `stalled`."""
+        is cleared at any end, and found lapsed or another's, it is `stalled`. With `address`
+        (item 2a), the upload need only be there and not discarded, and a mark not this
+        transfer's at all is None, as a lapsed one of its own is `stalled`."""
         with self._abandoning(staged), self._unmarking(upload_id, name), self.backend.atomic():
             self._cleared()
-            running = name is None or self._mark(self.backend.get_upload(upload_id),
-                                                 self.clock()) == name
+            found = self.backend.get_upload(upload_id)
+            running = name is None or self._mark(found, self.clock()) == name
+            ours = ((found or {}).get("receiving") or {}).get("by") == name
             if name is not None:
                 self._unmark(upload_id, name)
-            record = self.live(token, upload_id)
-            if record is None:
+            record = self._found(upload_id) if address else self.live(token, upload_id)
+            if record is None or (address and not ours):
                 return None
             reason = None
             if not running:

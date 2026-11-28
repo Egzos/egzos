@@ -94,7 +94,7 @@ own.
    revoked token, an expired token, and every failure of `identity.md` §3 get status `401`, the body
    `{"error":"unauthorized"}`, and `WWW-Authenticate: Bearer` with no parameters, byte-identical
    across all of them, on every route that reads a bearer: §6's redemption and §4.4 item 2a's
-   upload address read none (v0.7 §AL; **a1p**; running, the address, on its checks 1 to 4).
+   upload address read none (v0.7 §AL; **a1p**; running).
    **a1p**, applying
    `capabilities.md` §6 clause 1: an answer that varied would test a token value without holding one.
    RFC 9728's `resource_metadata` parameter belongs to the MCP surface at `/mcp` (`identity.md` §7)
@@ -109,8 +109,7 @@ own.
    or the use of §4.4 item 2a's upload address**, whose descriptor's opener is the token that keys
    the third bucket, with the address's own checks for §6's; an address refused at its check 7,
    at its admission (§4.4 item 2) or on item 1's 16 at its last step counts in no bucket and
-   appends what item 2 or 2a says (v0.7 §AL; **a1p**; running for the address's checks 1 to 4,
-   not for its checks 5 to 7, its admission or its last step, which do not run yet):
+   appends what item 2 or 2a says (v0.7 §AL; **a1p**; running):
    - **What counts:** what a sweep looks like, and nothing else: every `401` answer, and every
      redemption whose descriptor fails §6's check 1 or 2. **decided** (the Chief on #141,
      2026-10-09). A redemption refused at check 3 or later is a refusal of a *verified* descriptor,
@@ -227,7 +226,7 @@ It is the answer to every one of these, with no distinction between them:
   caller's `GET` or `DELETE` at `/mcp` gets the transport's `405`, since `/mcp`'s `401` already
   tells everyone it exists (`identity.md` §7);
 - a `BlobGrant` redemption that fails any check (§6), and an upload address that fails any of §4.4
-  item 2a's checks 1 to 6 (v0.7 §AL; **a1p**; running for checks 1 to 4, not for 5 and 6).
+  item 2a's checks 1 to 6 (v0.7 §AL; **a1p**; running).
 
 **The move gate keeps its order.** `organize` is checked before the audience delta is computed
 (`container.md` §6), so the refusal is the same whichever branch the move would have taken.
@@ -294,7 +293,7 @@ spec's job).
 | `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | `item.add`; `blob.put` where an artifact is promoted |
 | `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | none |
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; not running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, not running) | none; `context.fetch` on a refusal |
-| `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; its checks 1 to 4 running, its checks 5 to 7 and transfer not) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
+| `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, not running) | `upload.discard` |
 | `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
 | `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen | — (new: v0.7 §V) | as move, with `item.copy` |
@@ -1091,8 +1090,8 @@ storage (v0.7 §S).
    own 4. Once its bytes are staged, it holds one of its person's 16, as v0.7 §AC counts a
    person's agents, and as an orphan it is its person's to see and discard (below).
    **Its bytes are refused while its person holds 16** (**a1p**, keeping the cap above; running
-   on item 2's route, counted before a byte of the body is read and again under the lock; not
-   running on item 2a's): a transfer to it is admitted
+   on both routes, counted before a byte of the body is read and again under the lock): a
+   transfer to it is admitted
    (item 2) only where its person holds fewer than 16, and
    the step that records its staged bytes counts the 16 again, under the lock; a running transfer
    holds no slot, its bytes not having arrived. Where either count finds 16 it answers `429` with
@@ -1138,8 +1137,8 @@ storage (v0.7 §S).
    as `StorageBusy` does (v0.7 §AL, §AN; **a1p**; running on this route), appending
    nothing: like every `503` it wrote nothing, the upload stands as it was, and the same bytes
    may be sent again.
-   **Each transfer is admitted before a byte of its body is read** (v0.7 §AL; **a1p**; running
-   on this route, not on item 2a's), on both routes, in one atomic step that counts and takes
+   **Each transfer is admitted before a byte of its body is read** (v0.7 §AL; **a1p**; running),
+   on both routes, in one atomic step that counts and takes
    its read (on item 2's route
    with its receiving mark; on item 2a's after check 6, its mark already set). Counting this
    transfer, its opener reads 1 body at this door, its person (counted as item 1 counts the 16)
@@ -1159,8 +1158,8 @@ storage (v0.7 §S).
    under it, whether or not the process that set it still runs. A limit the door sets on every
    body at once is applied only after these, and admits more than one person's reads, so no one
    opener or person fills it.
-2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its redemption with no bearer and checks
-   1 to 4; not running: its issue, checks 5 to 7, the transfer and what follows them).
+2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its redemption with no bearer, its checks,
+   the transfer and what follows them; not running: its issue).
    `put_url` is the URL `<public
    origin>/v1/uploads/<id>?opener=<Token.id>&size=<n>&sha256=<hex>&expires_at=<UTC
    ISO-8601>&sig=<sig>`, to which the caller sends a `PUT`, each value percent-encoded, the origin
@@ -1173,8 +1172,7 @@ storage (v0.7 §S).
    number. The
    `use` field is in no `BlobGrant`, so no grant's `sig` verifies as an address and no address's
    as a grant (running in Trust's signing and verification and at `PUT /v1/uploads/{id}`; no
-   route issues an address yet, and until checks 5 to 7 run an address that passes check 4 is
-   spent there and answered with §3's refusal, appending nothing and counting in no bucket).
+   route issues an address yet).
    Where the container names no `identity.origin` and the request came over stdio, or
    §6's key signs nothing, no address is given: an open answers as §4.7 says for that case, and
    `POST /v1/uploads/{id}/address` is §3's refusal.
@@ -1212,9 +1210,12 @@ storage (v0.7 §S).
      again since is refused here, and may ask for a fresh address for the same upload;
      (7) the bytes, read only up to `size`, are exactly `size` long and hash to `sha256`. Checks
      1 to 6 refuse with §3's refusal, byte-identical whichever failed: a second use, a late use
-     and a forged one answer alike. A check 5 or a last step that waits past the bounded wait
-     answers as `StorageBusy` does, appending nothing; the address is spent, and its opener may
-     ask for a fresh one. Between checks 6 and 7 the transfer is admitted as item 2 says, its
+     and a forged one answer alike. Check 4's spend, check 5, the admission, the cut-off, a last
+     step, or a refusal's count or entry at checks 3 to 6, that waits past the bounded wait answers
+     as `StorageBusy` does, appending nothing, since the entry would need the lock that did not
+     come free (**a1p**); once check 4 has spent the address it stays spent, and its opener may ask
+     for a fresh one; where only a refusal's entry waited, its bucket has already counted it.
+     Between checks 6 and 7 the transfer is admitted as item 2 says, its
      answers there being item 2's; an address refused there is spent, and its opener may ask for a
      fresh one. Nothing after check 6 refuses for time but this: a transfer still running 900
      seconds after its address's `expires_at` is cut off, staging nothing, with `upload.put`
@@ -1235,11 +1236,11 @@ storage (v0.7 §S).
      upload is not discarded, and no bytes at the shared address are touched. A copy a crash leaves
      is deleted by the open-time sweep (`storage.md` §3.6, §4) once no live mark names its transfer
      and a minute has passed since its mark's time, so a door whose clock runs a little ahead takes
-     no copy from a transfer still writing (**a1p**). Running on item 2's route, where the copy's
+     no copy from a transfer still writing (**a1p**). Running on both routes, where the copy's
      name is its mark's: a copy no mark names (one
      whose mark was cleared before its delete ran, or a transfer's that set none) is taken once an
      upload's hour has passed since its name, a ULID, was made after its upload was found live,
-     when no step can record it (**a1p**). Not running on the address route.
+     when no step can record it (**a1p**).
    - **On success** the bytes are staged as item 2 stages them, the bytes step is spent, and
      `upload.put` (`outcome: staged`) is appended, attributed to the opener. `200` `{"upload",
      "sha256"}` with §3's headers.
@@ -1247,8 +1248,7 @@ storage (v0.7 §S).
      `items: []`, the failed check in `details`, attributed to the opener, and counts toward its
      per-token bucket, as §6's refused redemption does. Its `ref` is the upload's id. No entry the
      address route appends, `context.fetch` or `upload.put`, carries the address's `sig`, its
-     `expires_at` or `put_url`; each names the upload by its id (**a1p**; running at checks 1 to
-     4, not at 5 to 7). An address
+     `expires_at` or `put_url`; each names the upload by its id (**a1p**; running). An address
      replayed after its spend is refused at check 4 each time it arrives, appending its
      `context.fetch` and counting in its opener's bucket, as a replayed grant does; once that
      bucket holds, the replay, the opener's own downloads (§6) and the use of its other addresses
