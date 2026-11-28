@@ -303,7 +303,11 @@ upload_of(item_id)                               -> UploadRecord | None   # the 
   the same transaction, so a spend whose act fails rolls back with it.
 - **The records that hold a transfer's mark are found by the substrate** (`rest.md` §4.4 item 2;
   **a1p**, running): `receiving=True` lists them alone, lapsed marks included, chosen by the
-  database from the stored text, and an admission counts reads from those alone.
+  database from the stored text, and an admission counts reads from those alone. An index holds
+  only those records: sqlite makes it at every open; on Postgres a new schema holds it and the
+  owner's schema step gives it to one made before, from outside (§3.7), refused where another
+  relation holds its name; it is not the place for deleted bytes' (`deleted_ready` does not need
+  it). Until the step has run, Postgres lists the same records by reading every record's text.
 - **A discarded upload is kept, marked `discarded`**, and its history reads back. No method deletes
   one. No column holds a secret: an upload names its principal, scope, display name, type, size
   and digest.

@@ -332,10 +332,11 @@ def create_app(
                 yield
         finally:
             task.cancel()
-            # A body still staging finishes, and its read is freed, before the door ends; the
-            # next run of the door has workers of its own.
-            await asyncio.to_thread(workers.shutdown)
-            workers = ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
+            # A body still staging finishes, and its read is freed, before the door ends. The next
+            # run's workers are put in place first, so a request reaching them meanwhile finds
+            # workers that take it.
+            ended, workers = workers, ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
+            await asyncio.to_thread(ended.shutdown)
 
     def public() -> str:
         """The container's public origin (identity.md §2), read on every request so that a

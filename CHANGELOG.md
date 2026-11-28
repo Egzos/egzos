@@ -163,7 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records that hold a mark alone (`list_uploads(receiving=True)`, `storage.md` §3.4); the
   open-time sweep leaves a transfer's own copy a minute past its mark's time; bodies are hashed
   and written on two workers of the door's own; and staged bytes of another size at an address
-  are replaced when a transfer's copy settles there.
+  are replaced when a transfer's copy settles there. On Postgres the owner's schema step
+  (`upgrade_schema`) also makes the index those reads are counted through, and `downgrade_schema`
+  drops it; when the door ends, the next run's workers are in place before the old ones shut down.
 - **The upload's readings, settled** (`rest.md` §2, §4.4, §4.7, `storage.md` §3.5, §4, `events.md`
   §1; a note under v0.7 §AN): an agent's bytes are refused while its person holds 16, counted at
   admission and again when they are recorded; each transfer is admitted before its body is read,

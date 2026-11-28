@@ -145,8 +145,19 @@ _PLACE_INDEXES = [(n, f"CREATE INDEX IF NOT EXISTS {n} ON {on};\n") for n, on in
     ("uploads_item", "uploads ({schema}.doc_path(doc, '{{item}}'))"),
     ("items_sha256", "items ({schema}.doc_path(doc, '{{content,sha256}}'))"),
     ("audit_subject", "audit ({schema}.doc_path(doc, '{{subject}}'), seq)")]]
+#: An upload record that holds a transfer's mark (storage.md §3.4): its key, which no string
+#: value's text can contain, a JSON writer escaping every quote inside one. `list_uploads` filters
+#: on it and the index the read limits use holds only the records it matches, one text for both,
+#: so the planner can use the index. Not the place's: `deleted_ready` neither needs nor reads it.
+MARKED = """strpos(doc, '"receiving":') > 0"""
+_MARKED_INDEXES = [("uploads_marked",
+                    f"CREATE INDEX IF NOT EXISTS uploads_marked ON uploads (write_order) "
+                    f"WHERE {MARKED};\n")]
+#: The index as the server reads it back, `{s}` the schema as the server quotes it.
+_MARKED_DEFS = {"uploads_marked": "CREATE INDEX uploads_marked ON {s}.uploads USING btree"
+                                  " (write_order) WHERE (strpos(doc, '\"receiving\":'::text) > 0)"}
 SCHEMA += (_DOC_PATH + "".join(s for _, s in _PLACE_TABLE) + _PLACE_GRANTS
-           + "".join(s for _, s in _PLACE_INDEXES))
+           + "".join(s for _, s in _PLACE_INDEXES + _MARKED_INDEXES))
 #: What `deleted_ready` reads back under its pinned `search_path`, `{s}` the schema as quoted.
 _PLACE_DEFS = {n: (f"CREATE {'UNIQUE ' * (n == 'deleted_blobs_pkey')}INDEX {n} ON {{s}}.{on}",
                    n == "deleted_blobs_pkey") for n, on in [
@@ -239,14 +250,15 @@ UNION ALL SELECT 'table', r.rolname, g.privilege_type, g.is_grantable FROM pg_cl
 
 def upgrade_schema(owner: psycopg.Connection[Any], schema: str, role: str, *,
                    counts_only: bool = False) -> dict[str, Any]:
-    """Give a schema made before the place for deleted bytes (storage.md §4) its objects, as
-    `owner` from outside the container; `role` is the container's. The function, its grants and the
-    table land in one transaction, then each expression index in its own, each under the
-    container's write lock. It answers each object `created` or `already there` and each part's
-    milliseconds held; run again, it changes nothing. It raises `SchemaRefused`, that part rolled
-    back, where `doc_path` is defined otherwise or any role holds on the new objects but the
-    container's EXECUTE, SELECT, INSERT and UPDATE. `counts_only` changes nothing and answers the
-    server's major version and the rows in `items`, `uploads` and `audit`, to estimate its hold."""
+    """Give a schema made before the place for deleted bytes (storage.md §4) its objects, and the
+    index the read limits use (§3.4), as `owner` from outside the container; `role` is the
+    container's. The function, its grants and the table land in one transaction, then each index
+    in its own, each under the container's write lock. It answers each object `created` or
+    `already there` and each part's milliseconds held; run again, it changes nothing. It raises
+    `SchemaRefused`, that part rolled back, where `doc_path` or the read limits' index is defined
+    otherwise or any role holds on the new objects but the container's EXECUTE, SELECT, INSERT and
+    UPDATE. `counts_only` changes nothing and answers the server's major version and the rows in
+    `items`, `uploads` and `audit`, to estimate its hold."""
     def q(text: str, **names: str) -> Any:
         return SQL(text).format(schema=Identifier(schema), role=Identifier(role),
                                 **{k: Identifier(v) for k, v in names.items()})
@@ -279,11 +291,24 @@ def upgrade_schema(owner: psycopg.Connection[Any], schema: str, role: str, *,
                     *(("table", role, p, False) for p in ("INSERT", "SELECT", "UPDATE"))]
         if holders != expected:
             raise SchemaRefused("a role holds other than the container's grants on the new objects")
-    for name, statement in _PLACE_INDEXES:
+    for name, statement in _PLACE_INDEXES + _MARKED_INDEXES:
         with _locked(owner, schema, held, name):
             objects[name] = "already there" if _exists(owner, name) else "created"
             owner.execute(q(statement))
+            if name in _MARKED_DEFS and not _index_is(owner, schema, name, _MARKED_DEFS[name]):
+                raise SchemaRefused(f"a relation {name} is there, defined otherwise")
     return {"objects": objects, "held_ms": held}
+
+
+def _index_is(owner: psycopg.Connection[Any], schema: str, name: str, text: str) -> bool:
+    """Whether an index `name` in `schema` is valid and ready and the server prints it as `text`,
+    `{s}` there the schema as the server quotes it."""
+    row = owner.execute(
+        "SELECT pg_get_indexdef(i.indexrelid), i.indisvalid AND i.indisready,"
+        " quote_ident(n.nspname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " JOIN pg_index i ON i.indexrelid = c.oid WHERE n.nspname = %s AND c.relname = %s",
+        (schema, name)).fetchone()
+    return row is not None and row[1] and row[0] == text.format(s=row[2])
 
 
 def downgrade_schema(owner: psycopg.Connection[Any], schema: str) -> dict[str, str]:
@@ -304,7 +329,7 @@ def downgrade_schema(owner: psycopg.Connection[Any], schema: str) -> dict[str, s
             raise SchemaRefused("an upload record could not be read") from None
         if kept:
             raise SchemaRefused("an agent's file was kept, whose removal needs the place")
-        for name, _ in [*_PLACE_INDEXES, *reversed(_PLACE_TABLE)]:
+        for name, _ in [*_MARKED_INDEXES, *_PLACE_INDEXES, *reversed(_PLACE_TABLE)]:
             dropped[name] = "dropped" if _exists(owner, name) else "not there"
             kind = "TABLE" if name == "deleted_blobs" else "INDEX"
             owner.execute(SQL(f"DROP {kind} IF EXISTS {{}}").format(Identifier(name)))
@@ -766,7 +791,7 @@ class PostgresBackend:
                      ) -> list[UploadRecord]:
         refuse_nul(principal)
         return self._list("uploads", principal=principal,
-                          _also=""" AND strpos(doc, '"receiving":') > 0""" if receiving else "")
+                          _also=f" AND {MARKED}" if receiving else "")
 
     def upload_of(self, item_id: str) -> UploadRecord | None:
         refuse_nul(item_id)
