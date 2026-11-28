@@ -138,6 +138,8 @@ class Uploads:
         #: Whether the place for deleted bytes is there (storage.md §3.8), read at a removal that
         #: could move bytes until it is, then kept for this open: until then none moves, as before.
         self.place: bool | None = None
+        #: Reading transfers whose upload a discard took (item 2a), each with its mark's `until`.
+        self.dropped: dict[str, float] = {}
 
     def _iso(self, at: float) -> str:
         return time.strftime(_ISO, time.gmtime(at))
@@ -327,6 +329,7 @@ class Uploads:
 
     def _unmark(self, upload_id: str, name: str) -> UploadRecord | None:
         """Under the caller's lock: the record with `name`'s mark cleared, if it is there."""
+        self.dropped.pop(name, None)
         record = self.backend.get_upload(upload_id)
         if record is not None and (record.get("receiving") or {}).get("by") == name:
             record = record.copy()
@@ -343,7 +346,12 @@ class Uploads:
 
     def unmark(self, upload_id: str | None = None, name: str = "") -> None:
         """A transfer ended short of its locked step frees its read, appending nothing. A clear
-        that fails is made in this process's next locked step, or its next bare `unmark()`."""
+        that fails is made in this process's next locked step, or its next bare `unmark()`. Each
+        call also forgets the names in `dropped` whose marks have lapsed, wherever they were read:
+        no transfer runs under a lapsed mark."""
+        now = self.clock()
+        for lapsed in [n for n, until in self.dropped.items() if until <= now]:
+            del self.dropped[lapsed]
         if upload_id is not None:
             self._ended.add((upload_id, name))
         if not self._ended:
@@ -421,8 +429,11 @@ class Uploads:
                 reason = "stalled"
             elif record["staged"]:
                 reason = "already"
-            elif record.get("client") and self._person_full(record):
-                reason = "too_many_uploads"  # §4.4 item 1: its person's 16, counted again here
+            elif (address or record.get("client")) and not self.holds(record) and (
+                    self._person_full(record)):
+                # §4.4 item 1: its person's 16, counted again here where it held no slot before
+                # its bytes: a `client` opener's, or (item 2a) one whose hour passed byteless.
+                reason = "too_many_uploads"
             elif staged is None or staged.size != record["size"]:
                 reason = "length"
             elif staged.sha256 != record["sha256"] or staged.name is None:
@@ -559,8 +570,8 @@ class Uploads:
     def discard(self, token: Token, upload_id: str, *, admin: bool) -> bool:
         """Discard an upload no item was written from — the caller's own, an orphan an agent or a
         terminal serving the caller opened (`answers_to`), or as an admin anyone's — with its staged
-        bytes, unless another upload or staged item still holds them (`_shared`). False is §3's
-        refusal."""
+        bytes, unless another upload or staged item still holds them (`_shared`). A transfer reading
+        its bytes here is named in `dropped`, so it ends its read. False is §3's refusal."""
         with self.backend.atomic():
             record = self.backend.get_upload(upload_id)
             if (record is None or record["discarded"] or record["item"] is not None
@@ -568,6 +579,10 @@ class Uploads:
                 return False
             delete = record["staged"] and not self._shared(record["sha256"], upload=record["id"])
             self.backend.put_upload({**record, "discarded": True})
+            reading = self._mark(record, self.clock(), admitted=True)
+            if reading is not None:  # its mark stays, holding the read, until the transfer ends
+                until = record["receiving"]["until"]
+                self.backend.after_commit(lambda: self.dropped.update({reading: until}))
             self.ledger.append("upload.discard", actor=token.owner, principal=token.principal,
                                subject=upload_id, scope=record["scope"], size=record["size"],
                                sha256=record["sha256"], opener=record["actor"],

@@ -166,18 +166,19 @@ async def _bounded(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _exactly(request: Request, size: int, until: float, clock: Callable[[], float]
-                   ) -> bytearray | None:
+async def _exactly(request: Request, size: int, until: float, clock: Callable[[], float],
+                   stop: Callable[[], bool] = lambda: False) -> bytearray | None:
     """An upload's bytes (rest.md §4.4 item 2): exactly `size` of them, or None. The door reads at
     most `size` bytes, and none at all when the declared length already says otherwise. It is
     still read whole into memory, once, into one buffer that grows as its bytes arrive. A client
-    gone away is None; one still sending at `until` (`_received`) is `Stalled`."""
+    gone away is None; one still sending at `until`, or once `stop` holds (`_received`), is
+    `Stalled`."""
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdigit() or int(declared) != size):
         return None
     body, more = bytearray(), True
     while more:
-        message = await _received(request.receive, until, clock)
+        message = await _received(request.receive, until, clock, stop)
         if message["type"] != "http.request":
             return None  # http.disconnect
         chunk, more = message.get("body", b""), message.get("more_body", False)
@@ -188,12 +189,13 @@ async def _exactly(request: Request, size: int, until: float, clock: Callable[[]
 
 
 async def _received(receive: Callable[[], Awaitable[Any]], until: float,
-                    clock: Callable[[], float]) -> Any:
-    """The next ASGI message, or `Stalled` once `until` has passed on `clock`, read again at least
-    every `RECEIVE_WAIT_SECONDS`, so a client that sends nothing holds no read past it."""
+                    clock: Callable[[], float], stop: Callable[[], bool] = lambda: False) -> Any:
+    """The next ASGI message, or `Stalled` once `until` has passed on `clock` or `stop` holds,
+    both read again at least every `RECEIVE_WAIT_SECONDS`, so a client that sends nothing holds
+    no read past either."""
     pending = asyncio.ensure_future(receive())
     try:
-        while (left := until - clock()) > 0:
+        while (left := until - clock()) > 0 and not stop():
             done, _ = await asyncio.wait({pending}, timeout=min(left, RECEIVE_WAIT_SECONDS))
             if done:
                 return pending.result()
@@ -691,9 +693,15 @@ def create_app(
         traces §3's refusal where its upload is no longer one it may stage."""
         upload_id = taken.record["id"]
         try:
-            data = await _exactly(request, taken.record["size"], taken.until, c.uploads.clock)
+            data = await _exactly(request, taken.record["size"], taken.until, c.uploads.clock,
+                                  lambda: taken.name in c.uploads.dropped)
         except Stalled:
-            if c.uploads.cut(token, upload_id, taken.name, address=address):
+            try:
+                cut = c.uploads.cut(token, upload_id, taken.name, address=address)
+            except BaseException:
+                c.uploads.unmark(upload_id, taken.name)  # the closer clears it if this cannot
+                raise
+            if cut:
                 return invalid()
             lost()  # its hour passed (on item 2's route) or it was discarded meanwhile
             return refusal()

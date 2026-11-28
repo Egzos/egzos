@@ -1209,7 +1209,9 @@ storage (v0.7 §S).
      bytes, as item 2 reads its caller once, the two routes matching on purpose; as §6's check 5
      reads its token, an agent's registration or a person's grant written since the address's issue
      (its `expires_at` less 900 seconds) is not the one it named, so an opener revoked and granted
-     again since is refused here, and may ask for a fresh address for the same upload;
+     again since is refused here, and may ask for a fresh address for the same upload; one written
+     in the issue's own second is the one it named, as that time is kept to the second (**a1p**;
+     running);
      (7) the bytes, read only up to `size`, are exactly `size` long and hash to `sha256`. Checks
      1 to 6 refuse with §3's refusal, byte-identical whichever failed: a second use, a late use
      and a forged one answer alike. Check 4's spend, check 5, the admission, the cut-off, a last
@@ -1229,6 +1231,17 @@ storage (v0.7 §S).
      step also checks again that its id is live. That step refusing on these is check 5's refusal,
      answered and traced as a refusal at check 5 is (below); refusing on item 1's 16, on either
      route, it answers, appends and counts as an admission past the 16 does (item 2), in no bucket.
+     Where the upload held no slot of item 1's 16 before its bytes arrived (a `client`
+     principal's, or one whose hour passed with no bytes), that step counts its person's 16 again,
+     whoever opened it (**a1p**; running).
+     A discard of the upload (below) that reaches the door reading its bytes ends that transfer,
+     by either route, at its next part or within a second; one that reaches another door ends it
+     at its last step or its cut-off, its read counted until then. That transfer, or one that
+     finds the upload discarded at its last step, is refused as check 5 refuses, or on item 2's
+     route as a `PUT` naming a discarded id is, its own copy deleted and its mark, which holds its
+     read until then, cleared; where its step waits past the bounded wait it answers as
+     `StorageBusy` does, appending nothing, and its mark is cleared at a later step (**a1p**;
+     running).
      Check 7 refuses with `400` (`invalid_request`), a fact about the bytes the holder sent, and
      leaves the upload's bytes unarrived, so its opener may ask for a fresh address. **Nothing
      staged goes untracked** (v0.7 §Z): where a transfer stages its bytes before the lock is taken,
