@@ -101,21 +101,12 @@ class Store:
         if file is not None:
             if not valid_filename(Path(file).name):  # rest.md §4.4 item 1's character rule
                 raise StoreError("a file's name holds a control, line-separator or bidi character")
-            data = Path(file).read_bytes()
-            sha = self.blobs.put(data)
+            data = Path(file).read_bytes()  # read before the block; written inside it (§3.6)
+            sha = BlobStore.digest(data)
             mime = mimetypes.guess_type(str(file))[0] or "application/octet-stream"
             content.update(sha256=sha, mime=mime, size=len(data), filename=Path(file).name)
             if len(data) <= self.inline_blob_limit and mime.startswith("text/"):
                 content["inline"] = data.decode("utf-8", errors="replace")
-            self.ledger.append(
-                "blob.put",
-                actor=actor,
-                principal=principal,
-                subject=sha,
-                scope=scope.id,
-                size=len(data),
-                mime=mime,
-            )
             title_body = content.get("inline")
         elif upload is not None:
             # rest.md §4.4 item 3: the bytes are staged already. A person's are promoted now; an
@@ -164,6 +155,10 @@ class Store:
         # One block: the thread, the item and their entries land together, or none of them, so a
         # busy lock refuses before anything is written (storage.md §3.6; GHSA-2478-6jv5-83ff).
         with self.backend.atomic():
+            if file is not None:  # the bytes first, so the entries keep their order
+                self.blobs.put(data)
+                self.ledger.append("blob.put", actor=actor, principal=principal, subject=sha,
+                                   scope=scope.id, size=len(data), mime=content["mime"])
             if opened_thread is not None:
                 # rest.md §4.5's three steps: the writer's title kept to a place name's rule.
                 opened_thread.name = capture_name(content["auto_title"], item.id)
