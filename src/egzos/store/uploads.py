@@ -33,7 +33,7 @@ from egzos.identity import principal_id, principal_of
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
 from egzos.store.blobs import BlobStore
-from egzos.store.items import Store
+from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
 
 #: §4.4 item 2: an upload's id is live for an hour after it is opened.
@@ -44,6 +44,8 @@ MAX_HELD = 16
 #: §4.4 item 1: uploads a `client` principal may hold open with no bytes arrived; these hold no
 #: slot of its person's `MAX_HELD` (v0.7 §AL).
 AGENT_BYTELESS_MAX = 4
+#: rest.md §4.7: the largest file `egzos_add_file` carries in the call's own arguments.
+FILE_CALL_MAX_BYTES = 131072
 MIME_MAX = 127
 #: A `type/subtype` token (RFC 6838's restricted names), no parameters.
 _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
@@ -324,6 +326,68 @@ class Uploads:
                                      principal=token.principal)
             self.backend.put_upload({**record, "item": written.id, "promoted": person})
         return written
+
+    # -- open, bytes and item as one step (rest.md §4.7's `egzos_add_file`) ------------------------
+    def add_file(self, token: Token, *, scope: Node, name: str, mime: str, data: bytes,
+                 key: str | None, tags: list[str]) -> ContextItem:
+        """Open, stage and write the item for bytes that arrived whole, in one block, a person's
+        promoted in it: the open's caps and, the bytes being here, a `client`'s person's 16 too. A
+        failure leaves no upload, item or entry; what it staged or promoted goes after the block
+        (`release`, `_unpromoted`). Raises `TooManyUploads`, or `StoreError`."""
+        person = token.principal == "interactive"
+        sha = BlobStore.digest(data)
+        now = self.clock()
+        record: UploadRecord = {
+            "id": ulid(), "principal": token.id, "actor": token.owner, "scope": scope.id,
+            "name": name, "mime": mime, "size": len(data), "sha256": sha,
+            "opened_at": self._iso(now), "expires_at": self._iso(now + UPLOAD_TTL_SECONDS),
+            "staged": True, "item": None, "promoted": False, "discarded": False,
+            "client": token.principal == "client",
+        }
+        staged = copied = False
+        try:
+            with self.backend.atomic():
+                node = self.backend.get_node(scope.id)
+                if node is None:
+                    raise StoreError("scope not found")
+                if record["client"] and len([r for r in self.backend.list_uploads(
+                        principal=token.id) if self.byteless(r)]) >= AGENT_BYTELESS_MAX:
+                    raise TooManyUploads  # as the route's open counts it
+                if self._person_full(record):
+                    raise TooManyUploads  # the bytes are here, so the 16 count at once
+                self.backend.put_upload(record)
+                self.backend.spend_upload(record["id"], "bytes")
+                self.backend.spend_upload(record["id"], "item")
+                self._put_entry(token, record, {"outcome": "staged"})
+                staged = True
+                self.blobs.stage(data)
+                copied = person and not self.blobs.exists(sha)  # a copy there before stays
+                written = self.store.add(upload=record, promote=person, kind="artifact",
+                                         scope=node, key=key, tags=tags, token=token,
+                                         actor=token.owner, principal=token.principal)
+                self.backend.put_upload({**record, "item": written.id, "promoted": person})
+        except BaseException:
+            if staged:
+                self.release(sha)
+            if copied:
+                self._unpromoted(sha)
+            raise
+        return written
+
+    def _unpromoted(self, sha: str) -> None:
+        """rest.md §4.7: a copy a failed `add_file` left in the promoted store, never served, goes
+        in a short block of its own unless an item holds the address by now (storage.md §4): one
+        naming it, live, or tombstoned but not an agent's file no person promoted."""
+        try:
+            with self.backend.atomic():
+                every = self.backend.query([n.id for n in self.backend.list_nodes()],
+                                           include_tombstoned=True)
+                if not any(i.content.get("sha256") == sha and (
+                        not i.lifecycle.get("tombstoned") or self.promoted(i)
+                        or i.provenance.get("principal") != "client") for i in every):
+                    self.blobs._unpromote(sha)
+        except Exception as e:
+            log.warning("a copy a failed write left was not deleted (%s)", type(e).__name__)
 
     # -- the orphan's discard -------------------------------------------------------------------
     def discard(self, token: Token, upload_id: str, *, admin: bool) -> bool:

@@ -95,7 +95,12 @@ def test_each_value_of_its_exact_type_is_taken_as_it_is(c):
 TYPED = {"egzos_fetch": {"scope": "s?", "query": "s?", "kinds": "a?"},
          "egzos_remember": {"text": "s", "kind": "s", "scope": "s?", "key": "s?", "tags": "a?"},
          "egzos_places": {"under": "s?"}, "egzos_inbox": {}, "egzos_limits": {},
-         "egzos_get": {"id": "s"}}
+         "egzos_get": {"id": "s"},
+         "egzos_add_file": {"scope": "s", "name": "s", "content_base64": "s", "mime": "s?",
+                            "sha256": "s?", "key": "s?", "tags": "a?"}}
+#: What each tool requires beside the argument a case sets, so the case turns on that alone.
+NEEDS = {"egzos_remember": {"text": "x"},
+         "egzos_add_file": {"scope": "Music", "name": "f", "content_base64": "eA=="}}
 
 
 def _wrong(form):
@@ -108,11 +113,13 @@ def _wrong(form):
 #: Each argument of each type it does not take, a required one left out, and a place that exists
 #: and one that does not wrapped alike, so the answer cannot turn on what the call names.
 WRONG_STRINGS = [
-    (tool, {**({"text": "x"} if tool == "egzos_remember" else {}), arg: v})
+    (tool, {**NEEDS.get(tool, {}), arg: v})
     for tool, args in TYPED.items() for arg, form in args.items() for v in _wrong(form)
-] + [("egzos_remember", {}), ("egzos_get", {}), ("egzos_places", {"under": ["Music"]})] + [
-    (tool, {**({"text": "x"} if tool == "egzos_remember" else {}), "scope": [place]})
-    for tool in ("egzos_remember", "egzos_fetch") for place in ("Music/drafts", "Nowhere")]
+] + [("egzos_remember", {}), ("egzos_get", {}), ("egzos_places", {"under": ["Music"]}),
+     ("egzos_add_file", {"scope": "Music", "name": "f"})] + [
+    (tool, {**NEEDS.get(tool, {}), "scope": [place]})
+    for tool in ("egzos_remember", "egzos_fetch", "egzos_add_file")
+    for place in ("Music/drafts", "Nowhere")]
 
 
 @pytest.mark.parametrize(("name", "arguments"), WRONG_STRINGS, ids=repr)

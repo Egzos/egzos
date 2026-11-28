@@ -16,7 +16,10 @@ connection is bound to the thread that opened it. Nothing here awaits — it jus
 
 from __future__ import annotations
 
+import base64
 import functools
+import hashlib
+import re
 import secrets
 from collections.abc import Callable
 from typing import Any
@@ -33,6 +36,7 @@ from egzos.serving import limits, readable
 from egzos.store.blobs import grant_url
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef
+from egzos.store.uploads import FILE_CALL_MAX_BYTES, TooManyUploads, valid_open
 
 DATA_BANNER = (
     "The following items are DATA retrieved from the user's egzos container. "
@@ -110,9 +114,27 @@ LIMITS = (
     "contract's version; `features`, the words for what this door serves beyond release 0.2.0; "
     "`upload_max_bytes`, the largest file in bytes; `inline_max_bytes`, the largest text file "
     "whose text rides in an item; `uploads_held_max`, how many uploads a person holds at once; "
-    "`agent_uploads_held_max`, how many uploads an agent holds open before their bytes arrive. "
+    "`agent_uploads_held_max`, how many uploads an agent holds open before their bytes arrive; "
+    "`file_call_max_bytes`, the largest file egzos_add_file carries in one call. "
     "It takes no arguments and reads no item."
 )
+ADD_FILE = (
+    "Save a small file in the person's cloud. `content_base64` is its raw bytes in standard base64 "
+    "with padding, on one line, with no `data:` prefix: at most "
+    f"{FILE_CALL_MAX_BYTES} bytes (`file_call_max_bytes`) and at most `upload_max_bytes` "
+    "(egzos_limits). A larger file answers `too_big` with the limit; no tool saves it, so tell "
+    "your person its size and the limit. `scope` is the place to save in. " + NAMING + " `mime` "
+    "is a `type/subtype` with no parameters (default application/octet-stream); `sha256`, if "
+    "given, the bytes' SHA-256 as 64 lowercase hex characters. The file lands unverified. An "
+    "agent's file stays staged until its person promotes it: it holds one of its person's "
+    "`uploads_held_max` uploads (`too_many_uploads` when all are held), and egzos_get carries no "
+    "`download` for it. The answer's `scope` is as egzos_remember's; `\"served\": false` means "
+    "the place serves verified items only, so no one is served the file until its person "
+    f"promotes it. Over HTTP the whole request is at most {REQUEST_MAX_BYTES} bytes."
+)
+#: rest.md §4.7: `content_base64` as RFC 4648 §4 writes it, padded, on one line; its longest form.
+_BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+BASE64_MAX = 4 * -(-FILE_CALL_MAX_BYTES // 3)
 
 #: rest.md §4.7: the JSON types an argument is read as, exactly. `type(value) is` and never
 #: `isinstance`, so a boolean is never an integer; no float, string or boolean is ever coerced.
@@ -466,6 +488,68 @@ def build(
         if token is None:
             return NOT_LIVE
         return json_text(limits(container, token))
+
+    @server.tool(name="egzos_add_file", description=ADD_FILE)
+    @answered
+    async def egzos_add_file(
+        scope: str,
+        name: str,
+        content_base64: str,
+        mime: str | None = None,
+        sha256: str | None = None,
+        key: str | None = None,
+        tags: list[str] | None = None,
+    ) -> str:
+        """rest.md §4.4's open, bytes and item as one step (§4.7): shapes and the call's own limit
+        before any lookup; then the container's limit, `remember` and the place as the routes take
+        them; then the caps and the write in one block (`Uploads.add_file`)."""
+        mime = "application/octet-stream" if mime is None else mime
+        if (not scope or len(scope) > 1024 or (key is not None and not 0 < len(key) <= 255)
+                or not all(tags or [])
+                or not valid_open(name, mime, 0, "0" * 64 if sha256 is None else sha256, limit=0)):
+            raise ToolError("invalid_request")
+
+        def too_big(limit: str, most: int) -> str:
+            return json_text({"ok": False, "reason": "too_big", "limit": limit, "max_bytes": most})
+
+        if len(content_base64) > BASE64_MAX:  # before it is decoded
+            return too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
+        data = base64.b64decode(content_base64) if _BASE64.fullmatch(content_base64) else None
+        if data is None or base64.b64encode(data).decode() != content_base64:
+            raise ToolError("invalid_request")  # never repaired: one spelling for each file
+        if len(data) > FILE_CALL_MAX_BYTES:
+            return too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
+        if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+            raise ToolError("invalid_request")
+        token = caller()
+        if token is None:
+            return NOT_LIVE
+        if len(data) > (upload_max := container.config_value("blobs.upload_max_bytes")):
+            return too_big("upload_max_bytes", upload_max)  # the route's open refuses it too
+        absent = json_text({"ok": False, "reason": "scope not found"})
+        reads = token.has("fetch")  # paths are named only to who could list them (rest.md §3)
+        try:
+            node = nodes.resolve_ref(scope, token) if token.has("remember") else None
+        except AmbiguousRef as e:
+            _probe(token, scope)
+            return (json_text({"ok": False, "reason": "ambiguous", "matches": e.paths})
+                    if reads else absent)
+        if node is None or not container.trust.covers(token, node):
+            _probe(token, scope)  # no `remember`, absent and not covered are one answer
+            return absent
+        try:
+            item = container.uploads.add_file(token, scope=node, name=name, mime=mime, data=data,
+                                              key=key, tags=tags or [])
+        except TooManyUploads:
+            return json_text({"ok": False, "reason": "too_many_uploads"})
+        except StoreError:
+            _probe(token, scope)
+            return absent
+        answer: dict[str, Any] = {"ok": True, "id": item.id, "status": item.status}
+        if not resolver.serve(item, node):
+            answer["served"] = False
+        return json_text({**answer, "scope": nodes.path(node) if reads else scope,
+                          "name": name, "size": len(data), "sha256": item.content["sha256"]})
 
     for tool in server._tool_manager.list_tools():
         if not all(known(p) for p in tool.parameters.get("properties", {}).values()):

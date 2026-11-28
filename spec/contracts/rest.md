@@ -289,10 +289,10 @@ spec's job).
 | `GET /v1/items/{id}` | one item | `fetch` on its scope | the lifeboat's item read; `egzos_get` (§4.7) | `context.fetch`; `blob.grant` per §6 |
 | `GET /v1/inbox` | captured, not yet wrapped or promoted | `fetch` on the inbox | `egzos_inbox` | `context.fetch` |
 | `GET /v1/scopes?under=` | the child nodes of a node the token covers | `fetch` | `egzos ls`, `egzos_places` | `context.fetch` |
-| `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish`, and within `egzos_add_file` (§4.7, not running) | `item.add`; `blob.put` where an artifact is promoted |
-| `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open`, and within `egzos_add_file` (§4.7, not running) | none |
+| `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | `item.add`; `blob.put` where an artifact is promoted |
+| `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | none |
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; not running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, not running) | none; `context.fetch` on a refusal |
-| `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; not running) | within `egzos_add_file`; the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
+| `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; not running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, not running) | `upload.discard` |
 | `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
 | `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen | — (new: v0.7 §V) | as move, with `item.copy` |
@@ -421,7 +421,7 @@ the row does not name is `400` (§3).
 | `POST /v1/scopes` | `{"type", "name", "parent"?}` | `{"node": <node>}` |
 | `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
-| `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, and `"agent_kept_max_bytes"`, `"file_call_max_bytes"` once v0.7 §AL's code runs (§4.6) |
+| `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"`, and `"agent_kept_max_bytes"` once v0.7 §AL's code runs (§4.6) |
 | `GET /v1/pending` | — | `{"items": [<item>], "proposals": [<proposal>]}` |
 
 - **`<item>`** is a `ContextItem` per `context-item.md` §1, unknown fields included, returned as
@@ -1072,7 +1072,7 @@ storage (v0.7 §S).
    `size` is the file's length in bytes, `sha256` the SHA-256 of exactly those bytes as 64
    lowercase hex characters, and `mime` carries no parameters (v0.7 §AL; **a1p**, the wording).
    **A file's name holds no control, line-separator or bidi-control character** (v0.7 §AL;
-   **a1p**; running at an upload's open, not running in the MCP tools): no character of category
+   **a1p**; running at an upload's open and in `egzos_add_file`, not running in the other MCP tools): no character of category
    Cc, Zl or Zp and none with the Bidi_Control
    property, on every surface that sets an artifact's `content.filename`: an upload's open, the
    MCP tools, and an item's rename (§4.5, **a1p**, not running), each answering a name that breaks
@@ -1442,7 +1442,7 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
 `egzos_limits` (§4.7, **running**) → `{"contract", "features": [<word>], "upload_max_bytes",
 "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, and, once v0.7 §AL's code runs,
 `"agent_kept_max_bytes"` and `"file_call_max_bytes"` beside them (**a1p**; running for
-`agent_uploads_held_max`, not running for the other two). **a1p**
+`agent_uploads_held_max` and `file_call_max_bytes`, not running for `agent_kept_max_bytes`). **a1p**
 (v0.7
 §AK; #360), **running**, its `features` naming `terminals.machine` and `grants.own` until another
 word's code runs.
@@ -1451,8 +1451,8 @@ word's code runs.
   `blobs.inline_max_bytes` as they stand (`container.md` §8), and `uploads_held_max` is §4.4's 16:
   facts about the caller's own container and no secret, so a client says "too big" before it opens
   an upload. `agent_uploads_held_max` is §4.4 item 1's 4 (**a1p**, running);
-  `agent_kept_max_bytes` is `blobs.agent_kept_max_bytes` as it stands, and `file_call_max_bytes`
-  §4.7's 131,072 (**a1p**, not running). **It is a read of config keys and
+  `agent_kept_max_bytes` is `blobs.agent_kept_max_bytes` as it stands (**a1p**, not running), and
+  `file_call_max_bytes` §4.7's 131,072 (**a1p**, running). **It is a read of config keys and
   constants, not a config surface**: it sets nothing and serves no other key, and config stays on
   the CLI (§4.4).
 - `contract` is the contract set's version (`README.md`), `"1.1"` today. `features` names, one word each and in
@@ -1504,23 +1504,26 @@ in §4–§4.6. The token that can call a tool can call its routes.
   does not name (**running** since #421), an argument not of its exact JSON type (an integer is
   never a string, a boolean or a float; **running**, for every tool the door serves), U+0000 or a
   string that is not well-formed Unicode (§3), and each shape §4.1 and §4.4 refuse with `400`, but
-  for a size over a limit (below). `busy` and `internal` as §3 says.
+  for a size over a limit (below; **running** in `egzos_add_file`). `busy`, `internal` as §3 says.
 - **Too big:** a file larger than the limit in force answers `{"ok": false, "reason": "too_big",
   "limit": <its §4.6 field>, "max_bytes": <its value>}`; the route's `400` for the same request
   stays as it is. The limit is `file_call_max_bytes` for `egzos_add_file`, where a caller that
   holds a `put_url` uses the upload tools instead; for an open, the smaller of `upload_max_bytes`
-  and `agent_kept_max_bytes`, and then the caller tells its person.
+  and `agent_kept_max_bytes`, and then the caller tells its person. **running** for
+  `egzos_add_file`, whose limit in force is (**a1p**) the smaller of `file_call_max_bytes` and
+  `upload_max_bytes`, naming the smaller, so it serves no file its route's open refuses.
 - **§3's refusal.** A read answers its empty result, as `egzos_fetch` does, so a refused read and an
   empty one are one answer. A write answers `{"ok": false, "reason": "scope not found"}`, and a tool
   that takes an `upload` answers `{"ok": false, "reason": "upload not found"}`, each one answer for
   every case §3 lists, a missing capability included. Either appends §4's probe, a `context.fetch`
   with `items: []`. `egzos_remember`'s running texts for a missing `remember` and an unknown `kind`
-  stand as they run until #155 brings them into line with §3.
+  stand as they run until #155 brings them into line with §3. **running**, a write's, in `egzos_add_file`.
 - **Ambiguous:** a read carries `"ambiguous": [<path>]` beside its empty result, as `egzos_fetch`
   does; a write answers `{"ok": false, "reason": "ambiguous", "matches": [<path>]}`; only to a
-  principal holding `fetch`, and to any other §3's refusal (§3).
+  principal holding `fetch`, and to any other §3's refusal (§3); **running**, a write's, in `egzos_add_file`.
 - **A fact about the caller's own:** where a route answers `429`, the tool answers `{"ok": false,
   "reason": <the route's error word>}`: `too_many_uploads`, `too_many_bytes` (§4.4).
+  **running** for `egzos_add_file`'s `too_many_uploads`.
 
 **Every string an item, a file or a node holds is untrusted data.** `egzos_fetch` and `egzos_get`
 open with the data banner (**running**), `egzos_inbox` with its titles banner (**running**), and
@@ -1542,9 +1545,9 @@ are keys of the block beside it (**running** in `egzos_fetch` and `egzos_get`).
 | `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?` | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `item.add`, `blob.put`; `context.fetch` on a refusal |
 | `egzos_upload_discard` | `upload` | `{"ok": true}` | `DELETE /v1/uploads/{id}` | `upload.discard`; `context.fetch` on a refusal |
 
-The first six are **running**. Where a file is saved in a place that serves verified items only
+The first seven are **running**. Where a file is saved in a place that serves verified items only
 (§4.4 item 3), `egzos_add_file`'s and `egzos_upload_finish`'s answers carry `"served": false`
-beside `status`.
+beside `status` (**running** for `egzos_add_file`).
 **Each file tool's description says**, in the code's words, with the limits in force when the tool
 list is served: `scope` is named as for `egzos_remember`; `size` is the file's length in bytes and
 `sha256` its SHA-256 as 64 lowercase hex characters; `mime` takes no parameters; `content_base64`
@@ -1612,11 +1615,16 @@ and is served back once its person promotes it.
      upload's discard does, so nothing it staged goes untracked (v0.7 §Z); a copy in the promoted
      store that a failed commit leaves names no item and is never served (`storage.md` §3.6), and
      is deleted after the failed block, in a short block of its own that first re-checks, under the
-     lock, that nothing holds the address, as §3.6 deletes a `promote`'s staged copy.
+     lock, that nothing holds the address, as §3.6 deletes a `promote`'s staged copy; "holds" as
+     `storage.md` §4 has it for an address in `sha256/` (**a1p**). A crash, or a short block that
+     does not run, leaves the copy where it is, naming no item and never served, as a failed
+     COMMIT's copy is, and no sweep deletes it (**a1p**).
 
   `scope` in the answer is answered as `egzos_remember` answers it: the resolved path to a
   principal holding `fetch`, the caller's own argument otherwise (§4.1 item 8). A caller whose own
   code can reach the container's public origin sends every file through the upload tools.
+  **running**, `egzos_add_file` as these four steps and this paragraph have it, but for what waits
+  on other code: the slot a file holds once item 3's keep runs, and the upload tools.
 - **`egzos_upload_open`, `egzos_upload_finish` and `egzos_upload_discard`** are §4.4's open, item
   and discard for a file of any kind up to `blobs.upload_max_bytes`, under the routes' checks and
   answers, each taking only the caller's own upload. **`egzos_upload_address`** asks for a fresh

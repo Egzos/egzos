@@ -133,6 +133,12 @@ class BlobStore:
         path.unlink(missing_ok=True)
         return True
 
+    def _unpromote(self, sha: str) -> None:
+        """Delete the copy at the promoted address `sha` now: only for one a failed write left
+        there that no item names (rest.md §4.7), never a `BlobStore` method."""
+        _check(sha)
+        (self.root / "sha256" / sha).unlink(missing_ok=True)
+
     def _staged_names(self) -> list[str]:
         """Every address staged here, for the open-time sweep alone (storage.md §4): the store's
         own listing, no `BlobStore` method and no reader's."""
