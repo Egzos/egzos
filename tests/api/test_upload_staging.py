@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import threading
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,7 +53,7 @@ def test_a_puts_bytes_are_staged_on_a_worker_thread_before_the_write_lock_is_tak
             return fn(*args)
         return run
 
-    for owner, name in ((c.blobs, "stage_as"), (c.blobs, "settle"), (c.uploads, "record")):
+    for owner, name in ((c.blobs, "stage_as"), (c.blobs, "settle"), (c.uploads, "commit_bytes")):
         monkeypatch.setattr(owner, name, spy(name, getattr(owner, name)))
     monkeypatch.setattr(BlobStore, "digest", staticmethod(spy("digest", BlobStore.digest)))
     data = b"a file's bytes"
@@ -61,7 +62,8 @@ def test_a_puts_bytes_are_staged_on_a_worker_thread_before_the_write_lock_is_tak
                                       headers={"Authorization": f"Bearer {c.owner.secret}"})
     worker, loop = calls[0][1], calls[2][1]  # hashed once, on the worker, before the lock
     assert r.status_code == 200 and worker != loop and calls == [
-        ("digest", worker, 0), ("stage_as", worker, 0), ("record", loop, 0), ("settle", loop, 1)]
+        ("digest", worker, 0), ("stage_as", worker, 0), ("commit_bytes", loop, 0),
+        ("settle", loop, 1)]
     assert c.blobs._own_names() == [] and c.blobs._staged_names() == [r.json()["sha256"]]
 
 
@@ -122,7 +124,8 @@ def test_a_cancelled_puts_copy_is_deleted_and_its_read_freed_once_its_write_ends
     monkeypatch.setattr(c.blobs, "stage_as", slow)
 
     async def cancelled():
-        task = asyncio.ensure_future(_staged(c.uploads, bytearray(data), taken))
+        task = asyncio.ensure_future(_staged(c.uploads, bytearray(data), taken,
+                                             ThreadPoolExecutor(1)))
         await asyncio.to_thread(writing.wait, 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

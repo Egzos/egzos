@@ -39,6 +39,7 @@ import json
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -86,6 +87,8 @@ BODY_MAX_BYTES = 256 * 1024
 CLOSE_EVERY_SECONDS = 15
 #: §4.4 item 2: the longest one receive of an upload's body waits before its cut-off is checked.
 RECEIVE_WAIT_SECONDS = 1.0
+#: §4.4 item 2a: the door's own workers that hash and write upload bodies before the lock.
+STAGE_WORKERS = 2
 
 _CREATABLE = tuple(t for t in CONTAINER_TYPES if t not in ("inbox", "global", "uxo"))
 #: §4.4: what `GET /v1/pending` says of an orphaned upload, beside its id.
@@ -193,11 +196,18 @@ async def _received(receive: Callable[[], Awaitable[Any]], until: float,
         pending.cancel()
 
 
-async def _staged(uploads: Uploads, data: bytearray, taken: Admission) -> Staged:
-    """`Uploads.stage` on a worker thread, outside the write lock (rest.md §4.4 item 2a). A request
-    cancelled meanwhile leaves the worker writing: its copy is deleted, and its read freed, once
-    the worker is done."""
-    work = asyncio.ensure_future(asyncio.to_thread(uploads.stage, data, taken.record, taken.name))
+async def _staged(uploads: Uploads, data: bytearray, taken: Admission,
+                  workers: ThreadPoolExecutor) -> Staged:
+    """`Uploads.stage` on one of the door's own `workers`, outside the write lock (rest.md §4.4
+    item 2a), so bodies waiting for one are only those admitted, and wait behind nothing else. A
+    request cancelled meanwhile leaves the worker writing: its copy is deleted, and its read
+    freed, once the worker is done; a body no worker takes frees its read at once."""
+    try:
+        work = asyncio.get_running_loop().run_in_executor(
+            workers, uploads.stage, data, taken.record, taken.name)
+    except BaseException:
+        uploads.unmark(taken.record["id"], taken.name)
+        raise
     try:
         return await asyncio.shield(work)
     except BaseException:
@@ -303,9 +313,12 @@ def create_app(
     d = door or Door(container)
     c = container
     own = origin  # the middleware's `origin` is the request's header
+    workers = ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        nonlocal workers
+
         async def closer() -> None:
             while True:
                 await asyncio.sleep(CLOSE_EVERY_SECONDS)
@@ -319,6 +332,10 @@ def create_app(
                 yield
         finally:
             task.cancel()
+            # A body still staging finishes, and its read is freed, before the door ends; the
+            # next run of the door has workers of its own.
+            await asyncio.to_thread(workers.shutdown)
+            workers = ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
 
     def public() -> str:
         """The container's public origin (identity.md §2), read on every request so that a
@@ -636,8 +653,8 @@ def create_app(
         except BaseException:
             c.uploads.unmark(upload_id, taken.name)
             raise
-        staged = None if data is None else await _staged(c.uploads, data, taken)
-        outcome = c.uploads.record(token, upload_id, staged, taken.name)
+        staged = None if data is None else await _staged(c.uploads, data, taken, workers)
+        outcome = c.uploads.commit_bytes(token, upload_id, staged, taken.name)
         if outcome is None:
             d.probe(token, upload_id)
             return refusal()

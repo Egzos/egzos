@@ -366,11 +366,12 @@ class PostgresBackend:
         rows = self._all(f"SELECT doc FROM {table} WHERE {where}", list(keys.values()))
         return json.loads(rows[0][0]) if rows else None
 
-    def _list(self, table: str, **match: str | None) -> list[Any]:
-        """The table's documents in write order, filtered on each column given a value."""
+    def _list(self, table: str, _also: str = "", **match: str | None) -> list[Any]:
+        """The table's documents in write order, filtered on each column given a value, and by the
+        condition `_also`, if any."""
         given = {k: v for k, v in match.items() if v is not None}
         where = "".join(f" AND {k} = %s" for k in given)
-        query = f"SELECT doc FROM {table} WHERE true{where} ORDER BY write_order"
+        query = f"SELECT doc FROM {table} WHERE true{where}{_also} ORDER BY write_order"
         return [json.loads(r[0]) for r in self._all(query, list(given.values()))]
 
     # -- nodes --------------------------------------------------------------------------
@@ -631,9 +632,11 @@ class PostgresBackend:
         refuse_nul(upload_id)
         return self._get("uploads", id=upload_id)
 
-    def list_uploads(self, principal: str | None = None) -> list[UploadRecord]:
+    def list_uploads(self, principal: str | None = None, *, receiving: bool = False
+                     ) -> list[UploadRecord]:
         refuse_nul(principal)
-        return self._list("uploads", principal=principal)
+        return self._list("uploads", principal=principal,
+                          _also=""" AND strpos(doc, '"receiving":') > 0""" if receiving else "")
 
     def spend_upload(self, upload_id: str, step: str) -> bool:
         refuse_nul(upload_id)

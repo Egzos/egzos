@@ -56,6 +56,19 @@ def test_records_list_by_principal_and_keep_the_discarded(backend):
     assert backend.get_upload("never") is None
 
 
+def test_the_marked_records_list_alone_in_open_order_whatever_a_name_spells(backend):
+    mark = {"by": "01" * 13, "until": 1.0, "admitted": True}
+    backend.put_upload({**_upload("a", "t1"), "receiving": mark})
+    backend.put_upload({**_upload("b", "t1"), "name": '"receiving": {"by"'})
+    backend.put_upload({**_upload("c", "t2"), "receiving": mark})
+    backend.put_upload({**_upload("d", "t2"), "receiving": mark})
+    backend.put_upload({**_upload("c", "t2"), "receiving": {**mark, "until": 2.0}})
+    backend.put_upload({k: v for k, v in backend.get_upload("d").items() if k != "receiving"})
+    assert [u["id"] for u in backend.list_uploads(receiving=True)] == ["a", "c"]
+    assert [u["id"] for u in backend.list_uploads("t2", receiving=True)] == ["c"]
+    assert backend.list_uploads(receiving=True)[1]["receiving"]["until"] == 2.0
+
+
 def test_two_connections_spending_one_step_proceed_once(make_backend):
     make_backend().put_upload(_upload())
     seen: list[bool] = []

@@ -1227,8 +1227,10 @@ storage (v0.7 §S).
      moved to their address in the step that records them; where that step refuses, or the transfer
      ends without reaching it, that copy alone is deleted, appending nothing of its own, since the
      upload is not discarded, and no bytes at the shared address are touched. A copy a crash leaves
-     is deleted by the open-time sweep (`storage.md` §3.6, §4) once no live mark names its transfer.
-     Running on item 2's route, where the copy's name is its mark's: a copy no mark names (one
+     is deleted by the open-time sweep (`storage.md` §3.6, §4) once no live mark names its transfer
+     and a minute has passed since its mark's time, so a door whose clock runs a little ahead takes
+     no copy from a transfer still writing (**a1p**). Running on item 2's route, where the copy's
+     name is its mark's: a copy no mark names (one
      whose mark was cleared before its delete ran, or a transfer's that set none) is taken once an
      upload's hour has passed since its name, a ULID, was made after its upload was found live,
      when no step can record it (**a1p**). Not running on the address route.

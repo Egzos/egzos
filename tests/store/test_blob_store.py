@@ -10,7 +10,7 @@ import hashlib
 
 import pytest
 
-from egzos._ids import ulid
+from egzos._ids import ulid, ulid_ms
 
 DATA, OTHER = b"some bytes", b"other bytes"
 SHA, OTHER_SHA = (hashlib.sha256(b).hexdigest() for b in (DATA, OTHER))
@@ -102,7 +102,7 @@ def test_a_transfers_own_name_is_never_an_address_and_settles_to_one_whole(blobs
     """rest.md §4.4 item 2a: bytes staged before the lock sit under a name no address takes, and
     reach their address whole in the step that records them, or are dropped where it holds them."""
     name, other = ulid(), ulid()
-    for bad in (SHA, name.lower(), "../" + name, name + "0", name[:25]):
+    for bad in (SHA, name.lower(), "../" + name, name + "0", name[:25], "8" + name[1:]):
         with pytest.raises(ValueError):
             blobs.stage_as(bad, DATA)
     with pytest.raises(ValueError):
@@ -121,4 +121,21 @@ def test_a_transfers_own_name_is_never_an_address_and_settles_to_one_whole(blobs
     with pytest.raises(ValueError):  # a transfer's delete never reaches an address
         blobs._drop(SHA)
     assert staged(blobs, SHA) == DATA
+
+
+def test_a_transfers_own_name_gives_back_the_millisecond_it_was_made_in(blobs):
+    for ms in (0, 1, 1_764_000_000_123, 2**48 - 1):  # the last a first character of 7
+        blobs.stage_as(name := ulid(ms), DATA)  # a ULID of any time is a transfer's own name
+        assert ulid_ms(name) == ms
+    assert len(blobs._own_names()) == 4
+
+
+def test_a_transfers_copy_replaces_bytes_of_another_size_staged_at_its_address(
+        blobs, staged, plant):
+    for planted in (DATA[:-1], DATA + b"!"):  # cut short, or grown: no copy of these bytes
+        plant(blobs, f"staging/{SHA}", planted)
+        name = ulid()
+        blobs.stage_as(name, DATA)
+        blobs.settle(name, SHA)
+        assert staged(blobs, SHA) == DATA and blobs._own_names() == []
 
