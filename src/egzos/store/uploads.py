@@ -33,7 +33,7 @@ from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
 from egzos.store.blobs import BlobStore
-from egzos.store.deleted import deletable
+from egzos.store.deleted import deletable, move
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
 
@@ -135,6 +135,9 @@ class Uploads:
         self.store = store
         self.clock = clock
         self._ended: set[tuple[str, str]] = set()  # transfers ended here whose marks still stand
+        #: Whether the place for deleted bytes is there (storage.md §3.8), read at a removal that
+        #: could move bytes until it is, then kept for this open: until then none moves, as before.
+        self.place: bool | None = None
 
     def _iso(self, at: float) -> str:
         return time.strftime(_ISO, time.gmtime(at))
@@ -647,6 +650,11 @@ class Uploads:
         confirm at the door, and the terminal never tombstones it (rest.md §4)."""
         return item.status == "verified" or bool(item.provenance.get("approved_by"))
 
+    def _place(self) -> bool:
+        if not self.place:
+            self.place = self.backend.deleted_ready()
+        return self.place
+
     def tombstonable(self, token: Token, item: ContextItem | None) -> bool:
         """Whether `token` may tombstone `item`: a person, never an agent, holding `organize`
         where the item sits, and an item live and not quarantined. Anything else is §3's refusal."""
@@ -663,10 +671,12 @@ class Uploads:
         releases them, deleted unless another upload or staged item holds them (`_shared`), and
         `staged_deleted` records only bytes there were to delete: another item's promotion may
         have moved them already. The delete waits for the COMMIT, and a stage of the same bytes
-        committed before it keeps them (`release`). Promoted bytes are never deleted ([0.3 · 44]).
-        Its upload then frees its slot (`holds`). The confirm a promoted item needs is the
-        caller's; with `unpromoted_only`, a promoted item raises `Promoted` under the lock and
-        nothing is written.
+        committed before it keeps them (`release`). Promoted bytes are never deleted ([0.3 · 44]),
+        but for an agent's kept file no person promoted, whose bytes go to the place for deleted
+        bytes in this step (`move`), the item's entry the same either way; a copy there that fails
+        raises `StorageBusy`, and nothing is written. Its upload then frees its slot (`holds`).
+        The confirm a promoted item needs is the caller's; with `unpromoted_only`, a promoted item
+        raises `Promoted` under the lock and nothing is written.
         """
         with self.backend.atomic():
             item = self.backend.get(item_id)  # a tombstoned item reads as absent
@@ -675,8 +685,12 @@ class Uploads:
             if unpromoted_only and self.promoted(item):
                 raise Promoted
             sha = item.content.get("sha256") if item.kind == "artifact" else None
-            if not (isinstance(sha, str) and item.id in self._staged_at(sha)
-                    and not self._shared(sha, item=item.id)):
+            staged = isinstance(sha, str) and item.id in self._staged_at(sha)
+            # storage.md §4: an agent's kept file no person promoted, its address held by nothing
+            # else, sends its bytes to the place for deleted bytes, where the place is there.
+            aside = (not staged and isinstance(sha, str) and _DIGEST.fullmatch(sha) is not None
+                     and self._place() and deletable(self.backend, sha, removing=item))
+            if not (staged and not self._shared(sha, item=item.id)):
                 sha = None
             self.backend.tombstone(item.id)
             # Before the entry, inside the lock, so the entry claims only bytes there were; their
@@ -685,8 +699,12 @@ class Uploads:
             details: dict[str, Any] = {"kind": item.kind, "status": item.status}
             if released:
                 details["staged_deleted"] = sha
-            self.ledger.append("item.tombstone", actor=token.owner, principal=token.principal,
-                               subject=item.id, scope=item.scope, **details)
+            entry = self.ledger.append("item.tombstone", actor=token.owner,
+                                       principal=token.principal, subject=item.id,
+                                       scope=item.scope, **details)
+            if aside:
+                move(self.backend, self.blobs, self.ledger, item=item,
+                     sha=item.content["sha256"], tombstone=entry)
         return item
 
     # -- what `GET /v1/pending` lists ------------------------------------------------------------

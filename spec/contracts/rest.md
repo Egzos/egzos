@@ -300,7 +300,7 @@ spec's job).
 | `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzos trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale` |
 | `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzos trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
-| `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; not running); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
+| `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
 | `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor` | `egzos mk` | `node.create` |
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
@@ -363,8 +363,8 @@ row and these bullets:
   failure rolls the tombstone back with it. Promoted bytes are never deleted ([0.3 · 44]), but for
   an agent's kept file that no person promoted, whose bytes go to the place for deleted bytes
   (`storage.md` §4; **decided**, the Chief, 2026-11-27, v0.7 §AL (6), §AN), in this same step, with
-  `blob.delete` (**a1p**, not running). The answer's body and `item.tombstone` are the same whether
-  or not bytes went there.
+  `blob.delete` (**a1p**; running on sqlite, and on Postgres once the owner's schema step has
+  run). The answer's body and `item.tombstone` are the same whether or not bytes went there.
 - **Absent, uncovered, already tombstoned, quarantined, or without `organize`**: §3's refusal and
   §4's probe, the same for each.
 - **`egzos rm <id>`** tombstones an item no person has promoted, with the owner `Token` (`admin` over
@@ -1114,7 +1114,9 @@ storage (v0.7 §S).
    by removing or promoting the agent's files (§4). Where no person promoted a removed agent's
    file and nothing else holds its bytes, they go to the place for deleted bytes for 30 days and
    are then deleted for good (`storage.md` §4; **decided**, the Chief, 2026-11-27, v0.7 §AL (6),
-   §AN; **a1p**, what holds them and the end; not running). Item 3's keep runs no earlier than that
+   §AN; **a1p**, what holds them and the end; running on sqlite, and on Postgres once the owner's
+   schema step has run, for what holds them and the move there; not running for the end). Item
+   3's keep runs no earlier than that
    clause's code (the operator's order). **decided**, that an agent's kept bytes have a limit (the
    Chief, 2026-11-26); **a1p**, the numbers, the counting and the answers; not running.
    The 16 still count the staged items agents wrote before item 3's keep ran. A container behind an
@@ -1684,7 +1686,8 @@ routes they mirror append.
 and `upload.discard` are this door's. Like `identity.md`'s, they enter `events.md` §1 and `_types.py`
 with the code that appends them, because the conformance tests pin that table to running code. **a1p.**
 So do §4.5's `item.rename` and `node.rename`, named meanwhile beneath `events.md` §1's table
-(v0.7 §AK), and §4's `blob.delete` with `storage.md` §4's `blob.purge` (v0.7 §AN).
+(v0.7 §AK), and `storage.md` §4's `blob.purge` (v0.7 §AN); §4's `blob.delete` has entered with
+the move.
 
 ## 6 · `BlobGrant` — issue and redemption
 

@@ -5,19 +5,25 @@ condition (a), "kept from an upload an agent's `Token` opened, the upload's reco
 the move and the pass, and the uploads' own `person_of` reads the opener the same way;
 `agent_copy` is the one reading of "a copy an agent made", from the copy's own `item.copy` entry
 (`copy_entry`); `agent_file` walks a removed item's chain for (a) and (b), `held` answers (c), and
-`deletable` is what a decision that would delete bytes asks, every failure of it reading as held."""
+`deletable` is what a decision that would delete bytes asks, every failure of it reading as held;
+`move` sets a removed file's bytes aside, with their record and `blob.delete`."""
 
 from __future__ import annotations
 
+import calendar
 import logging
+import time
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
+from egzos._types import DeletedRecord, StorageBusy
 from egzos.identity import owned_principal, principal_of
-from egzos.model import ContextItem
+from egzos.model import TS_FORMAT, ContextItem
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
+#: storage.md §4: bytes stay in the place for deleted bytes this long after their latest removal.
+PURGE_DAYS = 30
 
 
 class Unread(Exception):
@@ -128,3 +134,41 @@ def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None) ->
         kind = e.args[0] if isinstance(e, Unread) else type(e).__name__
         log.warning("bytes were kept: what holds their address could not be read (%s)", kind)
         return False
+
+
+def purge_after(ts: str) -> str:
+    """`PURGE_DAYS` after `ts`, a time as the chain's `ts` is written, in the same form."""
+    return time.strftime(TS_FORMAT, time.gmtime(
+        calendar.timegm(time.strptime(ts, TS_FORMAT)) + PURGE_DAYS * 86400))
+
+
+def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
+         tombstone: Mapping[str, Any]) -> bool:
+    """Inside the block of `item`'s removal, after its `item.tombstone` entry (`tombstone`) and
+    once `deletable` has said its bytes may go (storage.md §4): copy the bytes at `sha` whole to
+    the place for deleted bytes, record the address, and append `blob.delete` as the remover.
+    `purge_after` is `PURGE_DAYS` after the removal's own `ts`. A record not purged means the
+    copy is there already: only its time and its latest removal change, and it is no longer
+    settled. Bytes the promoted store has lost, or that do not hash to `sha`, are missing: read
+    through `get`, whatever the store's own copy would answer, so nothing moves and nothing is
+    appended, and the removal proceeds. Any failure raises `StorageBusy`, so the removal rolls
+    back. True where the address is recorded."""
+    try:
+        record = backend.get_deleted(sha)
+        if record is None or record["purged"]:
+            if blobs.get(sha) is None or not blobs.set_aside(sha):
+                return False
+        actor, principal = tombstone["actor"], tombstone["principal"]
+        after = purge_after(tombstone["ts"])
+        entry = ledger.append("blob.delete", actor=actor, principal=principal, subject=sha,
+                              scope=item.scope, item=item.id, tombstone=tombstone["seq"],
+                              purge_after=after)
+        backend.put_deleted(DeletedRecord(
+            sha256=sha, purge_after=after, settled=False, purged=False, item=item.id,
+            delete=entry["seq"], actor=actor, principal=principal))
+        return True
+    except StorageBusy:
+        raise
+    except Exception as e:
+        log.warning("a removal's bytes could not be set aside (%s)", type(e).__name__)
+        raise StorageBusy("the bytes could not be set aside") from e

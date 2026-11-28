@@ -47,6 +47,7 @@ __all__ = [
     "SERVING_POLICY",
     "TOKEN_PRINCIPALS",
     "TRUST_STATUSES",
+    "TS_FORMAT",
     "VERIFIED_ONLY_KINDS",
     "ContextItem",
     "Node",
@@ -64,8 +65,12 @@ BASELINE_CREATE: frozenset[str] = frozenset({"thread", "project"})
 INLINE_BLOB_LIMIT = CONTAINER_CONFIG_DEFAULTS["blobs_inline_max_bytes"]
 
 
+#: How the chain's `ts` and the times beside it are written: UTC, to the second.
+TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
 def now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return time.strftime(TS_FORMAT, time.gmtime())
 
 
 def canonical(obj: Any) -> str:
