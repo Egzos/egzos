@@ -50,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own count does, its recorded actor that agent's own; the schema step's undo refuses as before. A
   copy a failed `egzos_add_file` left is now kept by exactly what storage.md §4 says holds an
   address, where the place is there. The postgres lookups name the container's own schema.
+- **A removed agent's file sends its bytes to the place for deleted bytes** (`storage.md` §4,
+  `rest.md` §4, `events.md` §1; #405): where a person removes an agent's kept file that no person
+  promoted and nothing else holds its address, at the door or with `egzos rm`, the bytes are
+  copied whole to `deleted/<hash>` in the removal's own step, recorded with a `purge_after` 30 days
+  after it, and `blob.delete` is appended. Bytes the promoted store lost, or that do not hash to
+  their address, move nothing; a copy that fails answers busy and writes nothing; a lookup that
+  fails keeps the bytes and the removal lands. The answer is the same either way. The copy in the
+  promoted store stays until the step after COMMIT lands; on postgres, nothing moves until the
+  owner's schema step has run.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it

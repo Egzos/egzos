@@ -561,8 +561,11 @@ class PostgresBackend:
 
     def _indexed_read(self, query: str, value: str) -> list[Any]:
         self._place()
-        # `doc_path` reads an escaped U+0000 as U+0001, so a value spelling one is looked up so
-        return self._all(query, (value.replace("\\u0000", "\\u0001"),))
+        # `doc_path` reads an escaped U+0000 as U+0001, so a value spelling one is looked up so.
+        # In a savepoint of its own: a lookup the server refuses raises, and a block it ran in
+        # goes on, as sqlite's does after a failed read (a removal's bytes are then kept, §4).
+        with self.db.transaction():
+            return self._all(query, (value.replace("\\u0000", "\\u0001"),))
 
     def get_deleted(self, sha256: str) -> DeletedRecord | None:
         refuse_nul(sha256)

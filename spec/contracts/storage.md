@@ -569,11 +569,12 @@ purge(sha)     -> bool          # deletes deleted/<h> only; True if there was a 
 Two prefixes under the blob root: `sha256/<hash>` for promoted bytes and `staging/<hash>` for staged
 bytes. `put` is idempotent — an identical write of existing content is a no-op returning the same
 address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; running for the
-location, which both stores keep, and not running for the move, which nothing calls yet). Under
-`staging/` a transfer's copy sits under a name of its own, a ULID, which no address takes
-(`stage_as`), until `settle` moves it to its address whole, by a rename where the store has one, or
-drops it where bytes are staged there already; bytes of another size there are no copy of these,
-and the move replaces them. **a1p** (v0.7 §AL); running on `rest.md` §4.4 item 2.
+location, which both stores keep, and for the move on sqlite, and on Postgres once the owner's
+schema step has run). Under `staging/` a transfer's copy sits under a name of its own, a ULID,
+which no address takes (`stage_as`), until `settle` moves it to its address whole, by a rename
+where the store has one, or drops it where bytes are staged there already; bytes of another size
+there are no copy of these, and the move replaces them. **a1p** (v0.7 §AL); running on `rest.md`
+§4.4 item 2.
 
 **The blob root is a directory or an object-store prefix**: the home's `blobs/` locally, and for a
 container egzos hosts a prefix in its own project's Storage, named by §3.7's variables, its own
@@ -707,6 +708,9 @@ store's `promote` keeps its name).
   chain's entries, spent grants or addresses. Bytes held when their file is removed stay in the
   promoted store, as other bytes there do, and a holder that lapses later sends them nowhere. A
   person's own files, files a person promoted, and staged bytes keep the rules above word for word.
+  **a1p**; running on sqlite, and on Postgres once the owner's schema step has run: a removal asks
+  it of the artifact it removes, at the door and with `egzos rm`, and sends nothing where any of it
+  cannot be read.
 - **The move, crash-safe.** It runs no earlier than §3.6's rule that every write path's `put` and
   `promote` run inside its block. Inside the tombstone's atomic step (§3.6) the bytes are copied to
   `deleted/<hash>` by the store's own copy or link where it has one, its integrity the store's, or
@@ -723,14 +727,23 @@ store's `promote` keeps its name).
   crash before COMMIT leaves an unrecorded copy in `deleted/`, which is never read; a crash after it
   leaves a record not settled, which the pass below settles the same way, finding it only from the
   records, never by listing `sha256/`. No copy in the promoted store is deleted before its deleted
-  copy is whole.
+  copy is whole. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run,
+  for the copy, the record and `blob.delete` inside the step, a failed copy's `StorageBusy`, and a
+  missing copy, which `get` reads, so bytes in the promoted store that do not hash to their
+  address are missing however the store would copy them; not running for the delete after COMMIT
+  and the pass, so until they land the bytes sit in both places.
 - **One record per address.** The same address removed again while its record is not purged copies
   nothing: only `purge_after` moves to 30 days from the latest removal, and the new `blob.delete`
   says so, and the record is no longer settled. Where the record is purged, the bytes are copied
-  afresh and the purged mark cleared.
+  afresh and the purged mark cleared. The record decides, whatever the promoted store holds: the
+  copy kept is the deleted one. **a1p**; running on sqlite, and on Postgres once the owner's
+  schema step has run.
 - **The time.** `purge_after` is 30 days after the removal, on the container host's UTC clock that
   stamps the chain's entries, read the same way when the record is written and when the pass
   compares it. The record is found by an index on that time, never by reading every record.
+  **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for the
+  record's time, 30 days after its removal's `item.tombstone` `ts`; not running for the pass that
+  compares it.
 - **After 30 days it is deleted for good.** A pass of its own, unlike the staging sweep above, run
   at open and at least once a day while the container runs, under the lock, settles any record not
   settled, then marks each record past its `purge_after` purged, appends `blob.purge`, and after
@@ -752,18 +765,20 @@ store's `promote` keeps its name).
 - **Bounds.** Bytes there count toward no agent's bound and no person's 16 (`rest.md` §4.4). Only a
   removal puts bytes there: by a person at the door, or with `egzos rm` and the owner `Token`; no
   `client` principal removes (`rest.md` §4). It holds what was removed of such files within 30 days.
+  **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for who puts
+  bytes there; not running for the 30 days, which the pass ends.
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.
 
 The `BlobStore` methods for the move and the purge enter with this code (`set_aside`, `purge`,
-§4's block; **running** on both stores, which nothing calls yet), and so do the record's, on
-the `ContainerState` substrate and never delegated (F3), as §3.4's are (§3.8; running for the
-record on sqlite, and on Postgres once the owner's schema step has run, which nothing calls yet),
-with a lookup of every item that names an address, tombstoned ones included, answered from an
-index on every backend, never a scan; a delegated `ItemStore` that cannot answer it does not
-conform (§2). **running** for the lookup (`items_naming`) on sqlite, and on Postgres once the owner's
-schema step has run.
+§4's block; **running** on both stores, `set_aside` called by the move and `purge` by nothing
+yet), and so do the record's, on the `ContainerState` substrate and never delegated (F3), as
+§3.4's are (§3.8; running for the record on sqlite, and on Postgres once the owner's schema step
+has run, which the move calls), with a lookup of every item that names an address, tombstoned
+ones included, answered from an index on every backend, never a scan; a delegated `ItemStore`
+that cannot answer it does not conform (§2). **running** for the lookup (`items_naming`) on
+sqlite, and on Postgres once the owner's schema step has run.
 
 ## 5 · Silence-not-errors at the storage boundary
 
