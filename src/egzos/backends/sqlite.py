@@ -13,8 +13,10 @@ from pathlib import Path
 from typing import Any
 
 from egzos._types import (
+    AuditEntry,
     ConfirmChallenge,
     ConfirmCredential,
+    DeletedRecord,
     NotIndexed,
     Registration,
     StorageBusy,
@@ -22,7 +24,16 @@ from egzos._types import (
     UploadRecord,
     UserGrant,
 )
-from egzos.backends.base import ChainConflict, naming, place_ready, refuse_nul
+from egzos.backends.base import (
+    PUT_DELETED,
+    ChainConflict,
+    deleted_row,
+    first_copy,
+    naming,
+    place_ready,
+    refuse_nul,
+    utc,
+)
 from egzos.model import ContextItem, Node, Token
 
 #: How long a writer waits for the container's write lock, in seconds, before it raises
@@ -95,7 +106,7 @@ CREATE TABLE IF NOT EXISTS spent_grants (sig_hash TEXT PRIMARY KEY, expires_at T
 #: item's entries, read by `_AT` with built-in functions alone, so any other sqlite can still write
 #: the file; as on postgres, a document not JSON or a value over 256 characters reads as `?`.
 #: sqlite 3.42 to 3.44 count `NaN` as JSON and later ones do not, so a document can read as its
-#: value on one build and `?` on another: the lookups ask for both and find it either way.
+#: value on one build and `?` on another: `items_naming` and `upload_of` ask for both.
 _AT = ("(CASE WHEN NOT json_valid(doc) THEN '?' WHEN length(json_extract(doc, '$.{0}')) > 256"
        " THEN '?' ELSE json_extract(doc, '$.{0}') END)")
 _PLACE = [(f"{k.lower()} {n}", f"CREATE {k} IF NOT EXISTS {n} {on}") for k, n, on in [
@@ -114,6 +125,13 @@ MARKED = """instr(doc, '"receiving":') > 0"""
 #: The indexed lookups (storage.md §2, §3.4) by the indexes' own expression, each found re-read.
 ITEMS_NAMING = f"SELECT doc FROM items WHERE {_AT.format('content.sha256')} IN (?, '?')"
 UPLOAD_OF = f"SELECT doc FROM uploads WHERE {_AT.format('item')} IN (?, '?')"
+#: The records by their partial indexes (storage.md §3.8), each predicate the index's own, and a
+#: copy's first entry by `audit_subject`: the exact key alone, so the earliest is the index's first
+#: and an entry the index reads as `?` is not found.
+DELETED_DUE = ("SELECT doc FROM deleted_blobs WHERE settled = 1 AND purged = 0"
+               " AND purge_after <= ? ORDER BY purge_after")
+DELETED_UNSETTLED = "SELECT doc FROM deleted_blobs WHERE settled = 0 ORDER BY sha256"
+COPY_ENTRY = f"SELECT seq, doc FROM audit WHERE {_AT.format('subject')} = ? ORDER BY seq LIMIT 1"
 
 
 class SqliteBackend:
@@ -292,12 +310,37 @@ class SqliteBackend:
         rows = self._indexed_read(ITEMS_NAMING, sha256)
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
 
-    def _indexed_read(self, query: str, value: str) -> list[Any]:
+    def _place(self) -> None:
         if self._indexed is None:
             self.deleted_ready()
         if not self._indexed:
             raise NotIndexed("the place for deleted bytes' indexes are not there")
-        return self.db.execute(query, (value,)).fetchall()
+
+    def _indexed_read(self, query: str, *args: str) -> list[Any]:
+        self._place()
+        return self.db.execute(query, args).fetchall()
+
+    def get_deleted(self, sha256: str) -> DeletedRecord | None:
+        refuse_nul(sha256)
+        rows = self._indexed_read("SELECT doc FROM deleted_blobs WHERE sha256 = ?", sha256)
+        return json.loads(rows[0][0]) if rows else None
+
+    def put_deleted(self, record: DeletedRecord) -> None:
+        values = deleted_row(record)
+        self._place()
+        with self.atomic():
+            self.db.execute(PUT_DELETED.replace("%s", "?"), values)
+
+    def deleted_due(self, now: str) -> list[DeletedRecord]:
+        utc(now)
+        return [json.loads(doc) for (doc,) in self._indexed_read(DELETED_DUE, now)]
+
+    def deleted_unsettled(self) -> list[DeletedRecord]:
+        return [json.loads(doc) for (doc,) in self._indexed_read(DELETED_UNSETTLED)]
+
+    def copy_entry(self, item_id: str) -> AuditEntry | None:
+        refuse_nul(item_id)
+        return first_copy(self._indexed_read(COPY_ENTRY, item_id), item_id)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:

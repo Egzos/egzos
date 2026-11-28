@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
@@ -22,6 +23,7 @@ from typing import Any, Protocol
 # Declared in the shared types (storage.md §3.6) and exported here too, so the ledger's and the
 # sqlite backend's `from egzos.backends.base import ChainConflict` stay as they are.
 from egzos._types import ChainConflict as ChainConflict
+from egzos._types import DeletedRecord
 from egzos.model import ContextItem, Node, Token
 
 log = logging.getLogger(__name__)
@@ -88,6 +90,53 @@ def naming(docs: Iterable[tuple[str]], path: tuple[str, ...], value: str) -> lis
         if at == value:
             found.append(record)
     return sorted(found, key=lambda d: d["id"])
+
+
+#: One record per address (storage.md §3.8): a second write replaces the first in place, since
+#: no record is ever deleted, and its marks are columns beside it for the partial indexes.
+PUT_DELETED = ("INSERT INTO deleted_blobs (sha256, purge_after, settled, purged, doc)"
+               " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (sha256) DO UPDATE SET"
+               " purge_after = excluded.purge_after, settled = excluded.settled,"
+               " purged = excluded.purged, doc = excluded.doc")
+
+
+#: A record's address is a digest and its time UTC, as the chain's `ts` is written, so that the
+#: text order the due index compares is the order of the times.
+_DIGEST = re.compile("[0-9a-f]{64}")
+_UTC = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def utc(now: Any) -> str:
+    """`now` as the records' times are compared with it, or ValueError for any other form."""
+    refuse_nul(now)
+    if not (isinstance(now, str) and _UTC.fullmatch(now)):
+        raise ValueError("a time is UTC, written as the chain's ts is")
+    return now
+
+
+def deleted_row(record: Any) -> tuple[str, str, bool, bool, str]:
+    """A record's columns and its document, as `PUT_DELETED` writes them: all eight fields, a
+    digest, a time as `utc` takes it, and the marks booleans, so that a column never reads
+    otherwise than its document."""
+    if any(key not in record for key in DeletedRecord.__required_keys__):
+        raise ValueError("a record holds all eight of its fields")
+    refuse_nul(record["sha256"], record["purge_after"])
+    utc(record["purge_after"])
+    if not (isinstance(record["sha256"], str) and _DIGEST.fullmatch(record["sha256"])):
+        raise ValueError("a record's address is a sha256 digest in lowercase hex")
+    if not (type(record["settled"]) is bool and type(record["purged"]) is bool):
+        raise ValueError("a record's marks are true or false")
+    return (record["sha256"], record["purge_after"], record["settled"], record["purged"],
+            json.dumps(record))
+
+
+def first_copy(rows: list[tuple[int, str]], item_id: str) -> Any:
+    """`copy_entry`'s answer from the first entry its index found for the item: that entry, where
+    it is about the item and is its `item.copy`; anything else is None, read as no copy."""
+    if not rows:
+        return None
+    entry = {**json.loads(rows[0][1]), "seq": rows[0][0]}
+    return entry if (entry.get("subject"), entry.get("event")) == (item_id, "item.copy") else None
 
 
 class Backend(Protocol):

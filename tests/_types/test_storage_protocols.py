@@ -162,7 +162,8 @@ def test_storage_busy_is_declared_beside_chain_conflict():
 
 # --- storage.md §3.8 · the place for deleted bytes (v0.7 §AN) ----------------------------------
 def test_deleted_state_declares_its_check_beside_container_state_and_out_of_the_door_contracts():
-    assert _methods(t.DeletedState) == {"deleted_ready"}
+    assert _methods(t.DeletedState) == {"deleted_ready", "get_deleted", "put_deleted",
+                                        "deleted_due", "deleted_unsettled", "copy_entry"}
     assert "DeletedState" not in t.DOOR_STATE_CONTRACTS + t.STORAGE_CONTRACTS
     signature = "(self, role: 'str | None' = None) -> 'bool'"
     assert str(inspect.signature(t.DeletedState.deleted_ready)) == signature

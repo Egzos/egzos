@@ -494,6 +494,11 @@ its substrate and never delegated (F3), out of §1's three contracts and the doo
 ```
 # DeletedState — the place for deleted bytes' records (§4)
 deleted_ready(role=None)                         -> bool                  # every object the place needs is there, as defined, and usable
+get_deleted(sha256)                              -> DeletedRecord | None
+put_deleted(record)                              -> None                  # insert or replace on sha256; none is ever deleted
+deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, from an index
+deleted_unsettled()                              -> list[DeletedRecord]   # not settled, from an index
+copy_entry(item_id)                              -> AuditEntry | None     # the item's earliest entry, where it is its item.copy
 ```
 
 - **A container tells whether its substrate holds the place, exactly.** sqlite adds it at every
@@ -505,9 +510,29 @@ deleted_ready(role=None)                         -> bool                  # ever
   another role holds more is the step's to refuse). Postgres reads them under a pinned
   `search_path`. Any difference, or an error reading them, is False, and one log line names the
   missing piece by kind, never a value. **a1p**; running.
-- **Where it is False, the container runs as before the place**: `items_naming` (§2) and `upload_of`
-  (§3.4) raise `NotIndexed` and read nothing. A backend keeps its latest check's answer, so objects
-  added or removed later are read at its next check. **a1p**; running.
+- **Where it is False, the container runs as before the place**: `items_naming` (§2), `upload_of`
+  (§3.4), the record's four methods and `copy_entry` raise `NotIndexed` and read or write nothing.
+  A backend keeps its latest check's answer, so objects added or removed later are read at its next
+  check. **a1p**; running.
+- **One record per address, and none is ever deleted.** A record holds the address, its
+  `purge_after` (UTC, as the chain's `ts` is written), whether it is settled and purged, the item
+  and the `seq` of the latest `blob.delete`, and that removal's actor and principal; no field holds
+  a secret. `put_deleted` replaces an address's record in place; no method deletes one. A record
+  reads back exactly as written (§3.7). One missing a field, or whose address is not a lowercase
+  hex digest, whose time (or `deleted_due`'s `now`) is not written as the chain's `ts` is, or
+  whose two marks are not true or false is refused, as is U+0000 in its address or time. The
+  records due, settled and not purged with `purge_after` reached, and the records not settled are
+  each read from an index of their own, never by reading every record, so a record not settled is
+  never due (§4). The schema step gives the container's role `SELECT`,
+  `INSERT` and `UPDATE` on the records' table before any method uses them, since the owner runs it
+  once: §3.7's "only what its methods need" is read as what the code the owner then deploys needs.
+  **a1p**; running on sqlite, and on Postgres once the owner's schema step has run.
+- **A copy's first entry says who made it.** `copy_entry` reads the earliest chain entry whose
+  `subject` is the item, from the chain's index on `subject` and `seq`, and answers it only where
+  it is that item's `item.copy`, which Trust appends before anything else about a new copy. It asks
+  for the exact subject alone, so an entry its index reads as `?` is not found. Any other entry, or
+  none, is None, read as no agent's copy (§4). **a1p**; running on sqlite, and on
+  Postgres once the owner's schema step has run.
 
 ## 4 · `BlobStore` — content-addressed, staged
 
@@ -649,12 +674,15 @@ store's `promote` keeps its name).
   and `exists`, which address only `sha256/` on both (`test_deleted_blobs.py`).
 - **Which bytes.** The bytes of an artifact item go there in the act that tombstones it (`rest.md`
   §4) where (a) it was kept from an upload an agent's `Token` opened, the upload's record saying so
-  (§4 above), or it is a copy an agent made (its own `provenance` naming the agent) whose chain of
-  sources first reaches such a record, as Trust reads it (`rest.md` §6 item 2); (b) no person
-  promoted it or any item on that chain (`provenance.approved_by` absent: a person's own write has
-  none either, so (b) alone never qualifies a file); and (c) nothing else holds its address. A
-  client container `Token`'s file, kept the same way (`rest.md` §4.4 item 3), and a copy a person
-  made are not an agent's file here. **Holds**, for an address in `sha256/`: an item not tombstoned
+  (§4 above), or it is a copy an agent made whose chain of sources first reaches such a record, as
+  Trust reads it (`rest.md` §6 item 2), an agent's copy being one whose own `item.copy` entry has
+  principal `client`, an actor `agent:<client_id>` and the person it acted for (`details.for`),
+  which the door stamps for an agent's grant alone (§3.8; a copy's `provenance` is its source's and
+  names no copier; **a1p**); (b) no person promoted it or any item on that chain
+  (`provenance.approved_by` absent: a person's own write has none either, so (b) alone never
+  qualifies a file); and (c) nothing else holds its address. A client container `Token`'s file,
+  kept the same way (`rest.md` §4.4 item 3), and a copy a person made, approved or confirmed are not
+  an agent's file here. **Holds**, for an address in `sha256/`: an item not tombstoned
   whose `content.sha256` names it, of whatever kind, writer or status, a quarantined item and a copy
   included; and a tombstoned item naming it that does not meet (a) and (b), so a person's removed
   file and a removed file a person promoted keep their bytes as [0.3 · 44] says. An upload holds
@@ -713,9 +741,10 @@ store's `promote` keeps its name).
 
 The `BlobStore` methods for the move and the purge enter with this code (`set_aside`, `purge`,
 §4's block; **running** on both stores, which nothing calls yet), and so do the record's, on
-the `ContainerState` substrate and never delegated (F3), as §3.4's are (§3.8; not running for the
-record), with a lookup of every item that names an address, tombstoned ones included, answered from
-an index on every backend, never a scan; a delegated `ItemStore` that cannot answer it does not
+the `ContainerState` substrate and never delegated (F3), as §3.4's are (§3.8; running for the
+record on sqlite, and on Postgres once the owner's schema step has run, which nothing calls yet),
+with a lookup of every item that names an address, tombstoned ones included, answered from an
+index on every backend, never a scan; a delegated `ItemStore` that cannot answer it does not
 conform (§2). **running** for the lookup (`items_naming`) on sqlite, and on Postgres once the owner's
 schema step has run.
 
