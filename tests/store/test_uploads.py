@@ -243,7 +243,7 @@ def test_a_put_racing_a_promote_or_a_tombstone_of_the_same_address_loses_or_wins
     if first == "the rival":
         act()
         assert staged(blobs, SHA) is None  # nothing held them when its delete ran
-    assert box.uploads.record(box.agent, record["id"], transfer) == "staged"
+    assert box.uploads.commit_bytes(box.agent, record["id"], transfer) == "staged"
     if first == "the locked step":
         act()
     assert staged(blobs, SHA) == DATA and blobs._own_names() == []

@@ -112,13 +112,15 @@ class ObjectBlobStore:
         self.op.write(f"staging/{name}", data)
 
     def settle(self, name: str, sha: str) -> None:
-        """The directory store's `settle`, by the way `settles_by` names."""
+        """The directory store's `settle`, by the way `settles_by` names: bytes of another size at
+        the address are replaced."""
         _check_own(name)
         _check(sha)
         src, dst = f"staging/{name}", f"staging/{sha}"
         if not self.op.exists(src):
             raise FileNotFoundError("nothing is staged under that name")
-        if self.op.exists(dst):
+        if self.op.exists(dst) and (
+                self.op.stat(dst).content_length == self.op.stat(src).content_length):
             self.op.delete(src)
         elif self.settles_by == "rename":
             self.op.rename(src, dst)

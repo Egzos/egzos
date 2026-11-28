@@ -51,6 +51,9 @@ FILE_CALL_MAX_BYTES = 131072
 OPENER_READS, PERSON_READS, AGENT_READS = 1, 2, 1
 #: §4.4 item 2: a bearer transfer's mark lapses this long after its admission, and is cut off.
 TRANSFER_CUTOFF_SECONDS = 1800
+#: §4.4 item 2a: how long past its mark's time the open-time sweep leaves a transfer's own copy,
+#: so a door whose clock runs a little ahead takes none from a transfer still writing it.
+SWEEP_GRACE_SECONDS = 60
 MIME_MAX = 127
 #: A `type/subtype` token (RFC 6838's restricted names), no parameters.
 _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
@@ -242,16 +245,17 @@ class Uploads:
         return None
 
     def _census(self, record: UploadRecord, now: float) -> tuple[int, int, int, int]:
-        """What `record`'s person holds (`holds`, for a `client` opener's byteless upload alone)
-        and reads, by its opener, in all, and by their agents: one pass over the upload records."""
+        """What `record`'s person holds (`holds`, for a `client` opener's byteless upload alone,
+        over every upload record) and reads, by its opener, in all, and by their agents, over the
+        records the backend finds marked."""
         mine = person_of(record["principal"], record["actor"])
-        count = bool(record.get("client")) and not record["staged"]
         held = opener = person = agents = 0
-        for r in self.backend.list_uploads():
-            if person_of(r["principal"], r["actor"]) != mine:
-                continue
-            held += count and self.holds(r)
-            if self._mark(r, now, admitted=True) is not None:
+        if record.get("client") and not record["staged"]:
+            held = sum(person_of(r["principal"], r["actor"]) == mine and self.holds(r)
+                       for r in self.backend.list_uploads())
+        for r in self.backend.list_uploads(receiving=True):
+            if (person_of(r["principal"], r["actor"]) == mine
+                    and self._mark(r, now, admitted=True) is not None):
                 person += 1
                 opener += (r["principal"], r["actor"]) == (record["principal"], record["actor"])
                 agents += bool(r.get("client"))
@@ -339,7 +343,7 @@ class Uploads:
         if not isinstance(taken, Admission):
             return taken
         staged = None if data is None else self.stage(data, taken.record, taken.name)
-        return self.record(token, upload_id, staged, taken.name)
+        return self.commit_bytes(token, upload_id, staged, taken.name)
 
     def stage(self, data: bytes | bytearray, record: UploadRecord, name: str | None = None
               ) -> Staged:
@@ -357,8 +361,8 @@ class Uploads:
             raise
         return staged
 
-    def record(self, token: Token, upload_id: str, staged: Staged | None,
-               name: str | None = None) -> str | None:
+    def commit_bytes(self, token: Token, upload_id: str, staged: Staged | None,
+                     name: str | None = None) -> str | None:
         """`put`'s half under the write lock, answering as `put` does, which moves the copy to its
         address (`BlobStore.settle`) last. Short of the move, any end deletes that copy alone;
         after it, a failed COMMIT leaves the address's bytes to the sweep. Transfer `name`'s mark
@@ -555,15 +559,16 @@ class Uploads:
         also takes bytes staged by an act whose block rolled back, which nothing recorded either,
         so deleting them completes that rollback. No purge, since nothing is timed, and nothing is
         appended: each such delete finishes an act the chain already holds, or one it never did.
-        A transfer's own copy no live mark names goes too, and is counted (rest.md §4.4 item 2a);
-        one no mark names at all, only once an upload's hour has passed since its name was made."""
+        A transfer's own copy goes too, and is counted (rest.md §4.4 item 2a), once its mark's time
+        and `SWEEP_GRACE_SECONDS` have passed; one no mark names at all, only once an upload's hour
+        has passed since its name was made."""
         with self.backend.atomic():
             gone = [sha for sha in self.blobs._staged_names() if not self._shared(sha)]
             for sha in gone:
                 self.blobs._unstage(sha)
-            now, marks = self.clock(), [r["receiving"] for r in self.backend.list_uploads()
-                                        if r.get("receiving")]
-            live = {m["by"] for m in marks if m["until"] > now}
+            now, marks = self.clock(), [r["receiving"] for r in self.backend.list_uploads(
+                receiving=True) if r.get("receiving")]
+            live = {m["by"] for m in marks if m["until"] + SWEEP_GRACE_SECONDS > now}
             named = {m["by"] for m in marks}
             before = (now - UPLOAD_TTL_SECONDS) * 1000
             own = [name for name in self.blobs._own_names() if name not in live

@@ -78,12 +78,13 @@ class BlobStore:
 
     def settle(self, name: str, sha: str) -> None:
         """Move `staging/<name>` to its address `staging/<sha>` by a rename, so no reader and no
-        `promote` sees it part-written, or delete it where bytes are staged there. A missing copy
-        raises, and the step records nothing."""
+        `promote` sees it part-written, or delete it where bytes of its size are staged there: a
+        file of another size is no copy of these bytes, and is replaced. A missing copy raises, and
+        the step records nothing."""
         _check_own(name)
         _check(sha)
         src, dst = self.root / "staging" / name, self.root / "staging" / sha
-        if dst.exists():
+        if dst.exists() and dst.stat().st_size == src.stat().st_size:
             src.unlink()
         else:
             os.replace(src, dst)
@@ -257,8 +258,9 @@ def _check(sha: object) -> None:
 
 
 #: A transfer's own name in staging: a ULID, Crockford base32 in capitals, which no lowercase hex
-#: digest can be, so no address takes it (rest.md §4.4 item 2a).
-_OWN = re.compile(r"[0-9A-HJKMNP-TV-Z]{26}")
+#: digest can be, so no address takes it (rest.md §4.4 item 2a); its first character is 0 to 7, as
+#: a 48-bit time's is.
+_OWN = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 
 
 def _is_own(name: object) -> bool:

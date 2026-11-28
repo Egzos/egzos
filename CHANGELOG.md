@@ -147,7 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Each upload transfer is admitted before its body is read** (`rest.md` §4.4 item 2; #405): one
   body at a time per opener, two per person, one for a person's agents together, else `429`
   `too_many_transfers`; a second `PUT` while one runs is `400` (`receiving`); one still reading
-  1800 seconds after admission is cut off (`stalled`).
+  1800 seconds after admission is cut off (`stalled`). The reads are counted from the upload
+  records that hold a mark alone (`list_uploads(receiving=True)`, `storage.md` §3.4); the
+  open-time sweep leaves a transfer's own copy a minute past its mark's time; bodies are hashed
+  and written on two workers of the door's own; and staged bytes of another size at an address
+  are replaced when a transfer's copy settles there.
 - **The upload's readings, settled** (`rest.md` §2, §4.4, §4.7, `storage.md` §3.5, §4, `events.md`
   §1; a note under v0.7 §AN): an agent's bytes are refused while its person holds 16, counted at
   admission and again when they are recorded; each transfer is admitted before its body is read,

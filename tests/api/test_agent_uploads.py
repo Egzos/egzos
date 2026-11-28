@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
 from egzos.api.app import create_app
+from egzos.api.throttle import Throttle
 from egzos.container import OWNER, Container
 from egzos.identity import Jwks
 from egzos.store.uploads import AGENT_BYTELESS_MAX, MAX_HELD, UPLOAD_TTL_SECONDS
@@ -136,7 +137,10 @@ def test_an_agents_byteless_uploads_hold_no_slot_of_its_persons_and_expired_none
 
 
 def test_its_bytes_are_refused_while_its_person_holds_sixteen_and_stage_once_one_frees(
-        c, door, notes, sign):
+        c, door, notes, sign, monkeypatch):
+    counted = []  # a refusal at admission counts in no bucket
+    for name in ("count", "count_token"):
+        monkeypatch.setattr(Throttle, name, lambda self, *a, **k: counted.append(a))
     alice, a1 = sign(), sign("a1")
     held = [_open(door, alice, notes.id).json()["upload"] for _ in range(MAX_HELD)]
     uid = _open(door, a1, notes.id).json()["upload"]
@@ -147,6 +151,7 @@ def test_its_bytes_are_refused_while_its_person_holds_sixteen_and_stage_once_one
     put = [e for e in c.ledger.tail(5) if e["event"] == "upload.put"][-1]
     assert (put["subject"], put["actor"], put["details"]["outcome"], put["details"]["reason"]) == (
         uid, "agent:a1", "refused", "too_many_uploads")
+    assert counted == []
     with pytest.MonkeyPatch.context() as m:  # a slot taken after the first count: the second
         m.setattr(c.uploads, "_census", lambda record, now: (0, 0, 0, 0))
         r = _put(door, a1, uid)

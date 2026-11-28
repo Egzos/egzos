@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import jwt
 import pytest
@@ -19,12 +21,20 @@ from fastapi.testclient import TestClient
 
 from egzos._ids import ulid
 from egzos._types import StorageBusy
+from egzos.api import app as door
 from egzos.api.app import create_app
+from egzos.api.throttle import Throttle
 from egzos.binding import HomeBinding
 from egzos.container import OWNER, Container
 from egzos.identity import Jwks, principal_id
 from egzos.model import Node, Token
-from egzos.store.uploads import MAX_HELD, TRANSFER_CUTOFF_SECONDS, UPLOAD_TTL_SECONDS, Admission
+from egzos.store.uploads import (
+    MAX_HELD,
+    SWEEP_GRACE_SECONDS,
+    TRANSFER_CUTOFF_SECONDS,
+    UPLOAD_TTL_SECONDS,
+    Admission,
+)
 
 DATA = b"a body read once admitted"
 SHAPE = {"name": "n", "mime": "a/b", "size": len(DATA), "sha256": hashlib.sha256(DATA).hexdigest()}
@@ -72,7 +82,7 @@ def _reasons(uploads):
             if e["event"] == "upload.put"]
 
 
-def test_an_opener_reads_one_body_a_person_two_and_her_agents_one_between_them(home):
+def test_an_opener_reads_one_body_a_person_two_and_her_agents_one_between_them(home, monkeypatch):
     one, two = home().uploads, home().uploads
     assert isinstance(agent := _admit(one, AGENT), Admission)
     assert _admit(two, OTHER) == "too_many_transfers"  # her agents' one, though she has one left
@@ -82,7 +92,11 @@ def test_an_opener_reads_one_body_a_person_two_and_her_agents_one_between_them(h
     one.unmark(agent.record["id"], agent.name)
     assert isinstance(_admit(two, TERMINAL), Admission)
     assert _admit(one, OTHER) == "too_many_transfers"  # nor once she reads two
-    assert _reasons(one) == ["too_many_transfers"] * 4
+    uid, listed, every = one.open(ALICE, scope=PLACE, **SHAPE)["id"], [], one.backend.list_uploads
+    monkeypatch.setattr(one.backend, "list_uploads", lambda *a, **k: listed.append(k) or every(
+        *a, **k))  # a person's reads are counted from the records found marked alone
+    assert one.admit(ALICE, uid) == "too_many_transfers" and listed == [{"receiving": True}]
+    assert _reasons(one) == ["too_many_transfers"] * 5
     assert one.backend.get_upload(agent.record["id"]).get("receiving") is None
 
 
@@ -98,7 +112,7 @@ def test_a_live_mark_refuses_its_upload_receiving_and_a_lapsed_one_frees_its_rea
     again = two.admit(ALICE, uid)
     assert isinstance(again, Admission) and again.name != first.name
     # The first transfer's locked step finds its mark another's: stalled, its copy gone alone.
-    assert one.record(ALICE, uid, copy, first.name) == "stalled"
+    assert one.commit_bytes(ALICE, uid, copy, first.name) == "stalled"
     assert one.blobs._own_names() == [] and _marks(two)[0]["by"] == again.name
     assert two.put(ALICE, uid, DATA) == "receiving"
     assert _reasons(one) == ["receiving", "too_many_transfers", "stalled", "receiving"]
@@ -116,11 +130,11 @@ def test_a_transfer_frees_its_read_at_every_end_of_its_locked_step(home, end, mo
     staged = uploads.stage(DATA if end != "hash" else DATA[::-1], taken.record, taken.name)
     clock.now += TRANSFER_CUTOFF_SECONDS * (end == "stalled")  # its own mark lapses meanwhile
     if end != "a failure in the locked step":
-        assert uploads.record(token, taken.record["id"], staged, taken.name) == end
+        assert uploads.commit_bytes(token, taken.record["id"], staged, taken.name) == end
     else:
         monkeypatch.setattr(uploads.blobs, "settle", lambda name, sha: 1 / 0)
         with pytest.raises(ZeroDivisionError):
-            uploads.record(token, taken.record["id"], staged, taken.name)
+            uploads.commit_bytes(token, taken.record["id"], staged, taken.name)
     record = uploads.backend.get_upload(taken.record["id"])
     assert "receiving" not in record and not record["staged"] and uploads.blobs._own_names() == []
     again = uploads.admit(token, record["id"])  # counted again at its admission: the sixteen
@@ -128,21 +142,64 @@ def test_a_transfer_frees_its_read_at_every_end_of_its_locked_step(home, end, mo
         "too_many_uploads" if token is AGENT else "admitted")
 
 
-@pytest.mark.parametrize("then", ["its next admission", "the door's closer"])
+@pytest.mark.parametrize("then", ["its next admission", "the door's closer",
+                                  "another transfer's locked step", "another transfer's cut-off"])
 def test_a_locked_step_answered_busy_frees_its_read_and_the_bytes_stage(home, brief_lock, then):
     one, two = home().uploads, home().uploads
-    taken = _admit(one, ALICE)
+    taken, other = _admit(one, ALICE), _admit(one, TERMINAL)
     staged = one.stage(DATA, taken.record, taken.name)
     with two.backend.atomic():
         with pytest.raises(StorageBusy):  # and its clear apart is busy too
-            one.record(ALICE, taken.record["id"], staged, taken.name)
+            one.commit_bytes(ALICE, taken.record["id"], staged, taken.name)
         one.unmark()  # the door's closer, while the lock is still held
-    assert _marks(two) and one.blobs._own_names() == []
-    if then == "the door's closer":
-        one.unmark()
-        assert _marks(two) == []
-    assert one.put(ALICE, taken.record["id"], DATA) == "staged" and _marks(two) == []
-    assert _reasons(two) == [None]  # one entry, `staged`: the busy step appended nothing
+    assert taken.name in [m["by"] for m in _marks(two)] and one.blobs._own_names() == []
+    ends = {"the door's closer": one.unmark,
+            "another transfer's locked step": lambda: one.commit_bytes(
+                TERMINAL, other.record["id"], None, other.name),
+            "another transfer's cut-off": lambda: one.cut(TERMINAL, other.record["id"], other.name)}
+    if then in ends:
+        ends[then]()
+        assert taken.name not in [m["by"] for m in _marks(two)]
+    assert one.put(ALICE, taken.record["id"], DATA) == "staged"
+    assert [m["by"] for m in _marks(two)] == [other.name] * (then in ("its next admission",
+                                                                      "the door's closer"))
+    assert _reasons(two) == {"another transfer's locked step": ["length"],  # the busy step: none
+                             "another transfer's cut-off": ["stalled"]}.get(then, []) + [None]
+
+
+def test_the_doors_closer_frees_a_read_whose_clear_was_busy(home, brief_lock, monkeypatch):
+    c, other = home(), home()
+    taken = _admit(c.uploads, c.owner)
+    with other.backend.atomic():
+        c.uploads.unmark(taken.record["id"], taken.name)  # busy: it lapses, or the closer clears
+    assert _marks(c)
+    monkeypatch.setattr("egzos.api.app.CLOSE_EVERY_SECONDS", 0.01)
+    with TestClient(create_app(c)):  # the door running, with nothing asked of it
+        for _ in range(500):
+            if _marks(other):  # read on a connection of its own
+                time.sleep(0.01)
+    assert _marks(other) == []
+
+
+def test_a_transfer_frees_its_read_at_already_and_when_its_upload_is_gone_meanwhile(home):
+    uploads = home().uploads
+    uid = uploads.open(ALICE, scope=PLACE, **SHAPE)["id"]
+    assert [uploads.put(ALICE, uid, DATA) for _ in range(3)] == ["staged", "already", "already"]
+    taken = _admit(uploads, ALICE)
+    staged = uploads.stage(DATA, taken.record, taken.name)
+    assert uploads.discard(ALICE, taken.record["id"], admin=False)
+    assert uploads.commit_bytes(ALICE, taken.record["id"], staged, taken.name) is None
+    assert _marks(uploads) == [] and uploads.blobs._own_names() == []
+    assert isinstance(_admit(uploads, ALICE), Admission)
+
+
+def test_a_mark_not_yet_admitted_refuses_its_upload_receiving_and_holds_no_read(home, clock):
+    uploads = home().uploads
+    uid = uploads.open(ALICE, scope=PLACE, **SHAPE)["id"]
+    uploads.backend.put_upload({**uploads.backend.get_upload(uid), "receiving": {
+        "by": ulid(), "until": clock.now + 60, "admitted": False}})
+    assert uploads.admit(ALICE, uid) == "receiving"
+    assert isinstance(_admit(uploads, ALICE), Admission)
 
 
 def test_the_open_time_sweep_deletes_a_transfers_copy_once_no_live_mark_names_it(home, clock):
@@ -152,10 +209,31 @@ def test_the_open_time_sweep_deletes_a_transfers_copy_once_no_live_mark_names_it
     record = uploads.open(TERMINAL, scope=PLACE, **SHAPE)
     unnamed = uploads.stage(DATA, record).name  # a transfer that set no mark
     assert uploads.sweep() == 0 and sorted(uploads.blobs._own_names()) == sorted([marked, unnamed])
-    clock.now += TRANSFER_CUTOFF_SECONDS  # the mark lapses: no transfer runs under it
+    clock.now += TRANSFER_CUTOFF_SECONDS  # the mark lapses, on a clock that may run ahead
+    assert uploads.sweep() == 0 and len(uploads.blobs._own_names()) == 2
+    clock.now += SWEEP_GRACE_SECONDS  # and a minute more: no transfer runs under it
     assert uploads.sweep() == 1 and uploads.blobs._own_names() == [unnamed]
-    clock.now += UPLOAD_TTL_SECONDS - TRANSFER_CUTOFF_SECONDS  # its upload's hour has passed
+    clock.now += UPLOAD_TTL_SECONDS - TRANSFER_CUTOFF_SECONDS - SWEEP_GRACE_SECONDS
     assert uploads.sweep() == 1 and uploads.blobs._own_names() == []
+
+
+def test_the_sweep_leaves_a_transfers_copy_one_minute_past_its_mark(home, clock):
+    uploads = home().uploads
+    taken = _admit(uploads, ALICE)
+    uploads.stage(DATA, taken.record, taken.name)
+    clock.now = taken.until + 59.9  # rest.md §4.4 item 2a: a minute past its mark's time
+    assert uploads.sweep() == 0 and uploads.blobs._own_names() == [taken.name]
+    clock.now = taken.until + 60
+    assert uploads.sweep() == 1 and uploads.blobs._own_names() == []
+
+
+def test_a_puts_copy_is_written_under_its_marks_name(home, monkeypatch):
+    uploads = home().uploads
+    uid, seen = uploads.open(ALICE, scope=PLACE, **SHAPE)["id"], []
+    stage_as = uploads.blobs.stage_as
+    monkeypatch.setattr(uploads.blobs, "stage_as", lambda name, data: seen.append(
+        (name, uploads.backend.get_upload(uid)["receiving"]["by"])) or stage_as(name, data))
+    assert uploads.put(ALICE, uid, DATA) == "staged" and len(seen) == 1 and seen[0][0] == seen[0][1]
 
 
 def _signed(c):
@@ -197,9 +275,9 @@ class Body:
         return self.messages.pop(0)
 
 
-def _put(c, uid: str, bearer: str, body: Body):
+def _put(c, uid: str, bearer: str, body: Body, app=None):
     """The door's answer to a PUT of `uid`, as a coroutine: (status, body)."""
-    app, sent = create_app(c), []
+    app, sent = app or create_app(c), []
     scope = {"type": "http", "method": "PUT", "path": f"/v1/uploads/{uid}", "query_string": b"",
              "headers": [(b"authorization", bearer.encode()),
                          (b"content-length", str(len(DATA)).encode())]}
@@ -215,7 +293,11 @@ def _put(c, uid: str, bearer: str, body: Body):
 
 
 # -- at the door --------------------------------------------------------------------------------
-def test_many_puts_at_once_read_at_most_two_bodies_for_one_person_and_the_rest_read_nothing(home):
+def test_many_puts_at_once_read_at_most_two_bodies_for_one_person_and_the_rest_read_nothing(
+        home, monkeypatch):
+    counted = []  # a refusal at admission counts in no bucket
+    for name in ("count", "count_token"):
+        monkeypatch.setattr(Throttle, name, lambda self, *a, **k: counted.append(a))
     bearers = _signed(c := home())
     puts = [(b, Body(), _open(c, b)) for b in bearers for _ in range(3)]  # alice, and her agents
     puts[1] = (bearers[0], puts[1][1], puts[0][2])  # one of hers to an upload another PUT reads
@@ -237,37 +319,144 @@ def test_many_puts_at_once_read_at_most_two_bodies_for_one_person_and_the_rest_r
     read = [b for b, body, _ in puts if body.calls]
     assert len(read) == 2 and read[0] == bearers[0] and read[1] != bearers[0]
     assert sorted(_reasons(c.uploads)) == ["receiving"] + ["too_many_transfers"] * 6
-    assert _marks(c) == []
+    assert _marks(c) == [] and counted == []
 
 
-@pytest.mark.parametrize("end", ["staged", "disconnect", "cut-off", "a failed write"])
+@pytest.mark.parametrize("end", ["staged", "disconnect", "cut-off", "a failed write", "too long",
+                                 "cut-off, discarded"])
 def test_a_transfer_at_the_door_frees_its_read_at_every_end(home, end, monkeypatch):
     c = home()
     bearer, root = f"Bearer {c.owner.secret}", c.nodes.user_root()
     part = {"type": "http.request", "body": DATA[:4], "more_body": True}
     body = {"staged": Body({"type": "http.request", "body": DATA}),
             "disconnect": Body(part, {"type": "http.disconnect"}), "cut-off": Body(part),
-            "a failed write": Body({"type": "http.request", "body": DATA})}[end]
+            "a failed write": Body({"type": "http.request", "body": DATA}),
+            "too long": Body({"type": "http.request", "body": DATA + b"x", "more_body": True}),
+            "cut-off, discarded": Body(part)}[end]
     monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
-    if end == "a failed write":
-        monkeypatch.setattr(c.blobs, "stage_as", lambda name, data: 1 / 0)
+    named, stage_as = [], c.blobs.stage_as  # its copy is written under its mark's name
+
+    def write(name, data):
+        named.append((name, _marks(c)[0]["by"]))
+        return stage_as(name, data) if end != "a failed write" else 1 / 0
+    monkeypatch.setattr(c.blobs, "stage_as", write)
 
     async def run():
-        first = asyncio.ensure_future(_put(c, c.uploads.open(c.owner, scope=root, **SHAPE)["id"],
-                                           bearer, body))
-        while end == "cut-off" and body.calls < 2:  # its second receive never returns
+        uid = c.uploads.open(c.owner, scope=root, **SHAPE)["id"]
+        first = asyncio.ensure_future(_put(c, uid, bearer, body))
+        while end.startswith("cut-off") and body.calls < 2 and not first.done():
             await asyncio.sleep(0.01)
-        c.uploads.clock.now += TRANSFER_CUTOFF_SECONDS * (end == "cut-off")
+        if end == "cut-off, discarded":
+            assert c.uploads.discard(c.owner, uid, admin=False)
+        c.uploads.clock.now += TRANSFER_CUTOFF_SECONDS * end.startswith("cut-off")
         return await asyncio.wait_for(first, 5)  # a hang is a failure
 
     status = asyncio.run(run())[0]
     put = [e["details"] for e in c.ledger.tail(5) if e["event"] == "upload.put"]
     assert (status, put[-1].get("reason", put[-1]["outcome"]) if put else None) == {
         "staged": (200, "staged"), "disconnect": (400, "length"), "cut-off": (400, "stalled"),
-        "a failed write": (500, None)}[end]
+        "a failed write": (500, None), "too long": (400, "length"),
+        "cut-off, discarded": (404, None)}[end]
+    assert body.calls == 1 + (end == "disconnect" or end.startswith("cut-off"))  # none past `size`
+    assert all(a == b for a, b in named) and len(named) == (end in ("staged", "a failed write"))
     assert _marks(c) == [] and c.blobs._own_names() == []
     monkeypatch.undo()
     again = c.uploads.open(c.owner, scope=root, **SHAPE)["id"]
     r = TestClient(create_app(c)).put(f"/v1/uploads/{again}", content=DATA,
                                       headers={"Authorization": bearer})
     assert r.status_code == 200  # the opener's one read is free again
+
+
+def test_a_bodys_hashing_and_writing_wait_behind_no_other_part_of_the_program(home):
+    c = home()
+    uid = c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
+
+    async def run():
+        loop, held = asyncio.get_running_loop(), threading.Event()
+        loop.set_default_executor(ThreadPoolExecutor(1))
+        busy = loop.run_in_executor(None, held.wait)  # the program's shared workers, all taken
+        try:
+            return await asyncio.wait_for(_put(c, uid, f"Bearer {c.owner.secret}", Body(
+                {"type": "http.request", "body": DATA})), 5)
+        finally:
+            held.set()
+            await busy
+    assert asyncio.run(run()) == (200, b'{"upload":"%s","sha256":"%s"}' % (
+        uid.encode(), SHAPE["sha256"].encode()))
+
+
+def test_bodies_are_hashed_and_written_on_two_workers_of_each_run_of_the_door(home, monkeypatch):
+    c, made, ran = home(), [], []
+    pool, stage = door.ThreadPoolExecutor, c.uploads.stage
+    monkeypatch.setattr(door, "ThreadPoolExecutor", lambda n, **k: made.append(
+        (n, p := pool(n, **k))) or p)
+    monkeypatch.setattr(c.uploads, "stage", lambda *a: ran.append(
+        threading.current_thread().name) or stage(*a))
+    app, bearer = create_app(c), {"Authorization": f"Bearer {c.owner.secret}"}
+    for _ in range(2):  # the same door, run twice in one program
+        uid = c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
+        with TestClient(app) as client:
+            assert client.put(f"/v1/uploads/{uid}", content=DATA, headers=bearer).status_code == 200
+        assert _marks(c) == []
+    assert [n for n, _ in made] == [2, 2, 2] and len(ran) == 2
+    assert all(name.startswith("stage") for name in ran)
+    for _, ended in made[:2]:  # each run's workers end with it
+        with pytest.raises(RuntimeError):
+            ended.submit(int)
+    uid = c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
+    made[-1][1].shutdown()  # a body no worker takes frees its read
+    r = TestClient(app, raise_server_exceptions=False).put(
+        f"/v1/uploads/{uid}", content=DATA, headers=bearer)
+    assert r.status_code == 500 and _marks(c) == []
+
+
+def test_a_door_that_stops_while_a_body_stages_frees_its_read_first(home, monkeypatch):
+    c, writing, go = home(), threading.Event(), threading.Event()
+    uid = c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
+    stage_as, app = c.blobs.stage_as, create_app(c)
+    monkeypatch.setattr(c.blobs, "stage_as", lambda name, data: (
+        writing.set(), go.wait(5), stage_as(name, data))[-1])
+
+    async def run():
+        told, said = asyncio.Queue(), asyncio.Queue()
+        await told.put({"type": "lifespan.startup"})
+        life = asyncio.ensure_future(app({"type": "lifespan", "asgi": {"version": "3.0"}},
+                                         told.get, said.put))
+        assert (await said.get())["type"] == "lifespan.startup.complete"
+        put = asyncio.ensure_future(_put(c, uid, f"Bearer {c.owner.secret}", Body(
+            {"type": "http.request", "body": DATA}), app))
+        while not writing.is_set() and not put.done():
+            await asyncio.sleep(0.01)
+        put.cancel()  # the server's own end cuts the request while its body is written
+        await asyncio.wait([put])
+        await told.put({"type": "lifespan.shutdown"})
+        asyncio.get_running_loop().call_later(0.2, go.set)
+        assert (await asyncio.wait_for(said.get(), 10))["type"] == "lifespan.shutdown.complete"
+        await life
+    try:
+        asyncio.run(run())
+    finally:
+        go.set()
+    assert _marks(c) == [] and c.blobs._own_names() == []
+
+
+def test_a_put_to_an_upload_that_is_not_the_callers_reads_no_byte_of_its_body(home):
+    bearers, body = _signed(c := home()), Body()
+    assert asyncio.run(asyncio.wait_for(_put(c, ulid(), bearers[0], body), 5)) == (
+        404, b'{"error":"not_found"}')
+    assert body.calls == 0
+
+
+def test_a_receive_cut_off_leaves_no_receive_running(monkeypatch):
+    monkeypatch.setattr(door, "RECEIVE_WAIT_SECONDS", 0.01)
+    now = [0.0]
+
+    async def run():
+        async def receive():
+            now[0] = 10.0  # the clock passes `until` while the receive waits
+            await asyncio.Event().wait()
+        with pytest.raises(door.Stalled):
+            await door._received(receive, 5.0, lambda: now[0])
+        await asyncio.sleep(0)
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+    assert asyncio.run(run()) == []

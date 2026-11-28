@@ -283,13 +283,16 @@ its substrate and never delegated (F3). **a1p.**
 # UploadState — rest.md §4.4's uploads
 put_upload(upload)                               -> None                  # insert or replace, keyed on id
 get_upload(upload_id)                            -> UploadRecord | None
-list_uploads(principal=None)                     -> list[UploadRecord]    # discarded ones included
+list_uploads(principal=None, *, receiving=False) -> list[UploadRecord]    # discarded ones included; receiving: marked ones alone
 spend_upload(upload_id, step)                    -> bool                  # step: bytes · item; True for the one call that marks it
 ```
 
 - **Each step is spent once, atomically.** Of two concurrent spends of one step of one upload,
   exactly one is `True` (`rest.md` §4.4 item 3); the caller writes the outcome with `put_upload` in
   the same transaction, so a spend whose act fails rolls back with it.
+- **The records that hold a transfer's mark are found by the substrate** (`rest.md` §4.4 item 2;
+  **a1p**, running): `receiving=True` lists them alone, lapsed marks included, chosen by the
+  database from the stored text, and an admission counts reads from those alone.
 - **A discarded upload is kept, marked `discarded`**, and its history reads back. No method deletes
   one. No column holds a secret: an upload names its principal, scope, display name, type, size
   and digest.
@@ -493,7 +496,8 @@ address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; run
 location, which both stores keep, and not running for the move, which nothing calls yet). Under
 `staging/` a transfer's copy sits under a name of its own, a ULID, which no address takes
 (`stage_as`), until `settle` moves it to its address whole, by a rename where the store has one, or
-drops it where bytes are staged there already. **a1p** (v0.7 §AL); running on `rest.md` §4.4 item 2.
+drops it where bytes are staged there already; bytes of another size there are no copy of these,
+and the move replaces them. **a1p** (v0.7 §AL); running on `rest.md` §4.4 item 2.
 
 **The blob root is a directory or an object-store prefix**: the home's `blobs/` locally, and for a
 container egzos hosts a prefix in its own project's Storage, named by §3.7's variables, its own

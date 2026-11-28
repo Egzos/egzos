@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY, principal TEXT NOT NULL, bytes_spent INTEGER NOT NULL DEFAULT 0,
   item_spent INTEGER NOT NULL DEFAULT 0, doc TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS uploads_principal ON uploads(principal);
+-- The records that hold a transfer's mark (`MARKED`), read at each admission (rest.md §4.4 item 2).
+CREATE INDEX IF NOT EXISTS uploads_marked ON uploads(id) WHERE instr(doc, '"receiving":') > 0;
 -- GrantState (storage.md §3.5): rest.md §6's spent grants, by the sha256 of their sig.
 CREATE TABLE IF NOT EXISTS spent_grants (sig_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
 """
@@ -103,6 +105,9 @@ CREATE INDEX IF NOT EXISTS uploads_item ON uploads({_AT.format("item")});
 CREATE INDEX IF NOT EXISTS items_sha256 ON items({_AT.format("content.sha256")});
 CREATE INDEX IF NOT EXISTS audit_subject ON audit({_AT.format("subject")}, seq);
 """
+#: An upload record that holds a transfer's mark: its key, which no string value's text can
+#: contain, a JSON writer escaping every quote inside one.
+MARKED = """instr(doc, '"receiving":') > 0"""
 
 
 class SqliteBackend:
@@ -509,15 +514,15 @@ class SqliteBackend:
         row = self.db.execute("SELECT doc FROM uploads WHERE id=?", (upload_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def list_uploads(self, principal: str | None = None) -> list[UploadRecord]:
+    def list_uploads(self, principal: str | None = None, *, receiving: bool = False
+                     ) -> list[UploadRecord]:
         refuse_nul(principal)
-        if principal is None:
-            rows = self.db.execute("SELECT doc FROM uploads ORDER BY rowid")
-        else:
-            rows = self.db.execute(
-                "SELECT doc FROM uploads WHERE principal=? ORDER BY rowid", (principal,)
-            )
-        return [json.loads(r[0]) for r in rows]
+        sql, args = "SELECT doc FROM uploads WHERE 1", ()
+        if receiving:  # the marked alone, by the index that holds only them
+            sql = f"SELECT doc FROM uploads INDEXED BY uploads_marked WHERE {MARKED}"
+        if principal is not None:
+            sql, args = sql + " AND principal=?", (principal,)
+        return [json.loads(r[0]) for r in self.db.execute(sql + " ORDER BY rowid", args)]
 
     def spend_upload(self, upload_id: str, step: str) -> bool:
         refuse_nul(upload_id)

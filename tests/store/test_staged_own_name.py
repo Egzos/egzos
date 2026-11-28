@@ -54,7 +54,7 @@ def test_a_transfer_stages_under_its_own_name_and_its_locked_step_moves_it_to_it
     record, transfer = _transfer(uploads)
     assert blobs._own_names() == [transfer.name] and staged(blobs, SHA) is None
     assert transfer.name not in blobs._staged_names()  # no address takes it
-    assert uploads.record(ALICE, record["id"], transfer) == "staged"
+    assert uploads.commit_bytes(ALICE, record["id"], transfer) == "staged"
     assert blobs._own_names() == [] and staged(blobs, SHA) == DATA
 
 
@@ -67,7 +67,7 @@ def test_two_puts_of_the_same_bytes_both_stage_and_one_racing_a_discard_loses_or
     if first == "the discard":  # nothing holds the address when its delete runs, so it goes
         assert uploads.discard(ALICE, held["id"], admin=False) is True
         assert staged(blobs, SHA) is None
-    assert uploads.record(ALICE, record["id"], transfer) == "staged"
+    assert uploads.commit_bytes(ALICE, record["id"], transfer) == "staged"
     if first == "the locked step":
         assert uploads.discard(ALICE, held["id"], admin=False) is True
     assert staged(blobs, SHA) == DATA and blobs._own_names() == []
@@ -78,17 +78,17 @@ def test_two_puts_of_the_same_bytes_both_stage_and_one_racing_a_discard_loses_or
 def test_a_refused_locked_step_deletes_its_own_copy_and_no_bytes_at_the_address(
         uploads, blobs, staged):
     record, transfer = _transfer(uploads)
-    assert uploads.record(ALICE, record["id"], transfer) == "staged"
+    assert uploads.commit_bytes(ALICE, record["id"], transfer) == "staged"
     assert uploads.stage(DATA, uploads.backend.get_upload(record["id"])).name is None  # unwritten
     again = uploads.stage(DATA, record)  # as read before the bytes arrived
-    assert uploads.record(ALICE, record["id"], again) == "already"
+    assert uploads.commit_bytes(ALICE, record["id"], again) == "already"
     assert staged(blobs, SHA) == DATA  # the address's bytes are the upload's, and stay
     other = uploads.open(ALICE, scope=PLACE, **SHAPE)
     late = uploads.stage(DATA, other)
-    assert uploads.record(ALICE, other["id"], late) == "staged"
+    assert uploads.commit_bytes(ALICE, other["id"], late) == "staged"
     gone = uploads.stage(DATA, record)
     assert uploads.discard(ALICE, record["id"], admin=True) is True
-    assert uploads.record(ALICE, record["id"], gone) is None  # not live: nothing appended
+    assert uploads.commit_bytes(ALICE, record["id"], gone) is None  # not live: nothing appended
     assert blobs._own_names() == [] and staged(blobs, SHA) == DATA  # still the other's
     wrong = uploads.stage(DATA[::-1], uploads.open(ALICE, scope=PLACE, **SHAPE))
     assert wrong.name is None and blobs._own_names() == []  # bytes that match nothing: unwritten
@@ -101,7 +101,7 @@ def test_a_locked_step_that_fails_before_its_move_deletes_its_own_copy_and_spend
 
     monkeypatch.setattr(uploads.backend, "spend_upload", Mock(side_effect=RuntimeError))
     with pytest.raises(RuntimeError):
-        uploads.record(ALICE, record["id"], transfer)
+        uploads.commit_bytes(ALICE, record["id"], transfer)
     monkeypatch.undo()
     assert blobs._own_names() == [] and staged(blobs, SHA) is None
     assert uploads.backend.audit_last() == head
@@ -113,7 +113,7 @@ def test_a_commit_that_fails_after_the_move_leaves_the_upload_byteless_and_its_b
     record, transfer = _transfer(uploads)
     fail_commit(uploads.backend)
     with pytest.raises(ConnectionError, match="COMMIT"):
-        uploads.record(ALICE, record["id"], transfer)
+        uploads.commit_bytes(ALICE, record["id"], transfer)
     assert blobs._own_names() == [] and staged(blobs, SHA) == DATA
     assert uploads.backend.get_upload(record["id"])["staged"] is False
     assert uploads.sweep() == 1 and staged(blobs, SHA) is None  # nothing holds them
@@ -135,7 +135,7 @@ def test_the_sweep_deletes_a_copy_left_before_its_locked_step_once_it_could_no_l
     restarted.clock = lambda: now
     assert restarted.sweep() == 1
     assert blobs._own_names() == [young.name]
-    assert restarted.record(ALICE, record["id"], young) is None  # its hour has passed too
+    assert restarted.commit_bytes(ALICE, record["id"], young) is None  # its hour has passed too
     assert blobs._own_names() == [] and staged(blobs, SHA) is None
 
 
@@ -147,7 +147,7 @@ def test_a_late_refusal_deletes_its_own_copy(uploads, blobs, staged, monkeypatch
         monkeypatch.setattr(uploads, "_person_full", lambda _: True)
     else:  # another step spent the bytes first
         monkeypatch.setattr(uploads.backend, "spend_upload", lambda *_: False)
-    assert uploads.record(ALICE, record["id"], transfer) == refusal
+    assert uploads.commit_bytes(ALICE, record["id"], transfer) == refusal
     assert blobs._own_names() == [] and staged(blobs, SHA) is None
 
 
@@ -156,6 +156,6 @@ def test_a_copy_that_cannot_be_deleted_waits_for_the_sweep(uploads, blobs, monke
     record, transfer = _transfer(uploads)
     again = uploads.stage(DATA, record)
     monkeypatch.setattr(blobs, "_drop", Mock(side_effect=OSError))
-    assert uploads.record(ALICE, record["id"], transfer) == "staged"
-    assert uploads.record(ALICE, record["id"], again) == "already"
+    assert uploads.commit_bytes(ALICE, record["id"], transfer) == "staged"
+    assert uploads.commit_bytes(ALICE, record["id"], again) == "already"
     assert blobs._own_names() == [again.name]
