@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -86,6 +87,23 @@ CREATE INDEX IF NOT EXISTS uploads_principal ON uploads(principal);
 CREATE TABLE IF NOT EXISTS spent_grants (sig_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
 """
 
+#: The place for deleted bytes (storage.md §4, v0.7 §AN): its record per address, found by its time
+#: once settled and unpurged, and while unsettled; and items by address, an upload by its item, an
+#: item's entries, read by `_AT` with built-in functions alone, so any other sqlite can still write
+#: the file; as on postgres, a document not JSON or a value over 256 characters reads as `?`.
+_AT = ("(CASE WHEN NOT json_valid(doc) THEN '?' WHEN length(json_extract(doc, '$.{0}')) > 256"
+       " THEN '?' ELSE json_extract(doc, '$.{0}') END)")
+_SCHEMA_DELETED = f"""
+CREATE TABLE IF NOT EXISTS deleted_blobs (sha256 TEXT PRIMARY KEY, purge_after TEXT NOT NULL,
+  settled INTEGER NOT NULL, purged INTEGER NOT NULL, doc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS deleted_blobs_due ON deleted_blobs(purge_after)
+  WHERE settled = 1 AND purged = 0;
+CREATE INDEX IF NOT EXISTS deleted_blobs_unsettled ON deleted_blobs(sha256) WHERE settled = 0;
+CREATE INDEX IF NOT EXISTS uploads_item ON uploads({_AT.format("item")});
+CREATE INDEX IF NOT EXISTS items_sha256 ON items({_AT.format("content.sha256")});
+CREATE INDEX IF NOT EXISTS audit_subject ON audit({_AT.format("subject")}, seq);
+"""
+
 
 class SqliteBackend:
     def __init__(self, path: Path):
@@ -100,6 +118,9 @@ class SqliteBackend:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(_SCHEMA)
+        # Never a reason an open fails: a store that cannot take them now runs without the place.
+        with contextlib.suppress(sqlite3.OperationalError):
+            self.db.executescript(_SCHEMA_DELETED)
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
 
