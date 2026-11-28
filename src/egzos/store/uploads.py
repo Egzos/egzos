@@ -29,10 +29,11 @@ from typing import Any, NamedTuple
 from egzos._ids import ulid, ulid_ms
 from egzos._types import UploadRecord
 from egzos.backends.base import Backend
-from egzos.identity import principal_id, principal_of
+from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
 from egzos.store.blobs import BlobStore
+from egzos.store.deleted import deletable
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
 
@@ -101,12 +102,8 @@ def person_of(principal: str, actor: str) -> str | None:
     alone."""
     if ":" not in principal:
         return principal
-    read = principal_of(principal)
-    if read is None:
-        return None
-    kind, client_id, sub = read
-    owner = f"agent:{client_id}" if kind == "agent" else f"user:{sub}"
-    return principal_id(None, sub) if actor == owner else None
+    read = owned_principal(principal, actor)  # as `agent_kept` reads an agent's upload
+    return None if read is None else principal_id(None, read[2])
 
 
 def valid_open(name: Any, mime: Any, size: Any, sha256: Any, *, limit: int) -> bool:
@@ -497,14 +494,20 @@ class Uploads:
     def _unpromoted(self, sha: str) -> None:
         """rest.md §4.7: a copy a failed `add_file` left in the promoted store, never served, goes
         in a short block of its own unless an item holds the address by now (storage.md §4): one
-        naming it, live, or tombstoned but not an agent's file no person promoted."""
+        naming it, live, or tombstoned but not an agent's file no person promoted. Where the place
+        for deleted bytes is there, that is `deletable`'s one reading from its indexes, any doubt
+        keeping the copy; elsewhere, as before the place, a read of every item."""
         try:
             with self.backend.atomic():
-                every = self.backend.query([n.id for n in self.backend.list_nodes()],
-                                           include_tombstoned=True)
-                if not any(i.content.get("sha256") == sha and (
+                if self.backend.deleted_ready():
+                    gone = deletable(self.backend, sha)
+                else:
+                    every = self.backend.query([n.id for n in self.backend.list_nodes()],
+                                               include_tombstoned=True)
+                    gone = not any(i.content.get("sha256") == sha and (
                         not i.lifecycle.get("tombstoned") or self.promoted(i)
-                        or i.provenance.get("principal") != "client") for i in every):
+                        or i.provenance.get("principal") != "client") for i in every)
+                if gone:
                     self.blobs._unpromote(sha)
         except Exception as e:
             log.warning("a copy a failed write left was not deleted (%s)", type(e).__name__)

@@ -186,6 +186,18 @@ def principal_of(token_id: str) -> tuple[str, str | None, str] | None:
     return None
 
 
+def owned_principal(token_id: str, owner: str) -> tuple[str, str | None, str] | None:
+    """`principal_of(token_id)` where `owner` is the owner a token of that pair is minted with,
+    `agent:<client_id>` for an agent's and `user:<sub>` for a person's or a terminal's, as an
+    upload records both at open; None otherwise, so a record whose two names disagree reads as no
+    one's pair."""
+    read = principal_of(token_id)
+    if read is None:
+        return None
+    kind, client_id, sub = read
+    return read if owner == (f"agent:{client_id}" if kind == "agent" else f"user:{sub}") else None
+
+
 def principal_parts(token_id: str) -> tuple[str | None, str] | None:
     """The `(client_id, sub)` pair a person's or an agent's id names, `client_id` None for a
     person. None for a terminal's id, which `principal_of` reads with its kind, so a reader of

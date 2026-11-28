@@ -11,7 +11,8 @@ import pytest
 from egzos.identity import principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem
-from egzos.store.deleted import agent_kept
+from egzos.store.deleted import agent_kept, kept_by_agent_id
+from egzos.store.uploads import person_of
 
 #: A document holding U+0000, one no JSON parser but Python's reads (`NaN`), and a lone surrogate.
 ODD = {"nul": "a\u0000b", "nan": float("nan"), "surrogate": "\ud800"}
@@ -40,17 +41,27 @@ def test_an_odd_document_is_written_and_read_back_on_every_table_the_place_index
     assert repr(list(backend.audit_iter())) == repr([entry])
 
 
-@pytest.mark.parametrize(("principal", "promoted", "kept"), [
-    (principal_id("c", "s"), True, True),  # an agent's, kept
-    (principal_id("c:x", "s%"), True, True),  # an agent's, in the escaped spelling
-    (principal_id("c", "s"), False, False),  # an agent's, still waiting for a person
-    (principal_id(None, "s"), True, False),  # a person's
-    (principal_id("c", "s", "terminal"), True, False),  # a person's, at a terminal
-    ("01JD7Q5RZ0000000000000000", True, False),  # a container `Token`'s ULID
-    ("agent:x", True, False),  # a free-text owner, which no `principal_id` writes
-    *[(principal_id("c", "s"), p, False) for p in ("true", 1)],  # `promoted` not exactly true
-    (None, True, False),  # a record naming no opener
+AGENTS = {principal_id("c", "s"), principal_id("c:x", "s%")}
+
+
+@pytest.mark.parametrize(("principal", "actor", "promoted", "kept"), [
+    (principal_id("c", "s"), "agent:c", True, True),  # an agent's, kept
+    (principal_id("c:x", "s%"), "agent:c:x", True, True),  # an agent's, in the escaped spelling
+    (principal_id("c", "s"), "agent:c", False, False),  # an agent's, still waiting for a person
+    (principal_id(None, "s"), "user:s", True, False),  # a person's
+    (principal_id("c", "s", "terminal"), "user:s", True, False),  # a person's, at a terminal
+    ("01JD7Q5RZ0000000000000000", "agent:c", True, False),  # a container `Token`'s ULID
+    ("agent:x", "agent:x", True, False),  # a free-text owner, which no `principal_id` writes
+    *[(principal_id("c", "s"), "agent:c", p, False) for p in ("true", 1)],  # not exactly true
+    (None, "agent:c", True, False),  # a record naming no opener
+    *[(principal_id("c", "s"), a, True, False)  # an agent's id beside another's owner, or none
+      for a in ("agent:d", "user:s", "self", None)],
 ])
-def test_an_upload_was_kept_from_an_agent_only_where_it_was_kept_and_an_agent_opened_it(
-        principal, promoted, kept):
-    assert agent_kept(_upload("u", principal, promoted)) is kept
+def test_an_upload_was_kept_from_an_agent_only_where_it_was_kept_and_that_agent_opened_it(
+        principal, actor, promoted, kept):
+    record = _upload("u", principal, promoted, actor=actor)
+    assert agent_kept(record) is kept
+    # One reading of the opener with the uploads' own (`person_of`); the undo's wider reading
+    # leaves out the recorded actor alone, so it refuses on every record kept here and more.
+    assert kept is (kept_by_agent_id(record) and person_of(principal, actor) is not None)
+    assert kept_by_agent_id(record) is (promoted is True and principal in AGENTS)

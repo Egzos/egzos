@@ -45,7 +45,7 @@ from egzos.backends.base import (
     utc,
 )
 from egzos.model import ContextItem, Node, Token
-from egzos.store.deleted import agent_kept
+from egzos.store.deleted import kept_by_agent_id
 
 #: How long a writer waits for the container's write lock before it raises `StorageBusy`
 #: (storage.md §3.6): sqlite's busy timeout.
@@ -172,15 +172,18 @@ _PLACE_COLUMNS = [("sha256", "text", True, "C"), ("purge_after", "text", True, "
                   ("settled", "boolean", True, None), ("purged", "boolean", True, None),
                   ("doc", "text", True, "default")]
 #: The indexed lookups (storage.md §2, §3.4) by the indexes' own expression, each found re-read.
-ITEMS_NAMING = "SELECT doc FROM items WHERE doc_path(doc, '{content,sha256}') IN (%s, '?')"
-UPLOAD_OF = "SELECT doc FROM uploads WHERE doc_path(doc, '{item}') IN (%s, '?')"
+#: Each names its table and `doc_path` in the container's own schema (`{s}`, as quoted).
+ITEMS_NAMING = ("SELECT doc FROM {s}.items WHERE {s}.doc_path(doc, '{{content,sha256}}')"
+                " IN (%s, '?')")
+UPLOAD_OF = "SELECT doc FROM {s}.uploads WHERE {s}.doc_path(doc, '{{item}}') IN (%s, '?')"
 #: The records by their partial indexes (storage.md §3.8), each predicate the index's own, and a
 #: copy's first entry by `audit_subject`: the exact key alone, so the earliest is the index's first
 #: and an entry the index reads as `?` is not found.
-DELETED_DUE = ("SELECT doc FROM deleted_blobs WHERE settled AND NOT purged"
+DELETED_DUE = ("SELECT doc FROM {s}.deleted_blobs WHERE settled AND NOT purged"
                " AND purge_after <= %s ORDER BY purge_after")
-DELETED_UNSETTLED = "SELECT doc FROM deleted_blobs WHERE NOT settled ORDER BY sha256"
-COPY_ENTRY = "SELECT seq, doc FROM audit WHERE doc_path(doc, '{subject}') = %s ORDER BY seq LIMIT 1"
+DELETED_UNSETTLED = "SELECT doc FROM {s}.deleted_blobs WHERE NOT settled ORDER BY sha256"
+COPY_ENTRY = ("SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') = %s"
+              " ORDER BY seq LIMIT 1")
 #: The vendor's own API roles: where one exists, the step takes back what a default gave it.
 VENDOR_ROLES = ("anon", "authenticated", "service_role")
 
@@ -315,15 +318,15 @@ def downgrade_schema(owner: psycopg.Connection[Any], schema: str) -> dict[str, s
     """Take `upgrade_schema`'s objects away again, as `owner`, in one transaction under the
     container's write lock, naming each `dropped` or `not there`. It raises `SchemaRefused`, with
     nothing dropped, once `deleted_blobs` holds a record (records are never deleted) or an upload
-    record says an agent's file was kept (`agent_kept`), or cannot be read: either needs the place
-    for 30 days."""
+    record may say an agent's file was kept (`kept_by_agent_id`), or cannot be read: either needs
+    the place for 30 days."""
     dropped: dict[str, str] = {}
     with _locked(owner, schema, {}, "downgrade"):
         if _exists(owner, "deleted_blobs") and owner.execute(
                 "SELECT EXISTS (SELECT 1 FROM deleted_blobs)").fetchone()[0]:
             raise SchemaRefused("deleted_blobs holds a record, which only the place can finish")
         try:  # a record that cannot be read is never taken as one not kept
-            kept = any(agent_kept(json.loads(doc))
+            kept = any(kept_by_agent_id(json.loads(doc))
                        for (doc,) in owner.execute("SELECT doc FROM uploads"))
         except (ValueError, TypeError, AttributeError):
             raise SchemaRefused("an upload record could not be read") from None
@@ -369,6 +372,10 @@ class PostgresBackend:
         self.db.execute(SQL("SET search_path TO {}").format(Identifier(schema)))
         self._schema = schema
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
+        quoted = Identifier(schema).as_string(self.db)
+        self._reads = {name: query.format(s=quoted) for name, query in [
+            ("ITEMS_NAMING", ITEMS_NAMING), ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
+            ("DELETED_UNSETTLED", DELETED_UNSETTLED), ("COPY_ENTRY", COPY_ENTRY)]}
         key = lock_key(self.db.info.dbname, schema)
         self._begin = (f"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = "
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
@@ -520,7 +527,7 @@ class PostgresBackend:
 
     def items_naming(self, sha256: str) -> list[ContextItem]:
         refuse_nul(sha256)
-        rows = self._indexed_read(ITEMS_NAMING, sha256)
+        rows = self._indexed_read(self._reads["ITEMS_NAMING"], sha256)
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
 
     def _place(self) -> None:
@@ -547,15 +554,15 @@ class PostgresBackend:
     def deleted_due(self, now: str) -> list[DeletedRecord]:
         utc(now)
         self._place()
-        return [json.loads(doc) for (doc,) in self._all(DELETED_DUE, (now,))]
+        return [json.loads(doc) for (doc,) in self._all(self._reads["DELETED_DUE"], (now,))]
 
     def deleted_unsettled(self) -> list[DeletedRecord]:
         self._place()
-        return [json.loads(doc) for (doc,) in self._all(DELETED_UNSETTLED)]
+        return [json.loads(doc) for (doc,) in self._all(self._reads["DELETED_UNSETTLED"])]
 
     def copy_entry(self, item_id: str) -> AuditEntry | None:
         refuse_nul(item_id)
-        return first_copy(self._indexed_read(COPY_ENTRY, item_id), item_id)
+        return first_copy(self._indexed_read(self._reads["COPY_ENTRY"], item_id), item_id)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:
@@ -795,7 +802,7 @@ class PostgresBackend:
 
     def upload_of(self, item_id: str) -> UploadRecord | None:
         refuse_nul(item_id)
-        found = naming(self._indexed_read(UPLOAD_OF, item_id), ("item",), item_id)
+        found = naming(self._indexed_read(self._reads["UPLOAD_OF"], item_id), ("item",), item_id)
         return found[0] if found else None
 
     def spend_upload(self, upload_id: str, step: str) -> bool:

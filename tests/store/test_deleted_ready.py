@@ -151,27 +151,57 @@ def _owner(where, statement):
 @on_postgres
 def test_each_lookup_on_postgres_reads_its_index_and_never_scans_its_table(where, make_backend,
                                                                           monkeypatch):
-    from egzos.backends import postgres
-
     backend = make_backend()
     _fill(backend)
     _owner(where, "ANALYZE {s}.items; ANALYZE {s}.uploads; ANALYZE {s}.deleted_blobs;"
            " ANALYZE {s}.audit")
-    for query, value, index in [(postgres.ITEMS_NAMING, SHA, "items_sha256"),
-                                (postgres.UPLOAD_OF, "j1", "uploads_item")]:
+    for query, value, index in [(backend._reads["ITEMS_NAMING"], SHA, "items_sha256"),
+                                (backend._reads["UPLOAD_OF"], "j1", "uploads_item")]:
         plan = " | ".join(r[0] for r in backend.db.execute("EXPLAIN " + query, (value,)))
         assert f"Index Scan using {index}" in plan or f"Bitmap Index Scan on {index}" in plan, plan
         assert "Seq Scan" not in plan, plan
     for name, value, _, index in PLACE_READS:  # a copy's first entry in its index's order
         plan = " | ".join(r[0] for r in backend.db.execute(
-            "EXPLAIN " + getattr(postgres, name), [value] if value else []))
+            "EXPLAIN " + backend._reads[name], [value] if value else []))
         assert f"Index Scan using {index}" in plan or f"Bitmap Index Scan on {index}" in plan, plan
         assert "Seq Scan" not in plan and (name != "COPY_ENTRY" or "Sort" not in plan), plan
     seen, run = [], backend._all  # and the lookups run those very statements
     monkeypatch.setattr(backend, "_all", lambda q, *a: seen.append(q) or run(q, *a))
     assert [i.id for i in backend.items_naming(SHA)] == ["j1"]
     assert backend.upload_of("j1")["id"] == "v1"
-    assert seen == [postgres.ITEMS_NAMING, postgres.UPLOAD_OF]
+    assert seen == [backend._reads["ITEMS_NAMING"], backend._reads["UPLOAD_OF"]]
+
+
+@on_postgres
+@pytest.mark.parametrize("path", ["public", "pg_temp, public", "egzos_no_such_schema"])
+def test_each_lookup_reads_the_containers_own_schema_whatever_the_search_path_becomes(
+        make_backend, path):
+    backend = make_backend()
+    backend.put(ContextItem(id="i1", kind="artifact", scope="n", content={"sha256": SHA}))
+    backend.put_upload({"id": "u1", "principal": "t1", "item": "i1"})
+    backend.db.execute(f"SET search_path TO {path}")
+    assert [i.id for i in backend.items_naming(SHA)] == ["i1"]
+    assert backend.upload_of("i1")["id"] == "u1"
+    assert backend.copy_entry("i1") is None
+    assert backend.deleted_due("2026-12-01T00:00:00Z") == backend.deleted_unsettled() == []
+
+
+@on_postgres
+def test_each_lookup_reads_a_schema_whose_name_needs_quoting(where):
+    from psycopg.sql import SQL, Identifier
+
+    from egzos.backends.postgres import PostgresBackend, apply_schema
+
+    name = f"Egzos {where.schema}"
+    try:
+        apply_schema(where.owner, name, where.schema)
+        where.opened.append(backend := PostgresBackend(where.conninfo, name))
+        backend.put(ContextItem(id="i1", kind="artifact", scope="n", content={"sha256": SHA}))
+        backend.put_upload({"id": "u1", "principal": "t1", "item": "i1"})
+        assert [i.id for i in backend.items_naming(SHA)] == ["i1"]
+        assert backend.upload_of("i1")["id"] == "u1" and backend.copy_entry("i1") is None
+    finally:
+        where.owner.execute(SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(Identifier(name)))
 
 
 @on_postgres
