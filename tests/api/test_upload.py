@@ -121,7 +121,8 @@ def _staged(c, sha):
 # -- the whole path --------------------------------------------------------------------------------
 def test_a_persons_artifact_is_promoted_with_its_item(c, door, notes):
     r = _open(door, c.owner, notes.id)
-    assert r.status_code == 200 and set(r.json()) == {"upload", "expires_at"}
+    assert r.status_code == 200
+    assert set(r.json()) == {"upload", "expires_at", "put_url", "put_expires_at"}  # item 2a
     uid = r.json()["upload"]
     assert _events(c, "upload.put") == []  # an open appends nothing
     sha = hashlib.sha256(DATA).hexdigest()
