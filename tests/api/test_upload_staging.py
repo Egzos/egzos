@@ -29,18 +29,18 @@ def c(tmp_path):
     return box
 
 
-def _open(c, data_sha: str, size: int) -> str:
-    return c.uploads.open(c.owner, scope=c.nodes.user_root(), name="f", mime="a/b", size=size,
-                          sha256=data_sha)["id"]
+def _open(c, data_sha: str, size: int, token=None) -> str:
+    return c.uploads.open(token or c.owner, scope=c.nodes.user_root(), name="f", mime="a/b",
+                          size=size, sha256=data_sha)["id"]
 
 
-def _scope(c, uid: str, size: int) -> dict:
+def _scope(c, uid: str, size: int, token=None) -> dict:
     """A bearer PUT of a declared `size` to the door's ASGI app."""
     return {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "PUT",
             "scheme": "http", "path": f"/v1/uploads/{uid}", "raw_path": b"", "query_string": b"",
             "root_path": "", "client": ("127.0.0.1", 1), "server": ("testserver", 80),
             "headers": [(b"host", b"testserver"), (b"content-length", str(size).encode()),
-                        (b"authorization", f"Bearer {c.owner.secret}".encode())]}
+                        (b"authorization", f"Bearer {(token or c.owner).secret}".encode())]}
 
 
 def test_a_puts_bytes_are_staged_on_a_worker_thread_before_the_write_lock_is_taken(c, monkeypatch):
@@ -70,6 +70,9 @@ def test_the_doors_memory_for_a_body_follows_the_bytes_that_have_arrived(c):
     buffer, never its chunks and their join, and three that sent one byte of SIZE hold about it."""
     sha = hashlib.sha256(CHUNK * (SIZE // len(CHUNK))).hexdigest()
     uid, app, sent, waiting = _open(c, sha, SIZE), create_app(c), [], []
+    others = [c.auth.mint(principal="interactive", owner=f"user:t{i}", client="t", role="curator",
+                          scopes=["*"], actor="owner", by_principal="interactive")
+              for i in range(3)]  # three more people: one opener reads one body at a time
 
     def body(chunks: list[bytes], stall: bool = False):
         it = iter(chunks)
@@ -86,8 +89,8 @@ def test_the_doors_memory_for_a_body_follows_the_bytes_that_have_arrived(c):
         sent.append(message)
 
     async def run():
-        stalled = [asyncio.ensure_future(app(_scope(c, uid, SIZE), body([b"x"], True), send))
-                   for _ in range(3)]
+        stalled = [asyncio.ensure_future(app(_scope(c, _open(c, sha, SIZE, t), SIZE, t),
+                                             body([b"x"], True), send)) for t in others]
         for _ in range(500):
             if len(waiting) < 3:
                 await asyncio.sleep(0.01)
@@ -106,9 +109,9 @@ def test_the_doors_memory_for_a_body_follows_the_bytes_that_have_arrived(c):
     assert peak < 1.5 * SIZE
 
 
-def test_a_cancelled_puts_copy_is_deleted_once_its_write_ends(c, monkeypatch):
+def test_a_cancelled_puts_copy_is_deleted_and_its_read_freed_once_its_write_ends(c, monkeypatch):
     data = b"cancelled"
-    record = c.backend.get_upload(_open(c, hashlib.sha256(data).hexdigest(), len(data)))
+    taken = c.uploads.admit(c.owner, _open(c, hashlib.sha256(data).hexdigest(), len(data)))
     writing, go, stage_as = threading.Event(), threading.Event(), c.blobs.stage_as
 
     def slow(name, body):
@@ -119,12 +122,13 @@ def test_a_cancelled_puts_copy_is_deleted_once_its_write_ends(c, monkeypatch):
     monkeypatch.setattr(c.blobs, "stage_as", slow)
 
     async def cancelled():
-        task = asyncio.ensure_future(_staged(c.uploads, bytearray(data), record))
+        task = asyncio.ensure_future(_staged(c.uploads, bytearray(data), taken))
         await asyncio.to_thread(writing.wait, 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
         assert len(c.blobs._own_names()) == 1  # still the worker's: never deleted under it
+        assert "receiving" in c.backend.get_upload(taken.record["id"])  # and still its read
         go.set()
         for _ in range(100):
             if c.blobs._own_names():
@@ -132,3 +136,4 @@ def test_a_cancelled_puts_copy_is_deleted_once_its_write_ends(c, monkeypatch):
 
     asyncio.run(cancelled())
     assert c.blobs._own_names() == [] and c.blobs._staged_names() == []
+    assert "receiving" not in c.backend.get_upload(taken.record["id"])

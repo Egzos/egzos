@@ -133,6 +133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An upload's bytes are staged outside the lock** (`rest.md` §4.4 item 2a, `storage.md` §3.6, §4;
   #405): a `PUT` to `/v1/uploads/{id}` is hashed and written on a worker thread under a name of the
   transfer's own before the container's write lock is taken. Its answers and entries are unchanged.
+- **Each upload transfer is admitted before its body is read** (`rest.md` §4.4 item 2; #405): one
+  body at a time per opener, two per person, one for a person's agents together, else `429`
+  `too_many_transfers`; a second `PUT` while one runs is `400` (`receiving`); one still reading
+  1800 seconds after admission is cut off (`stalled`).
 - **The upload's readings, settled** (`rest.md` §2, §4.4, §4.7, `storage.md` §3.5, §4, `events.md`
   §1; a note under v0.7 §AN): an agent's bytes are refused while its person holds 16, counted at
   admission and again when they are recorded; each transfer is admitted before its body is read,

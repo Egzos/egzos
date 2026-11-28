@@ -38,14 +38,14 @@ import contextlib
 import json
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
 from egzos._ids import is_ulid
-from egzos._types import StorageBusy, UploadRecord
+from egzos._types import StorageBusy
 from egzos.api.blobs import PULL_HEADERS, redeem
 from egzos.api.throttle import Throttle, throttle_key
 from egzos.backends.base import malformed
@@ -71,7 +71,7 @@ from egzos.store.blobs import grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
-from egzos.store.uploads import Staged, TooManyUploads, Uploads, valid_open
+from egzos.store.uploads import Admission, Staged, TooManyUploads, Uploads, valid_open
 from egzos.store.uploads import person_of as opener_of
 from egzos.trust import HumanOnly, TrustError
 
@@ -84,6 +84,8 @@ CORS_ALLOW_HEADERS = "Authorization, Content-Type"
 BODY_MAX_BYTES = 256 * 1024
 #: How often the door closes throttle windows (§2 item 7's release and tally).
 CLOSE_EVERY_SECONDS = 15
+#: §4.4 item 2: the longest one receive of an upload's body waits before its cut-off is checked.
+RECEIVE_WAIT_SECONDS = 1.0
 
 _CREATABLE = tuple(t for t in CONTAINER_TYPES if t not in ("inbox", "global", "uxo"))
 #: §4.4: what `GET /v1/pending` says of an orphaned upload, beside its id.
@@ -131,6 +133,10 @@ class Invalid(Exception):
     """The request's shape is wrong: answered `400` before any lookup."""
 
 
+class Stalled(Exception):
+    """An upload's body was still being read when its transfer's mark lapsed (§4.4 item 2)."""
+
+
 def _only(params: Any, allowed: set[str]) -> None:
     if set(params) - allowed or any(len(params.getlist(k)) > 1 for k in params):
         raise Invalid
@@ -151,31 +157,56 @@ async def _bounded(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _exactly(request: Request, size: int) -> bytearray | None:
+async def _exactly(request: Request, size: int, until: float, clock: Callable[[], float]
+                   ) -> bytearray | None:
     """An upload's bytes (rest.md §4.4 item 2): exactly `size` of them, or None. The door reads at
     most `size` bytes, and none at all when the declared length already says otherwise. It is
-    still read whole into memory, once, into one buffer that grows as its bytes arrive."""
+    still read whole into memory, once, into one buffer that grows as its bytes arrive. A client
+    gone away is None; one still sending at `until` (`_received`) is `Stalled`."""
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdigit() or int(declared) != size):
         return None
-    body, got = bytearray(), 0
-    async for chunk in request.stream():
-        got += len(chunk)
-        if got > size:
+    body, more = bytearray(), True
+    while more:
+        message = await _received(request.receive, until, clock)
+        if message["type"] != "http.request":
+            return None  # http.disconnect
+        chunk, more = message.get("body", b""), message.get("more_body", False)
+        if len(body) + len(chunk) > size:
             return None
         body += chunk
-    return body if got == size else None
+    return body if len(body) == size else None
 
 
-async def _staged(uploads: Uploads, data: bytearray, record: UploadRecord) -> Staged:
+async def _received(receive: Callable[[], Awaitable[Any]], until: float,
+                    clock: Callable[[], float]) -> Any:
+    """The next ASGI message, or `Stalled` once `until` has passed on `clock`, read again at least
+    every `RECEIVE_WAIT_SECONDS`, so a client that sends nothing holds no read past it."""
+    pending = asyncio.ensure_future(receive())
+    try:
+        while (left := until - clock()) > 0:
+            done, _ = await asyncio.wait({pending}, timeout=min(left, RECEIVE_WAIT_SECONDS))
+            if done:
+                return pending.result()
+        raise Stalled
+    finally:
+        pending.cancel()
+
+
+async def _staged(uploads: Uploads, data: bytearray, taken: Admission) -> Staged:
     """`Uploads.stage` on a worker thread, outside the write lock (rest.md §4.4 item 2a). A request
-    cancelled meanwhile leaves the worker writing: its copy is deleted once the worker is done."""
-    work = asyncio.ensure_future(asyncio.to_thread(uploads.stage, data, record))
+    cancelled meanwhile leaves the worker writing: its copy is deleted, and its read freed, once
+    the worker is done."""
+    work = asyncio.ensure_future(asyncio.to_thread(uploads.stage, data, taken.record, taken.name))
     try:
         return await asyncio.shield(work)
     except BaseException:
-        work.add_done_callback(
-            lambda done: done.cancelled() or done.exception() or uploads.abandon(done.result()))
+        def done(work: asyncio.Future[Staged]) -> None:
+            if not (work.cancelled() or work.exception()):
+                uploads.abandon(work.result())
+            uploads.unmark(taken.record["id"], taken.name)
+
+        work.add_done_callback(done)
         raise
 
 
@@ -280,6 +311,7 @@ def create_app(
                 await asyncio.sleep(CLOSE_EVERY_SECONDS)
                 with contextlib.suppress(Exception):  # a closer that fails tries next round
                     d.throttle.close()
+                c.uploads.unmark()  # a failed clear tries next round, and lapses at worst
 
         task = asyncio.create_task(closer())
         try:
@@ -587,16 +619,25 @@ def create_app(
     async def upload_bytes(request: Request, upload_id: str):
         token: Token = request.state.token
         _only(request.query_params, set())
-        record = c.uploads.live(token, upload_id)
-        if record is None:
+        taken = c.uploads.admit(token, upload_id)  # before a byte of the body is read
+        if taken is None:
             # Unknown, expired, discarded and another principal's alike; no byte is read.
             d.probe(token, upload_id)
             return refusal()
-        if c.uploads.turned_away(token, upload_id):  # its person's 16, before a byte is read
-            return _json(429, {"error": "too_many_uploads"})
-        data = await _exactly(request, record["size"])
-        staged = None if data is None else await _staged(c.uploads, data, record)
-        outcome = c.uploads.record(token, upload_id, staged)
+        if isinstance(taken, str):
+            return invalid() if taken == "receiving" else _json(429, {"error": taken})
+        try:
+            data = await _exactly(request, taken.record["size"], taken.until, c.uploads.clock)
+        except Stalled:
+            if c.uploads.cut(token, upload_id, taken.name):
+                return invalid()
+            d.probe(token, upload_id)  # its hour passed or it was discarded meanwhile
+            return refusal()
+        except BaseException:
+            c.uploads.unmark(upload_id, taken.name)
+            raise
+        staged = None if data is None else await _staged(c.uploads, data, taken)
+        outcome = c.uploads.record(token, upload_id, staged, taken.name)
         if outcome is None:
             d.probe(token, upload_id)
             return refusal()
@@ -604,7 +645,7 @@ def create_app(
             return _json(429, {"error": "too_many_uploads"})
         if outcome != "staged":
             return invalid()
-        return _json(200, {"upload": upload_id, "sha256": record["sha256"]})
+        return _json(200, {"upload": upload_id, "sha256": taken.record["sha256"]})
 
     @app.delete("/v1/uploads/{upload_id}")
     async def discard_upload(request: Request, upload_id: str):
