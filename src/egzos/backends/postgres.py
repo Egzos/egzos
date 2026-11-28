@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
@@ -32,6 +33,7 @@ from egzos._types import (
 )
 from egzos.backends.base import ChainConflict, refuse_nul
 from egzos.model import ContextItem, Node, Token
+from egzos.store.deleted import agent_kept
 
 #: How long a writer waits for the container's write lock before it raises `StorageBusy`
 #: (storage.md §3.6): sqlite's busy timeout.
@@ -99,6 +101,53 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON throttle, challenges TO {role};
 GRANT SELECT, INSERT, DELETE ON spent_grants TO {role};
 """
 
+#: The place for deleted bytes (storage.md §4, v0.7 §AN): the function its expression indexes
+#: read an item's, an upload's or an entry's document through. It never raises: `\u0000`, which
+#: `json` cannot return as text, reads as `\u0001` (as does an escaped backslash before `u0000`); a
+#: document the server cannot parse (`NaN`, a lone surrogate), or a value over 256 characters, more
+#: than an index entry holds, reads as `?`. Every lookup re-reads the documents it finds. `chr(92)`
+#: is a backslash in any session's `standard_conforming_strings`.
+DOC_PATH_BODY = ("DECLARE v text; BEGIN"
+                 " v := replace(doc, chr(92) || 'u0000', chr(92) || 'u0001')::json #>> path;"
+                 " RETURN CASE WHEN v IS NULL OR length(v) <= 256 THEN v ELSE '?' END;"
+                 " EXCEPTION WHEN others THEN RETURN '?'; END")
+_DOC_PATH = ("CREATE FUNCTION {schema}.doc_path(doc text, path text[]) RETURNS text "
+             "LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $$"
+             + DOC_PATH_BODY + "$$;\n")
+#: The role that writes needs EXECUTE for these indexes to be kept, so it is granted before any
+#: exists. The records are kept: the role is given no DELETE.
+_PLACE_GRANTS = """REVOKE ALL ON FUNCTION {schema}.doc_path(text, text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION {schema}.doc_path(text, text[]) TO {role};
+GRANT SELECT, INSERT, UPDATE ON deleted_blobs TO {role};
+"""
+_TABLE = """CREATE TABLE IF NOT EXISTS deleted_blobs (sha256 text COLLATE "C" PRIMARY KEY,
+  purge_after text COLLATE "C" NOT NULL, settled boolean NOT NULL, purged boolean NOT NULL,
+  doc text NOT NULL);\n"""
+#: The record per address, found by its time once settled and unpurged, and while unsettled; then
+#: items by address, an upload by its item and an item's entries, smallest table first.
+_PLACE_TABLE = [("deleted_blobs", _TABLE)] + [(n, f"CREATE INDEX IF NOT EXISTS {n} ON {on};\n")
+                                              for n, on in [
+    ("deleted_blobs_due", "deleted_blobs (purge_after) WHERE settled AND NOT purged"),
+    ("deleted_blobs_unsettled", "deleted_blobs (sha256) WHERE NOT settled")]]
+_PLACE_INDEXES = [(n, f"CREATE INDEX IF NOT EXISTS {n} ON {on};\n") for n, on in [
+    ("uploads_item", "uploads ({schema}.doc_path(doc, '{{item}}'))"),
+    ("items_sha256", "items ({schema}.doc_path(doc, '{{content,sha256}}'))"),
+    ("audit_subject", "audit ({schema}.doc_path(doc, '{{subject}}'), seq)")]]
+SCHEMA += (_DOC_PATH + "".join(s for _, s in _PLACE_TABLE) + _PLACE_GRANTS
+           + "".join(s for _, s in _PLACE_INDEXES))
+#: The vendor's own API roles: where one exists, the step takes back what a default gave it.
+VENDOR_ROLES = ("anon", "authenticated", "service_role")
+
+
+def lock_key(dbname: str, schema: str) -> int:
+    """The container's one write lock (§3.6), keyed on its database and its schema."""
+    name = f"egzos\0{dbname}\0{schema}".encode()
+    return int.from_bytes(hashlib.sha256(name).digest()[:8], "big", signed=True)
+
+
+class SchemaRefused(Exception):
+    """The schema step found what it will not change or leave; that part was rolled back."""
+
 
 def apply_schema(owner: psycopg.Connection[Any], schema: str, container_role: str) -> None:
     """Create `schema` as `owner`, the role that then owns its tables, and grant `container_role`
@@ -107,6 +156,127 @@ def apply_schema(owner: psycopg.Connection[Any], schema: str, container_role: st
     with owner.transaction():
         owner.execute(SQL(SCHEMA).format(schema=Identifier(schema),
                                          role=Identifier(container_role)))
+
+
+@contextmanager
+def _locked(owner: psycopg.Connection[Any], schema: str, held: dict[str, float], part: str):
+    """One part of the schema step: its own transaction, under the container's write lock, which
+    the container's writers wait `LOCK_TIMEOUT` for while it is held; the time held is recorded."""
+    if not owner.autocommit:
+        raise ValueError("the schema step needs an autocommit connection: each part commits")
+    try:
+        with owner.transaction():
+            owner.execute(SQL("SET LOCAL lock_timeout = {}; SET LOCAL search_path TO {}").format(
+                LOCK_TIMEOUT, Identifier(schema)))
+            key = lock_key(owner.info.dbname, schema)
+            owner.execute("SELECT pg_advisory_xact_lock(%s)", (key,))
+            start = time.monotonic()
+            yield
+    except errors.LockNotAvailable as e:
+        raise StorageBusy("the container's write lock was not taken in time") from e
+    held[part] = round((time.monotonic() - start) * 1000, 1)
+
+
+def _exists(owner: psycopg.Connection[Any], name: str) -> bool:
+    return owner.execute("SELECT to_regclass(%s) IS NOT NULL", (name,)).fetchone()[0]
+
+
+def _doc_path(owner: psycopg.Connection[Any], schema: str) -> list[tuple[Any, ...]]:
+    return owner.execute(
+        "SELECT p.prosrc, p.provolatile, p.proisstrict, p.proconfig, l.lanname,"
+        " pg_get_function_identity_arguments(p.oid), p.prorettype::regtype::text"
+        " FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang"
+        " WHERE p.proname = 'doc_path'"
+        " AND p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = %s)",
+        (schema,)).fetchall()
+
+
+_DOC_PATH_ROW = (DOC_PATH_BODY, "i", True, ["search_path=pg_catalog"], "plpgsql",
+                 "doc text, path text[]", "text")
+#: Who holds what on the function and on the table, but their owner.
+_PLACE_ACL = """SELECT 'function', r.rolname, g.privilege_type, g.is_grantable FROM pg_proc p,
+  aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) g LEFT JOIN pg_roles r ON r.oid =
+  g.grantee WHERE p.oid = to_regprocedure('doc_path(text, text[])') AND g.grantee <> p.proowner
+UNION ALL SELECT 'table', r.rolname, g.privilege_type, g.is_grantable FROM pg_class c,
+  aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) g LEFT JOIN pg_roles r ON r.oid =
+  g.grantee WHERE c.oid = to_regclass('deleted_blobs') AND g.grantee <> c.relowner"""
+
+
+def upgrade_schema(owner: psycopg.Connection[Any], schema: str, role: str, *,
+                   counts_only: bool = False) -> dict[str, Any]:
+    """Give a schema made before the place for deleted bytes (storage.md §4) its objects, as
+    `owner` from outside the container; `role` is the container's. The function, its grants and the
+    table land in one transaction, then each expression index in its own, each under the
+    container's write lock. It answers each object `created` or `already there` and each part's
+    milliseconds held; run again, it changes nothing. It raises `SchemaRefused`, that part rolled
+    back, where `doc_path` is defined otherwise or any role holds on the new objects but the
+    container's EXECUTE, SELECT, INSERT and UPDATE. `counts_only` changes nothing and answers the
+    server's major version and the rows in `items`, `uploads` and `audit`, to estimate its hold."""
+    def q(text: str, **names: str) -> Any:
+        return SQL(text).format(schema=Identifier(schema), role=Identifier(role),
+                                **{k: Identifier(v) for k, v in names.items()})
+
+    if counts_only:
+        with owner.transaction():
+            owner.execute(q("SET LOCAL search_path TO {schema}"))
+            counts = {t: owner.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+                      for t in ("items", "uploads", "audit")}
+        return {"server_version": owner.info.server_version // 10000, **counts}
+    objects: dict[str, str] = {}
+    held: dict[str, float] = {}
+    with _locked(owner, schema, held, "doc_path and deleted_blobs"):
+        found = _doc_path(owner, schema)
+        if found and found != [_DOC_PATH_ROW]:
+            raise SchemaRefused("a function doc_path is there, defined otherwise")
+        if not found:
+            owner.execute(q(_DOC_PATH))
+        objects["doc_path"] = "already there" if found else "created"
+        for name, statement in _PLACE_TABLE:
+            objects[name] = "already there" if _exists(owner, name) else "created"
+            owner.execute(q(statement))
+        owner.execute(q(_PLACE_GRANTS))
+        for (vendor,) in owner.execute("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) "
+                                       "AND rolname <> %s", (list(VENDOR_ROLES), role)).fetchall():
+            owner.execute(q("REVOKE ALL ON FUNCTION {schema}.doc_path(text, text[]) FROM {v}; "
+                            "REVOKE ALL ON deleted_blobs FROM {v}", v=vendor))
+        holders = sorted(owner.execute(_PLACE_ACL).fetchall(), key=str)
+        expected = [("function", role, "EXECUTE", False),
+                    *(("table", role, p, False) for p in ("INSERT", "SELECT", "UPDATE"))]
+        if holders != expected:
+            raise SchemaRefused("a role holds other than the container's grants on the new objects")
+    for name, statement in _PLACE_INDEXES:
+        with _locked(owner, schema, held, name):
+            objects[name] = "already there" if _exists(owner, name) else "created"
+            owner.execute(q(statement))
+    return {"objects": objects, "held_ms": held}
+
+
+def downgrade_schema(owner: psycopg.Connection[Any], schema: str) -> dict[str, str]:
+    """Take `upgrade_schema`'s objects away again, as `owner`, in one transaction under the
+    container's write lock, naming each `dropped` or `not there`. It raises `SchemaRefused`, with
+    nothing dropped, once `deleted_blobs` holds a record (records are never deleted) or an upload
+    record says an agent's file was kept (`agent_kept`), or cannot be read: either needs the place
+    for 30 days."""
+    dropped: dict[str, str] = {}
+    with _locked(owner, schema, {}, "downgrade"):
+        if _exists(owner, "deleted_blobs") and owner.execute(
+                "SELECT EXISTS (SELECT 1 FROM deleted_blobs)").fetchone()[0]:
+            raise SchemaRefused("deleted_blobs holds a record, which only the place can finish")
+        try:  # a record that cannot be read is never taken as one not kept
+            kept = any(agent_kept(json.loads(doc))
+                       for (doc,) in owner.execute("SELECT doc FROM uploads"))
+        except (ValueError, TypeError, AttributeError):
+            raise SchemaRefused("an upload record could not be read") from None
+        if kept:
+            raise SchemaRefused("an agent's file was kept, whose removal needs the place")
+        for name, _ in [*_PLACE_INDEXES, *reversed(_PLACE_TABLE)]:
+            dropped[name] = "dropped" if _exists(owner, name) else "not there"
+            kind = "TABLE" if name == "deleted_blobs" else "INDEX"
+            owner.execute(SQL(f"DROP {kind} IF EXISTS {{}}").format(Identifier(name)))
+        dropped["doc_path"] = "dropped" if _doc_path(owner, schema) else "not there"
+        owner.execute(SQL("DROP FUNCTION IF EXISTS {}.doc_path(text, text[])").format(
+            Identifier(schema)))
+    return dropped
 
 
 def _upsert(table: str, keys: str, cols: str) -> str:
@@ -137,9 +307,7 @@ class PostgresBackend:
         # The connection string is the host's secret (§3.7): used here, and kept nowhere.
         self.db = psycopg.connect(conninfo, autocommit=True)
         self.db.execute(SQL("SET search_path TO {}").format(Identifier(schema)))
-        # The container's one write lock (§3.6), keyed on its database and its schema.
-        name = f"egzos\0{self.db.info.dbname}\0{schema}".encode()
-        key = int.from_bytes(hashlib.sha256(name).digest()[:8], "big", signed=True)
+        key = lock_key(self.db.info.dbname, schema)
         self._begin = (f"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = "
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit

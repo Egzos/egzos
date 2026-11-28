@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The schema step for the place for deleted bytes** (`storage.md` §3.7, §4, v0.7 §AN; #405):
+  `upgrade_schema` gives a postgres schema made before it the place's objects, as the owner from
+  outside the container, each part under the container's write lock, saying what it made and how
+  long it held; run again it changes nothing, and it refuses where another role would hold anything
+  on them. `downgrade_schema` takes them away until the first record or an agent's kept file. A new
+  schema, and every sqlite open, has them already. Nothing reads them yet.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it

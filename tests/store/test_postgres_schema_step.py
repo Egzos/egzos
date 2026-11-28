@@ -1,0 +1,223 @@
+# Copyright 2026 Ali Sasanian
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+"""The schema step for the place for deleted bytes (storage.md §3.7, §4, v0.7 §AN): `upgrade_schema`
+gives a schema made before it the same objects a new one gets, run as the owner from outside the
+container, and `downgrade_schema` takes them away while nothing needs them. Each test starts from
+the schema as of 72900f3 (`tests/fixtures/`). It reaches past the harness to the owner's connection,
+so `test_backend_agnostic.py` exempts it. Skipped unless `EGZOS_TEST_POSTGRES` names a database."""
+
+from __future__ import annotations
+
+import os
+import secrets
+from pathlib import Path
+
+import pytest
+
+from egzos._types import StorageBusy
+from egzos.identity import principal_id
+from egzos.ledger import Ledger
+from egzos.model import ContextItem
+
+if not os.environ.get("EGZOS_TEST_POSTGRES"):
+    pytest.skip("no postgres database is named (EGZOS_TEST_POSTGRES)", allow_module_level=True)
+
+from psycopg.sql import SQL, Identifier  # noqa: E402  (the `postgres` extra's)
+
+from egzos.backends import postgres  # noqa: E402
+from egzos.backends.postgres import SchemaRefused, downgrade_schema, upgrade_schema  # noqa: E402
+
+OLD = (Path(__file__).parents[1] / "fixtures" / "postgres_schema_72900f3.sql").read_text()
+PLACE = ["doc_path", "deleted_blobs", "deleted_blobs_due", "deleted_blobs_unsettled",
+         "uploads_item", "items_sha256", "audit_subject"]
+ODD = {"nul": "a\u0000b", "nan": float("nan"), "surrogate": "\ud800"}
+
+
+@pytest.fixture
+def backend_name() -> str:
+    return "postgres"
+
+
+def _remake(where):
+    """`where`'s schema made again as 72900f3 made it, its name and its role the same."""
+    where.owner.execute(SQL("DROP SCHEMA {} CASCADE").format(Identifier(where.schema)))
+    with where.owner.transaction():
+        where.owner.execute(SQL(OLD).format(schema=Identifier(where.schema),
+                                            role=Identifier(where.schema)))
+    return where
+
+
+@pytest.fixture
+def old(where):
+    return _remake(where)
+
+
+def _step(where, **kw):
+    return upgrade_schema(where.owner, where.schema, where.schema, **kw)
+
+
+def _catalog(owner, schema):
+    """Every object in `schema`, its definition and who holds what on it, sorted."""
+    acl = ("(SELECT array_agg(g.grantee::regrole::text || ':' || g.privilege_type ORDER BY 1)"
+           " FROM aclexplode({}) g)")
+    queries = [
+        "SELECT relname, relkind::text, CASE relkind WHEN 'i' THEN pg_get_indexdef(oid) END, "
+        + acl.format("relacl") + " FROM pg_class WHERE relnamespace = %(n)s",
+        "SELECT proname::text, pg_get_functiondef(oid), " + acl.format("proacl")
+        + " FROM pg_proc WHERE pronamespace = %(n)s",
+        "SELECT conname::text, pg_get_constraintdef(oid), NULL FROM pg_constraint"
+        " WHERE connamespace = %(n)s",
+        "SELECT tgname::text, pg_get_triggerdef(t.oid), NULL FROM pg_trigger t JOIN pg_class c"
+        " ON c.oid = t.tgrelid WHERE c.relnamespace = %(n)s AND NOT t.tgisinternal",
+        "SELECT table_name || '.' || column_name, concat_ws(' ', data_type, collation_name,"
+        " is_nullable, column_default), NULL FROM information_schema.columns"
+        " WHERE table_schema = %(s)s",
+    ]
+    n = owner.execute("SELECT oid FROM pg_namespace WHERE nspname = %s", (schema,)).fetchone()[0]
+    return [sorted(owner.execute(q, {"n": n, "s": schema}).fetchall(), key=str) for q in queries]
+
+
+def _writes(backend, tag):
+    """Items, uploads, entries by the container's role: odd documents, values too long to index."""
+    long = secrets.token_hex(2000)  # random, so no index entry can compress it
+    for field, value in {**ODD, "long": long}.items():
+        sha256 = long if field == "long" else "a" * 64
+        backend.put(ContextItem(id=f"{tag}-{field}", kind="artifact", scope="n",
+                                content={"sha256": sha256, "odd": value}))
+    backend.put_upload(_upload(f"{tag}-u", "t1", False))
+    backend.put_upload({**_upload(f"{tag}-l", "t1", False), "item": long})
+    for subject in (f"{tag}-nul", long):
+        Ledger(backend).append("context.fetch", actor="self", principal="interactive",
+                               subject=subject, odd=ODD["nul"])
+
+
+def _upload(uid, principal, promoted):
+    return {"id": uid, "principal": principal, "actor": "self", "scope": "n", "name": "a.txt",
+            "mime": "text/plain", "size": 3, "sha256": "0" * 64,
+            "opened_at": "2026-10-23T00:00:00Z", "expires_at": "2026-10-23T01:00:00Z",
+            "staged": True, "item": f"i-{uid}", "promoted": promoted, "discarded": False}
+
+
+def test_a_new_schema_and_an_old_one_upgraded_hold_the_same_catalog(where):
+    fresh = _catalog(where.owner, where.schema)
+    assert set(PLACE) <= {r[0] for r in fresh[0] + fresh[1]}
+    assert _step(_remake(where))["objects"] == dict.fromkeys(PLACE, "created")
+    assert _catalog(where.owner, where.schema) == fresh
+
+
+def test_counted_then_run_twice_the_step_changes_nothing_the_second_time(old, make_backend):
+    _writes(make_backend(), "w")
+    old.owner.execute("SET search_path TO public")  # the step names its schema itself
+    before = _catalog(old.owner, old.schema)
+    assert _step(old, counts_only=True) == {
+        "server_version": old.owner.info.server_version // 10000, "items": 4, "uploads": 2,
+        "audit": 2}
+    assert _catalog(old.owner, old.schema) == before  # counting changes nothing
+    first = _step(old)
+    before = _catalog(old.owner, old.schema)
+    second = _step(old)
+    assert second["objects"] == dict.fromkeys(PLACE, "already there")
+    assert list(first["held_ms"]) == list(second["held_ms"]) == [
+        "doc_path and deleted_blobs", "uploads_item", "items_sha256", "audit_subject"]
+    assert _catalog(old.owner, old.schema) == before
+
+
+def test_after_the_step_the_containers_role_writes_items_uploads_and_entries(old, make_backend):
+    backend = make_backend()
+    _writes(backend, "before")
+    _step(old)  # over documents no index entry could hold whole
+    _writes(backend, "after")  # every index's upkeep runs the function as the writing role
+    assert len(list(backend.audit_iter())) == 4 and backend.get_upload("after-l") is not None
+    read = dict(old.owner.execute(
+        "SELECT id, doc_path(doc, '{content,sha256}') FROM items WHERE id LIKE 'after-%'"
+        " UNION ALL SELECT 'a missing path', doc_path('{}', '{content}')"))
+    assert read == {"after-nul": "a" * 64, "after-nan": "?", "after-surrogate": "?",
+                    "after-long": "?", "a missing path": None}
+    subjects = old.owner.execute("SELECT doc_path(doc, '{subject}') FROM audit ORDER BY seq")
+    assert [s for (s,) in subjects] == ["before-nul", "?", "after-nul", "?"]
+
+
+def test_a_function_defined_otherwise_refuses_the_step_and_nothing_of_it_is_kept(old):
+    other = SQL("CREATE FUNCTION {}.doc_path(doc text, path text[]) RETURNS text "
+                "LANGUAGE sql IMMUTABLE AS $$SELECT '?'$$")
+    old.owner.execute(other.format(Identifier(old.schema)))
+    before = _catalog(old.owner, old.schema)
+    with pytest.raises(SchemaRefused, match="doc_path"):
+        _step(old)
+    assert _catalog(old.owner, old.schema) == before
+
+
+def test_any_role_given_privileges_by_default_refuses_the_step_but_a_vendor_role_is_cleared(old):
+    other = f"egzos_t_{secrets.token_hex(6)}"
+    made = not old.owner.execute("SELECT 1 FROM pg_roles WHERE rolname = 'anon'").fetchone()
+    old.owner.execute(SQL("CREATE ROLE {} NOLOGIN" + ("; CREATE ROLE anon NOLOGIN" if made else ""))
+                      .format(Identifier(other)))
+    defaults = SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA {} {} ALL ON {} {} {}")
+    try:
+        for role, kind in [(other, "TABLES"), ("anon", "TABLES"), ("anon", "FUNCTIONS")]:
+            old.owner.execute(defaults.format(Identifier(old.schema), SQL("GRANT"), SQL(kind),
+                                              SQL("TO"), Identifier(role)))
+        with pytest.raises(SchemaRefused, match="a role holds"):
+            _step(old)
+        assert old.owner.execute("SELECT to_regclass('deleted_blobs')").fetchone() == (None,)
+        old.owner.execute(defaults.format(Identifier(old.schema), SQL("REVOKE"), SQL("TABLES"),
+                                          SQL("FROM"), Identifier(other)))
+        _step(old)  # what the defaults gave `anon` is taken back, and then nothing else holds
+        holders = old.owner.execute(  # neither object names `anon` among its holders
+            "SELECT 'anon'::regrole::oid INTERSECT (SELECT grantee FROM pg_class, aclexplode("
+            "relacl) WHERE oid = 'deleted_blobs'::regclass UNION ALL SELECT grantee FROM pg_proc,"
+            " aclexplode(proacl) WHERE oid = 'doc_path(text, text[])'::regprocedure)")
+        assert holders.fetchall() == []
+    finally:
+        if not made:  # a role this test did not make keeps all but the defaults the test set
+            for kind in ("TABLES", "FUNCTIONS"):
+                old.owner.execute(defaults.format(Identifier(old.schema), SQL("REVOKE"),
+                                                  SQL(kind), SQL("FROM"), Identifier("anon")))
+        made_roles = "{0}" + (", anon" if made else "")  # joined first, so a non-superuser may drop
+        old.owner.execute(SQL(f"GRANT {made_roles} TO CURRENT_USER; DROP OWNED BY {made_roles}; "
+                              f"DROP ROLE {made_roles}").format(Identifier(other)))
+
+
+@pytest.mark.parametrize("undo", [False, True])
+def test_the_step_and_its_undo_wait_for_the_containers_write_lock_and_give_up_changing_nothing(
+        old, make_backend, monkeypatch, undo):
+    backend = make_backend()
+    if undo:
+        _step(old)
+    before = _catalog(old.owner, old.schema)
+    monkeypatch.setattr(postgres, "LOCK_TIMEOUT", "50ms")
+    with backend.atomic(), pytest.raises(StorageBusy):
+        downgrade_schema(old.owner, old.schema) if undo else _step(old)
+    assert _catalog(old.owner, old.schema) == before
+
+
+def test_the_undo_takes_every_object_away_and_the_container_writes_on(old, make_backend):
+    before = _catalog(old.owner, old.schema)
+    _step(old)
+    backend = make_backend()
+    backend.put_upload(_upload("p", principal_id(None, "s"), True))  # a person's, kept
+    backend.put_upload(_upload("a", principal_id("c", "s"), False))  # an agent's, waiting
+    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(PLACE, "dropped")
+    assert _catalog(old.owner, old.schema) == before
+    _writes(backend, "after")
+    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(PLACE, "not there")
+
+
+@pytest.mark.parametrize("held", ["a record", "an agent's kept file", "one escaped", "not JSON",
+                                  "[1]", '{"principal": 5, "promoted": true}'])
+def test_the_undo_is_refused_once_the_place_holds_a_record_or_an_agents_file_was_kept(
+        old, make_backend, held):
+    _step(old)
+    if held == "a record":
+        old.owner.execute("INSERT INTO deleted_blobs VALUES (%s, %s, true, true, '{}')",
+                          ("a" * 64, "2026-12-28T00:00:00Z"))
+    elif held[0] in "n[{":  # an upload record that cannot be read as one
+        old.owner.execute("INSERT INTO uploads (id, principal, doc) VALUES ('x', 't', %s)", [held])
+    else:
+        client_id = "c" if held == "an agent's kept file" else "c:x"
+        make_backend().put_upload(_upload("a", principal_id(client_id, "s"), True))
+    before = _catalog(old.owner, old.schema)
+    said = {"a record": "holds a record"}.get(held, "read" if held[0] in "n[{" else "kept")
+    with pytest.raises(SchemaRefused, match=said):
+        downgrade_schema(old.owner, old.schema)
+    assert _catalog(old.owner, old.schema) == before
