@@ -21,6 +21,17 @@ _UNSAFE = re.compile(
     "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
 _SURROGATE = re.compile("[\ud800-\udfff]")
+# What JSON text writes as its escape: every control (Cc), format (Cf), line separator (Zl) and
+# paragraph separator (Zp) character of every Unicode version a supported Python carries, and the
+# surrogates, but the zero-width non-joiner and joiner (U+200C, U+200D), which ordinary writing and
+# emoji sequences need. Tab and newline are left to json.dumps, which escapes them inside a string
+# and may lay out with a newline outside one.
+_JSON_UNSAFE = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u180e"
+    "\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ud800-\udfff"
+    "\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    "\U000e0000-\U000e007f]"
+)
 
 
 def _escape(match: re.Match[str]) -> str:
@@ -29,7 +40,11 @@ def _escape(match: re.Match[str]) -> str:
 
 
 def _json_escape(match: re.Match[str]) -> str:
-    return f"\\u{ord(match.group(0)):04x}"
+    code = ord(match.group(0))
+    if code > 0xFFFF:  # JSON spells a character beyond the BMP as its UTF-16 pair
+        code -= 0x10000
+        return f"\\u{0xD800 + (code >> 10):04x}\\u{0xDC00 + (code & 0x3FF):04x}"
+    return f"\\u{code:04x}"
 
 
 def safe(text: str, *, json: bool = False) -> str:
@@ -39,11 +54,13 @@ def safe(text: str, *, json: bool = False) -> str:
 
 
 def json_text(value: object, **options: object) -> str:
-    """`value` as JSON text that keeps every character as itself but a surrogate code point, which
-    is written as its six-character escape, so the text always encodes as UTF-8. A surrogate can
-    sit only inside a JSON string, where the escape is valid and reads back to the same value."""
+    """`value` as JSON text in which printable text keeps its characters and every control, format,
+    line or paragraph separator character but U+200C and U+200D, and every surrogate code point, is
+    written as its escape, as the REST door's JSON writes it: the text always encodes as UTF-8 and
+    no such character reaches a reader raw. Outside a string the text is ASCII, so each sits inside
+    a JSON string, where the escape is valid and reads back to the same value."""
     dumped = json.dumps(value, ensure_ascii=False, **options)  # type: ignore[arg-type]
-    return _SURROGATE.sub(_json_escape, dumped)
+    return _JSON_UNSAFE.sub(_json_escape, dumped)
 
 
 def replaced(text: str) -> str:

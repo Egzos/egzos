@@ -198,14 +198,16 @@ def build(
             """rest.md §3, §4.7: a call is checked for its shape before any lookup and before
             the caller is read. An argument the tool does not define, one it requires left out,
             and one not of its exact JSON type are refused as a malformed one is, never dropped
-            or coerced, with one answer whatever exists and whoever calls."""
+            or coerced, with one answer whatever exists and whoever calls. A tool it does not
+            have is answered in fixed words that carry none of the name it was sent."""
             tool = self._tool_manager.get_tool(name)
-            if tool is not None:
-                defined = tool.parameters.get("properties", {})
-                if (set(arguments) - set(defined)
-                        or set(tool.parameters.get("required", [])) - set(arguments)
-                        or not all(exact(defined[k], v) for k, v in arguments.items())):
-                    raise ToolError(f"Error executing tool {name}: invalid_request")
+            if tool is None:
+                raise ToolError("Unknown tool")
+            defined = tool.parameters.get("properties", {})
+            if (set(arguments) - set(defined)
+                    or set(tool.parameters.get("required", [])) - set(arguments)
+                    or not all(exact(defined[k], v) for k, v in arguments.items())):
+                raise ToolError(f"Error executing tool {name}: invalid_request")
             return await super().call_tool(name, arguments, context)
 
     server = Server(name="egzos", version=__version__, instructions=INSTRUCTIONS, **settings)

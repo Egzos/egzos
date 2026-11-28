@@ -74,7 +74,7 @@ def test_the_cli_refuses_an_argument_that_is_not_well_formed(tmp_path, monkeypat
 WORDS = "café ☕ שלום 日本"
 
 
-def test_json_text_keeps_every_character_but_escapes_a_surrogate():
+def test_json_text_keeps_printable_text_as_itself_and_escapes_a_surrogate():
     value = {"t": WORDS, "s": "a" + "\ud800" + "b", "k": ["\ud800"]}
     text = json_text(value)
     assert WORDS in text and "\ud800" not in text and "\\ud800" in text

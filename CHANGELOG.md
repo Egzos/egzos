@@ -148,6 +148,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the CLI refuse a string anywhere in a request that holds a surrogate code point outside a pair,
   as they refuse U+0000 (`400 invalid_request` before any lookup, `invalid_request` in a tool's
   error result), standard input to `egzoscore add -` included.
+- **MCP answers escape control and format characters, as the REST door does** (`rest.md` §4.4
+  item 1, §4.7): every MCP tool answer writes each control, format (zero-width, soft hyphen, U+FEFF,
+  tag characters and the rest), line- and paragraph-separator character inside its strings as its
+  JSON escape, so a title, a tag, a body, a file's name or a place's name reads back to the same
+  value and none of those characters reaches a reader raw. The zero-width non-joiner and joiner
+  (U+200C, U+200D) keep their characters, as Persian, Indic scripts and emoji sequences need them;
+  printable text, accents, CJK and emoji included, keeps its characters. A call to a tool the door
+  does not have is answered `Unknown tool`, without the name it was sent.
 
 ## [0.2.0] — the door opens, and the package becomes egzoscore (2026-11-15)
 
