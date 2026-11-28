@@ -30,6 +30,7 @@ from egzos._term import json_text
 from egzos._types import StorageBusy
 from egzos.backends.base import malformed
 from egzos.container import Container
+from egzos.mcp.wire import inert_logs, stdio_wire
 from egzos.model import Token
 from egzos.places import children, granted
 from egzos.serving import limits, readable
@@ -196,8 +197,10 @@ def build(
     """The server and its tools. `caller()` is the live principal of the call being served, or
     None, which every tool answers with `NOT_LIVE`. `origin()` is the container's public origin
     (identity.md §2), or None where none can be named: `egzos_get` then asks for no grant."""
+    from mcp import MCPError
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
+    from mcp_types import INVALID_PARAMS, METHOD_NOT_FOUND
 
     def answered(tool):
         """rest.md §3 in the tool's own channel: U+0000 or ill-formed Unicode in an argument,
@@ -232,7 +235,36 @@ def build(
                 raise ToolError(f"Error executing tool {name}: invalid_request")
             return await super().call_tool(name, arguments, context)
 
-    server = Server(name="egzos", version=__version__, instructions=INSTRUCTIONS, **settings)
+        # The door serves no prompt and no resource. Asked for one, it answers in fixed words that
+        # carry none of the name or the uri, as a protocol error the SDK writes without a log line.
+        async def get_prompt(self, name: str, arguments: Any = None, context: Any = None):
+            raise MCPError(code=INVALID_PARAMS, message="Unknown prompt")
+
+        async def read_resource(self, uri: Any, context: Any = None):
+            raise MCPError(code=INVALID_PARAMS, message="Unknown resource")
+
+        async def run_stdio_async(self) -> None:
+            """The SDK's stdio, every line it writes passed through `wire.stdio_wire`."""
+            import anyio
+            from mcp.server.stdio import stdio_server
+
+            with stdio_wire() as wire:
+                async with stdio_server(stdout=anyio.wrap_file(wire)) as (read, write):
+                    low = self._lowlevel_server
+                    await low.run(read, write, low.create_initialization_options())
+
+    async def unknown_method(ctx: Any, call_next: Any) -> Any:
+        """A method the door does not have is answered in fixed words, without the method."""
+        try:
+            return await call_next(ctx)
+        except MCPError as e:
+            if e.code != METHOD_NOT_FOUND:
+                raise
+            raise MCPError(code=METHOD_NOT_FOUND, message="Method not found") from None
+
+    server = Server(name="egzos", version=__version__, instructions=INSTRUCTIONS,
+                    middleware=[unknown_method], **settings)
+    inert_logs()
     nodes, store, resolver = container.nodes, container.store, container.resolver
 
     def _probe(tok: Token, ref: str | None) -> None:

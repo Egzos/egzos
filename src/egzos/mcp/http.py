@@ -19,6 +19,8 @@ entries name the user it acts for.
   Past the credential, the SDK's own answers (its JSON-RPC errors, and the bare `400`, `406` and
   `413` it gives a request it will not read) are the transport's, and turn on the request alone
   (identity.md §7).
+- **Every JSON answer is escaped on its way out** (`mcp.wire`): the SDK's envelope, ids and
+  protocol errors carry the same characters escaped as a tool answer, and read back the same.
 - **The SDK's DNS-rebinding guard is off.** It would refuse every Host but loopback, and no
   contract names a Host. A rebound page has no credential to present: the door reads only
   `Authorization: Bearer`, never a cookie (rest.md §2 items 1 and 3), and its Origin policy is
@@ -36,6 +38,7 @@ from starlette.types import Receive, Scope, Send
 
 from egzos.container import Container
 from egzos.mcp.server import build
+from egzos.mcp.wire import escaped_send
 from egzos.model import Token
 
 if TYPE_CHECKING:
@@ -87,6 +90,6 @@ class StreamableHttp:
         # that reached here without one runs as nobody, and every tool answers `NOT_LIVE`.
         reset = _caller.set(scope.get("state", {}).get("token"))
         try:
-            await self._manager.handle_request(scope, receive, send)
+            await self._manager.handle_request(scope, receive, escaped_send(send))
         finally:
             _caller.reset(reset)
