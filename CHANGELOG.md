@@ -92,6 +92,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such uploads, a 5th open answering `429` `too_many_uploads`, and its bytes are refused with that
   `429` while its person holds 16, the upload staying open to try again. `GET /v1/limits` and
   `egzos_limits` name the 4 as `agent_uploads_held_max`.
+- **`egzos_add_file`, a small file in one call** (`rest.md` §4.4, §4.6, §4.7, v0.7 §AL, §AN; #405):
+  an agent saves a file of up to 131,072 bytes, carried in the call as standard base64, as the
+  upload routes' open, bytes and item in one step under their checks; malformed base64 is
+  `invalid_request`, a larger file `too_big`, and a failed call leaves no upload, item or entry,
+  and no bytes but those an item holds. Until keep runs, an agent's file is staged and holds one
+  of its person's 16; the limits name `file_call_max_bytes`.
 
 - **Files through the MCP door, in the contract** (`rest.md` §4.4, §4.6, §4.7, v0.7 §AL; #405): an
   agent saves a file of up to 128 KiB in one call (`egzos_add_file`), or a file of any kind up to

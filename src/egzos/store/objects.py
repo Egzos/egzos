@@ -178,6 +178,11 @@ class ObjectBlobStore:
         self.op.delete(key)
         return True
 
+    def _unpromote(self, sha: str) -> None:
+        """The directory store's `_unpromote`: the copy at the promoted address, deleted now."""
+        _check(sha)
+        self.op.delete(f"sha256/{sha}")  # silent on a missing key
+
     def _staged_names(self) -> list[str]:
         """Every address staged here, for the open-time sweep alone (storage.md §4): the store's
         own listing, no `BlobStore` method and no reader's."""

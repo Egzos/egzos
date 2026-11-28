@@ -6,6 +6,8 @@ stdio tools running as the bearer the door verified, an agent within its interse
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import time
 
@@ -23,6 +25,7 @@ from egzos.api.throttle import RATE, WINDOW_SECONDS, Throttle
 from egzos.container import OWNER, Container
 from egzos.identity import Jwks
 from egzos.mcp.server import DATA_BANNER
+from egzos.store.uploads import FILE_CALL_MAX_BYTES
 
 ORIGIN = "https://box.example"
 METADATA = "/.well-known/oauth-protected-resource"
@@ -163,8 +166,8 @@ def test_an_agent_reaches_only_what_its_registration_and_its_user_both_cover(c, 
         ("egzos_fetch", {"scope": a.id}), ("egzos_fetch", {"scope": b.id}),
         ("egzos_fetch", {"scope": "01HZZZZZZZZZZZZZZZZZZZZZZZ"}),
         ("egzos_remember", {"text": "x", "scope": a.id})])
-    assert names == ["egzos_fetch", "egzos_get", "egzos_inbox", "egzos_limits", "egzos_places",
-                     "egzos_remember"]
+    assert names == ["egzos_add_file", "egzos_fetch", "egzos_get", "egzos_inbox", "egzos_limits",
+                     "egzos_places", "egzos_remember"]
     assert [i["id"] for i in seen["items"]] == [mine.id]
     hidden.pop("scope"), absent.pop("scope")  # each echoes the caller's own input, nothing more
     assert hidden == absent and hidden["chain"] == hidden["items"] == []
@@ -188,6 +191,19 @@ def test_an_argument_of_the_wrong_type_is_invalid_request_at_mcp_before_any_look
     _, out = _session(c, sign("alice", "agent-1"), calls)
     assert out == [f"Error executing tool {name}: invalid_request" for name, _ in calls]
     assert _events(c, "context.fetch") == _events(c, "item.add") == []  # no lookup, no write
+
+
+
+def test_the_largest_file_egzos_add_file_carries_fits_in_one_request_at_mcp(c, sign):
+    c.identity.grant_user("alice", name="alice", role="contributor", scopes=["*"], **KW)
+    _agent(c, "agent-1", ["remember"], ["*"])
+    data = bytes(range(256)) * (FILE_CALL_MAX_BYTES // 256)
+    arguments = {"scope": c.nodes.user_root().id, "name": "n" * 255,
+                 "content_base64": base64.b64encode(data).decode(), "key": "k" * 255,
+                 "mime": "x" * 60 + "/" + "y" * 66, "sha256": hashlib.sha256(data).hexdigest(),
+                 "tags": ["t"]}
+    _, (answer,) = _session(c, sign("alice", "agent-1"), [("egzos_add_file", arguments)])
+    assert answer["ok"] and answer["size"] == FILE_CALL_MAX_BYTES  # within the door's 262,144
 
 
 def test_an_agent_that_may_not_read_reads_the_limits_at_mcp_as_at_the_route(c, sign):
