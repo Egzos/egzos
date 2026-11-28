@@ -1090,7 +1090,7 @@ storage (v0.7 §S).
    person's agents, and as an orphan it is its person's to see and discard (below).
    **Its bytes are refused while its person holds 16** (**a1p**, keeping the cap above; running
    on item 2's route, counted before a byte of the body is read and again under the lock; not
-   running on item 2a's, nor as one step with item 2's admission): a transfer to it is admitted
+   running on item 2a's): a transfer to it is admitted
    (item 2) only where its person holds fewer than 16, and
    the step that records its staged bytes counts the 16 again, under the lock; a running transfer
    holds no slot, its bytes not having arrived. Where either count finds 16 it answers `429` with
@@ -1125,17 +1125,20 @@ storage (v0.7 §S).
    **stages** them (`BlobStore.stage`) — never `put`, so staging never answers whether the content
    already exists. Each `PUT` on a live id of the caller's own appends **`upload.put`** (`subject` the
    upload, `scope`, `size`, `sha256`, `outcome: staged` or `refused` with `details.reason`: `length`,
-   `hash`, `already`). A `PUT` naming an unknown, expired or another principal's id is §3's refusal and
+   `hash`, `already`, and `too_many_uploads` as item 1 says). A `PUT` naming an unknown, expired
+   or another principal's id is §3's refusal and
    appends `context.fetch` with `items: []`. `200` `{"upload": <id>, "sha256"}`; a refused `PUT`
    answers `400` (`invalid_request`), a fact about the caller's own bytes, and a later `PUT` of the
    right bytes may still stage them. A `PUT` that arrives while another transfer to the upload is
    running (by either route) is refused `400` with `details.reason: receiving`, stages nothing, and
    appends `upload.put` (`outcome: refused`, `details.reason: receiving`); while the transfer holds
    the lock (`storage.md` §3.6), the later `PUT` waits for it and, past the bounded wait, answers
-   as `StorageBusy` does (v0.7 §AL, §AN; **a1p**, not running), appending nothing: like every
-   `503` it wrote nothing, the upload stands as it was, and the same bytes may be sent again.
-   **Each transfer is admitted before a byte of its body is read** (v0.7 §AL; **a1p**, not
-   running), on both routes, in one atomic step that counts and takes its read (on item 2's route
+   as `StorageBusy` does (v0.7 §AL, §AN; **a1p**; running on this route), appending
+   nothing: like every `503` it wrote nothing, the upload stands as it was, and the same bytes
+   may be sent again.
+   **Each transfer is admitted before a byte of its body is read** (v0.7 §AL; **a1p**; running
+   on this route, not on item 2a's), on both routes, in one atomic step that counts and takes
+   its read (on item 2's route
    with its receiving mark; on item 2a's after check 6, its mark already set). Counting this
    transfer, its opener reads 1 body at this door, its person (counted as item 1 counts the 16)
    reads at most 2, and the `client` principals serving that person read at most 1 between them,
@@ -1225,9 +1228,10 @@ storage (v0.7 §S).
      ends without reaching it, that copy alone is deleted, appending nothing of its own, since the
      upload is not discarded, and no bytes at the shared address are touched. A copy a crash leaves
      is deleted by the open-time sweep (`storage.md` §3.6, §4) once no live mark names its transfer.
-     Running on item 2's route, where no mark is set yet: the copy's name is a ULID made after its
-     upload was found live, and an open-time sweep takes it once an upload's hour has passed since,
-     when no step can record it (**a1p**). Not running on the address route, nor the mark's rule.
+     Running on item 2's route, where the copy's name is its mark's: a copy no mark names (one
+     whose mark was cleared before its delete ran, or a transfer's that set none) is taken once an
+     upload's hour has passed since its name, a ULID, was made after its upload was found live,
+     when no step can record it (**a1p**). Not running on the address route.
    - **On success** the bytes are staged as item 2 stages them, the bytes step is spent, and
      `upload.put` (`outcome: staged`) is appended, attributed to the opener. `200` `{"upload",
      "sha256"}` with §3's headers.

@@ -148,7 +148,7 @@ def test_its_bytes_are_refused_while_its_person_holds_sixteen_and_stage_once_one
     assert (put["subject"], put["actor"], put["details"]["outcome"], put["details"]["reason"]) == (
         uid, "agent:a1", "refused", "too_many_uploads")
     with pytest.MonkeyPatch.context() as m:  # a slot taken after the first count: the second
-        m.setattr(c.uploads, "turned_away", lambda token, upload_id: False)
+        m.setattr(c.uploads, "_census", lambda record, now: (0, 0, 0, 0))
         r = _put(door, a1, uid)
     assert (r.status_code, r.content) == TOO_MANY
     record = c.backend.get_upload(uid)

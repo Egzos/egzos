@@ -46,6 +46,11 @@ MAX_HELD = 16
 AGENT_BYTELESS_MAX = 4
 #: rest.md §4.7: the largest file `egzos_add_file` carries in the call's own arguments.
 FILE_CALL_MAX_BYTES = 131072
+#: §4.4 item 2: bodies read at once, counting the one admitted: by one opener, by one person (as
+#: `MAX_HELD` counts), and by the `client` principals serving that person between them.
+OPENER_READS, PERSON_READS, AGENT_READS = 1, 2, 1
+#: §4.4 item 2: a bearer transfer's mark lapses this long after its admission, and is cut off.
+TRANSFER_CUTOFF_SECONDS = 1800
 MIME_MAX = 127
 #: A `type/subtype` token (RFC 6838's restricted names), no parameters.
 _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
@@ -60,6 +65,15 @@ class Staged(NamedTuple):
     name: str | None
     sha256: str
     size: int
+
+
+class Admission(NamedTuple):
+    """A transfer admitted (§4.4 item 2): the record, its own name (its mark's and its copy's),
+    and when its mark lapses, on `clock`."""
+
+    record: UploadRecord
+    name: str
+    until: float
 
 
 class Promoted(Exception):
@@ -118,6 +132,7 @@ class Uploads:
         self.blobs = blobs
         self.store = store
         self.clock = clock
+        self._ended: set[tuple[str, str]] = set()  # transfers ended here whose marks still stand
 
     def _iso(self, at: float) -> str:
         return time.strftime(_ISO, time.gmtime(at))
@@ -218,17 +233,97 @@ class Uploads:
         return record
 
     # -- 2 · bytes ------------------------------------------------------------------------------
-    def turned_away(self, token: Token, upload_id: str) -> bool:
-        """§4.4 item 1, before a byte of the body is read: a `client` principal's byteless upload
-        is refused its bytes while its person holds `MAX_HELD`, appending `upload.put` (`refused`,
-        `too_many_uploads`). `put` counts again under its lock."""
+    @staticmethod
+    def _mark(record: UploadRecord | None, now: float, *, admitted: bool = False) -> str | None:
+        """The transfer whose mark on `record` has not lapsed (with `admitted`, holds a read)."""
+        mark = (record or {}).get("receiving") or {}
+        if mark.get("until", 0) > now and (mark.get("admitted") or not admitted):
+            return mark["by"]
+        return None
+
+    def _census(self, record: UploadRecord, now: float) -> tuple[int, int, int, int]:
+        """What `record`'s person holds (`holds`, for a `client` opener's byteless upload alone)
+        and reads, by its opener, in all, and by their agents: one pass over the upload records."""
+        mine = person_of(record["principal"], record["actor"])
+        count = bool(record.get("client")) and not record["staged"]
+        held = opener = person = agents = 0
+        for r in self.backend.list_uploads():
+            if person_of(r["principal"], r["actor"]) != mine:
+                continue
+            held += count and self.holds(r)
+            if self._mark(r, now, admitted=True) is not None:
+                person += 1
+                opener += (r["principal"], r["actor"]) == (record["principal"], record["actor"])
+                agents += bool(r.get("client"))
+        return held, opener, person, agents
+
+    def admit(self, token: Token, upload_id: str) -> Admission | str | None:
+        """§4.4 item 2, in one step before the body is read: the caller's live upload is refused
+        (`receiving`, `too_many_uploads`, `too_many_transfers`, each with `upload.put`), or marked
+        as receiving for `TRANSFER_CUTOFF_SECONDS`; None, appending nothing, if it is not one."""
         with self.backend.atomic():
+            self._cleared()
             record = self.live(token, upload_id)
-            if (record is None or not record.get("client") or record["staged"]
-                    or not self._person_full(record)):
-                return False
-            self._put_entry(token, record, {"outcome": "refused", "reason": "too_many_uploads"})
-        return True
+            if record is None:
+                return None
+            now, reason = self.clock(), None
+            if self._mark(record, now) is not None:
+                reason = "receiving"
+            else:
+                held, opener, person, agents = self._census(record, now)
+                if record.get("client") and not record["staged"] and held >= MAX_HELD:
+                    reason = "too_many_uploads"
+                elif (opener >= OPENER_READS or person >= PERSON_READS
+                      or (record.get("client") and agents >= AGENT_READS)):
+                    reason = "too_many_transfers"
+            if reason is not None:
+                self._put_entry(token, record, {"outcome": "refused", "reason": reason})
+                return reason
+            # Made from the clock its upload's hour is kept by (`sweep`), after it was found live.
+            taken = Admission(record, ulid(int(now * 1000)), now + TRANSFER_CUTOFF_SECONDS)
+            self.backend.put_upload({**record, "receiving": {
+                "by": taken.name, "until": taken.until, "admitted": True}})
+        return taken
+
+    def _unmark(self, upload_id: str, name: str) -> UploadRecord | None:
+        """Under the caller's lock: the record with `name`'s mark cleared, if it is there."""
+        record = self.backend.get_upload(upload_id)
+        if record is not None and (record.get("receiving") or {}).get("by") == name:
+            record = record.copy()
+            del record["receiving"]
+            self.backend.put_upload(record)
+        return record
+
+    def _cleared(self) -> None:
+        """Under the caller's lock: marks of transfers ended here cleared, forgotten on commit."""
+        ended = set(self._ended)
+        for upload_id, name in ended:
+            self._unmark(upload_id, name)
+        self.backend.after_commit(lambda: self._ended.difference_update(ended))
+
+    def unmark(self, upload_id: str | None = None, name: str = "") -> None:
+        """A transfer ended short of its locked step frees its read, appending nothing. A clear
+        that fails is made in this process's next locked step, or its next bare `unmark()`."""
+        if upload_id is not None:
+            self._ended.add((upload_id, name))
+        if not self._ended:
+            return
+        try:
+            with self.backend.atomic():
+                self._cleared()
+        except Exception as e:
+            log.warning("a transfer's mark was not cleared (%s); it lapses", type(e).__name__)
+
+    def cut(self, token: Token, upload_id: str, name: str) -> bool:
+        """§4.4 item 2's cut-off: the read freed and `upload.put` (`refused`, `stalled`) appended;
+        False, appending nothing, where the id is no longer the caller's live upload."""
+        with self.backend.atomic():
+            self._cleared()
+            self._unmark(upload_id, name)
+            record = self.live(token, upload_id)
+            if record is not None:
+                self._put_entry(token, record, {"outcome": "refused", "reason": "stalled"})
+        return record is not None
 
     def _put_entry(self, token: Token, record: UploadRecord, details: dict[str, Any]) -> None:
         self.ledger.append("upload.put", actor=token.owner, principal=token.principal,
@@ -237,22 +332,24 @@ class Uploads:
 
     def put(self, token: Token, upload_id: str, data: bytes | None) -> str | None:
         """Stage the bytes of a live upload of the caller's; `data` is None when what arrived was
-        not `size` bytes. Returns `staged` or the refusal's reason (`already`, `too_many_uploads`,
-        `length`, `hash`), each recorded by `upload.put`; None, and nothing appended, if the id is
-        not the caller's live upload."""
-        record = self.live(token, upload_id)
-        staged = self.stage(data, record) if data is not None and record is not None else None
-        return self.record(token, upload_id, staged)
+        not `size` bytes. Returns `staged` or the refusal's reason (`admit`'s, `already`,
+        `too_many_uploads`, `length`, `hash`), each recorded by `upload.put`; None, and nothing
+        appended, if the id is not the caller's live upload."""
+        taken = self.admit(token, upload_id)
+        if not isinstance(taken, Admission):
+            return taken
+        staged = None if data is None else self.stage(data, taken.record, taken.name)
+        return self.record(token, upload_id, staged, taken.name)
 
-    def stage(self, data: bytes | bytearray, record: UploadRecord) -> Staged:
+    def stage(self, data: bytes | bytearray, record: UploadRecord, name: str | None = None
+              ) -> Staged:
         """`put`'s half before the write lock, on any thread, reading no state: `data` hashed, and
         where `record` awaits bytes of that size and sha256, written under a name of this transfer's
         own (`stage_as`; rest.md §4.4 item 2a). A failure part-way deletes what it wrote."""
         digest = BlobStore.digest(data)
         if record["staged"] or len(data) != record["size"] or digest != record["sha256"]:
             return Staged(None, digest, len(data))
-        # Made after the caller found the upload live, from the clock its hour is kept by (`sweep`).
-        staged = Staged(ulid(int(self.clock() * 1000)), digest, len(data))
+        staged = Staged(name or ulid(int(self.clock() * 1000)), digest, len(data))
         try:
             self.blobs.stage_as(staged.name, data)
         except BaseException:
@@ -260,16 +357,25 @@ class Uploads:
             raise
         return staged
 
-    def record(self, token: Token, upload_id: str, staged: Staged | None) -> str | None:
+    def record(self, token: Token, upload_id: str, staged: Staged | None,
+               name: str | None = None) -> str | None:
         """`put`'s half under the write lock, answering as `put` does, which moves the copy to its
         address (`BlobStore.settle`) last. Short of the move, any end deletes that copy alone;
-        after it, a failed COMMIT leaves the address's bytes to the sweep."""
-        with self._abandoning(staged), self.backend.atomic():
+        after it, a failed COMMIT leaves the address's bytes to the sweep. Transfer `name`'s mark
+        is cleared at any end, and found lapsed or another's, it is `stalled`."""
+        with self._abandoning(staged), self._unmarking(upload_id, name), self.backend.atomic():
+            self._cleared()
+            running = name is None or self._mark(self.backend.get_upload(upload_id),
+                                                 self.clock()) == name
+            if name is not None:
+                self._unmark(upload_id, name)
             record = self.live(token, upload_id)
             if record is None:
                 return None
             reason = None
-            if record["staged"]:
+            if not running:
+                reason = "stalled"
+            elif record["staged"]:
                 reason = "already"
             elif record.get("client") and self._person_full(record):
                 reason = "too_many_uploads"  # §4.4 item 1: its person's 16, counted again here
@@ -286,6 +392,16 @@ class Uploads:
                 assert staged is not None and staged.name is not None
                 self.blobs.settle(staged.name, staged.sha256)  # last: a failure rolls back
         return reason or "staged"
+
+    @contextlib.contextmanager
+    def _unmarking(self, upload_id: str, name: str | None) -> Iterator[None]:
+        """If the block inside fails, its writes are rolled back: `name`'s mark is cleared apart."""
+        try:
+            yield
+        except BaseException:
+            if name is not None:
+                self.unmark(upload_id, name)
+            raise
 
     @contextlib.contextmanager
     def _abandoning(self, staged: Staged | None) -> Iterator[None]:
@@ -439,15 +555,19 @@ class Uploads:
         also takes bytes staged by an act whose block rolled back, which nothing recorded either,
         so deleting them completes that rollback. No purge, since nothing is timed, and nothing is
         appended: each such delete finishes an act the chain already holds, or one it never did.
-        A transfer's own copy that no transfer can record any more goes too, and is counted."""
+        A transfer's own copy no live mark names goes too, and is counted (rest.md §4.4 item 2a);
+        one no mark names at all, only once an upload's hour has passed since its name was made."""
         with self.backend.atomic():
             gone = [sha for sha in self.blobs._staged_names() if not self._shared(sha)]
             for sha in gone:
                 self.blobs._unstage(sha)
-            # A name made an upload's hour ago or more was made after its upload was found live
-            # (rest.md §4.4 item 2a), so no step records it now; a younger one may be running.
-            before = (self.clock() - UPLOAD_TTL_SECONDS) * 1000
-            own = [name for name in self.blobs._own_names() if ulid_ms(name) <= before]
+            now, marks = self.clock(), [r["receiving"] for r in self.backend.list_uploads()
+                                        if r.get("receiving")]
+            live = {m["by"] for m in marks if m["until"] > now}
+            named = {m["by"] for m in marks}
+            before = (now - UPLOAD_TTL_SECONDS) * 1000
+            own = [name for name in self.blobs._own_names() if name not in live
+                   and (name in named or ulid_ms(name) <= before)]
             for name in own:
                 self.blobs._drop(name)
         return len(gone) + len(own)
