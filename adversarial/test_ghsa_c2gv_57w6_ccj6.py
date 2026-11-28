@@ -415,7 +415,7 @@ _CONSOLE = """
 import asyncio, json, logging, sys
 from egzos.api.app import create_app
 from egzos.container import Container
-home, bearer, asked = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+home, bearer, asked = sys.argv[1], sys.argv[2], json.loads(sys.stdin.read())
 app = create_app(Container(home), origin="https://box.example")
 headers = [(b"accept", b"application/json, text/event-stream"),
            (b"content-type", b"application/json"), (b"mcp-protocol-version", b"2025-06-18"),
@@ -453,8 +453,9 @@ def test_the_doors_console_holds_no_barred_character_raw(tmp_path):
     asked = [_request(n, m, p) for n, (m, p) in enumerate(_asked())]
     env = {**os.environ, "NO_COLOR": "1", "PYTHONPATH": str(Path(egzos.__file__).parents[1])}
     env.pop("FORCE_COLOR", None)
-    run = subprocess.run([sys.executable, "-c", _CONSOLE, str(tmp_path), _bot(c).secret,
-                          json.dumps(asked)], capture_output=True, env=env, timeout=120)
+    run = subprocess.run([sys.executable, "-c", _CONSOLE, str(tmp_path), _bot(c).secret],
+                         input=json.dumps(asked).encode(), capture_output=True, env=env,
+                         timeout=120)  # the requests on standard input: too long for an argument
     err = run.stderr.decode("utf-8")
     assert run.returncode == 0, err
     assert "asked for" in err and "ValueError" in err  # both lines reached the console
