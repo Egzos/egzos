@@ -664,6 +664,8 @@ class ItemStore(Protocol):
     ) -> list[ContextItem]: ...
     def tombstone(self, item_id: str) -> bool: ...
     #: ^ internal to this boundary. No surface may reflect it to an external caller.
+    def items_naming(self, sha256: str) -> list[ContextItem]: ...
+    #: ^ every item naming this address, tombstoned ones included, from an index (storage.md §2)
 
 
 class ContainerState(Protocol):
@@ -922,6 +924,8 @@ class UploadState(Protocol):
     #: ^ `step` is `bytes` or `item`: marks it, atomically, and is True only for the call that
     #:   found it unmarked, so of two concurrent spends of one step exactly one proceeds. The
     #:   caller writes the outcome (`staged`, `item`) with `put_upload` in the same transaction.
+    def upload_of(self, item_id: str) -> UploadRecord | None: ...
+    #: ^ the record whose `item` is this item, from an index, never a scan; `NotIndexed` where none
 
 
 class GrantState(Protocol):
@@ -957,6 +961,18 @@ class ChainConflict(Exception):
 class StorageBusy(Exception):
     """The container's write lock was not taken within its bound (storage.md §3.6). Every backend
     raises this, never its driver's own error; nothing was written, and the door answers `503`."""
+
+
+class NotIndexed(Exception):
+    """A lookup found no index to read (storage.md §3.8): it reads nothing, rather than scan."""
+
+
+class DeletedState(Protocol):
+    """The place for deleted bytes' records (storage.md §3.8), never delegated (F3)."""
+
+    def deleted_ready(self, role: str | None = None) -> bool: ...
+    #: ^ whether the substrate holds every object the place needs, as the schema step defines them,
+    #:   valid, and usable by `role` (the connection's own by default); False on any doubt
 
 
 class Transactional(Protocol):
@@ -1031,6 +1047,7 @@ __all__ = [
     "ContainerState",
     "ContainerType",
     "ContextItem",
+    "DeletedState",
     "DeviceRedemptionCause",
     "DoorFeature",
     "Event",
@@ -1042,6 +1059,7 @@ __all__ = [
     "Lifecycle",
     "LoginCause",
     "Node",
+    "NotIndexed",
     "PersonalRootMode",
     "Principal",
     "Proposal",

@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   long it held; run again it changes nothing, and it refuses where another role would hold anything
   on them. `downgrade_schema` takes them away until the first record or an agent's kept file. A new
   schema, and every sqlite open, has them already. Nothing reads them yet.
+- **Detection and the indexed lookups of the place for deleted bytes** (`storage.md` §2, §3.4,
+  §3.8, §4; #405): `deleted_ready` says whether a store holds every object the place needs, by
+  definition, valid and granted, and logs the missing piece by kind. `items_naming` (every item
+  naming an address) and `upload_of` (an item's upload) read their index, or raise `NotIndexed`
+  and read nothing. Nothing calls them yet.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it

@@ -13,6 +13,8 @@ a third seam already: the blob store sits inside the store module (v0.5 §D, R5)
 
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
@@ -22,6 +24,7 @@ from typing import Any, Protocol
 from egzos._types import ChainConflict as ChainConflict
 from egzos.model import ContextItem, Node, Token
 
+log = logging.getLogger(__name__)
 
 def holds_nul(value: Any) -> bool:
     """Whether a string in `value`, a key or an item at any depth, holds U+0000: no store keeps
@@ -66,6 +69,27 @@ def refuse_nul(*values: Any) -> None:
         raise ValueError("U+0000 is kept only inside a document")
 
 
+def place_ready(missing: str | None) -> bool:
+    """`deleted_ready`'s answer (storage.md §3.8): where a piece of the place for deleted bytes is
+    missing or defined otherwise, one log line names it by kind, never by a value."""
+    if missing is not None:
+        log.warning("the place for deleted bytes is not ready: %s", missing)
+    return missing is None
+
+
+def naming(docs: Iterable[tuple[str]], path: tuple[str, ...], value: str) -> list[Any]:
+    """The documents among `docs` whose value at `path` is `value`, by id. An indexed lookup reads
+    each document it found again, since its index reads `?` for one it could not read (§2)."""
+    found = []
+    for (doc,) in docs:
+        at = record = json.loads(doc)
+        for key in path:
+            at = at.get(key) if isinstance(at, dict) else None
+        if at == value:
+            found.append(record)
+    return sorted(found, key=lambda d: d["id"])
+
+
 class Backend(Protocol):
     # A human-only act's writes (moves, the proposal's status, the chain) land together or not at
     # all: a failure mid-act leaves nothing half-done for "Nothing changed" to misreport.
@@ -91,6 +115,7 @@ class Backend(Protocol):
         include_tombstoned: bool = False,
     ) -> list[ContextItem]: ...
     def tombstone(self, item_id: str) -> bool: ...
+    def items_naming(self, sha256: str) -> list[ContextItem]: ...
 
     # audit (append-only; the ledger computes the chain, the backend only appends). A second
     # append after the same `prev_hash` raises ChainConflict, so the chain cannot fork.

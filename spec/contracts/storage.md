@@ -77,9 +77,15 @@ get(item_id)                         -> ContextItem | None
 query(scopes, *, kinds=None, key=None, statuses=None, text=None,
       include_tombstoned=False)      -> list[ContextItem]
 tombstone(item_id)                   -> bool
+items_naming(sha256)                 -> list[ContextItem]   # every item naming it, tombstoned ones included
 ```
 
-**running** (as `Backend.put / get / query / tombstone`).
+**running** (as `Backend.put / get / query / tombstone`). `items_naming` enters with the place for
+deleted bytes (§4): every item whose `content.sha256` is that address, tombstoned ones included, by
+id, from an index and never a scan; `NotIndexed` (§3.8) where the index is not there. Each document
+found is read again, so one the index could not read is still found, and one that is not JSON at all
+fails the lookup rather than be passed over. **a1p**; running on sqlite, and on Postgres once the
+owner's schema step has run.
 
 ### The division of labour
 
@@ -285,7 +291,12 @@ put_upload(upload)                               -> None                  # inse
 get_upload(upload_id)                            -> UploadRecord | None
 list_uploads(principal=None, *, receiving=False) -> list[UploadRecord]    # discarded ones included; receiving: marked ones alone
 spend_upload(upload_id, step)                    -> bool                  # step: bytes · item; True for the one call that marks it
+upload_of(item_id)                               -> UploadRecord | None   # the upload whose item it is, from an index
 ```
+
+- **`upload_of` reads an index, never a scan**, as `items_naming` does (§2): the upload whose `item`
+  is that item, discarded or not, for the place for deleted bytes (§4). **a1p**; running on sqlite,
+  and on Postgres once the owner's schema step has run.
 
 - **Each step is spent once, atomically.** Of two concurrent spends of one step of one upload,
   exactly one is `True` (`rest.md` §4.4 item 3); the caller writes the outcome with `put_upload` in
@@ -474,6 +485,29 @@ and how a container names its own.
   it first, as a malformed request (`rest.md` §3). A sqlite store written before this clause may
   already hold such a value: every read that does not name it still returns it, and a read or write
   naming it is refused. **a1p** (#331).
+
+## 3.8 · The place for deleted bytes — `DeletedState`
+
+**Status of this section: contract v1.1, a1p** (v0.7 §AN). One Protocol beside `ContainerState`, on
+its substrate and never delegated (F3), out of §1's three contracts and the door's, as §3.6 is.
+
+```
+# DeletedState — the place for deleted bytes' records (§4)
+deleted_ready(role=None)                         -> bool                  # every object the place needs is there, as defined, and usable
+```
+
+- **A container tells whether its substrate holds the place, exactly.** sqlite adds it at every
+  open; on Postgres the owner's schema step adds it from outside (§3.7). `deleted_ready` is True only
+  where each object is as the step defines it, compared by definition, never by name: the function
+  the indexes read documents through, its body, attributes and settings; the records' table, its
+  columns, key and no row security; each index, valid; one owner for them and the tables they index;
+  and `role`, the connection's own unless named, holding at least what the methods need (whether
+  another role holds more is the step's to refuse). Postgres reads them under a pinned
+  `search_path`. Any difference, or an error reading them, is False, and one log line names the
+  missing piece by kind, never a value. **a1p**; running.
+- **Where it is False, the container runs as before the place**: `items_naming` (§2) and `upload_of`
+  (§3.4) raise `NotIndexed` and read nothing. A backend keeps its latest check's answer, so objects
+  added or removed later are read at its next check. **a1p**; running.
 
 ## 4 · `BlobStore` — content-addressed, staged
 
@@ -679,9 +713,11 @@ store's `promote` keeps its name).
 
 The `BlobStore` methods for the move and the purge enter with this code (`set_aside`, `purge`,
 §4's block; **running** on both stores, which nothing calls yet), and so do the record's, on
-the `ContainerState` substrate and never delegated (F3), as §3.4's are, with a lookup of every item
-that names an address, tombstoned ones included, answered from an index on every backend, never a
-scan; a delegated `ItemStore` that cannot answer it does not conform (§2).
+the `ContainerState` substrate and never delegated (F3), as §3.4's are (§3.8; not running for the
+record), with a lookup of every item that names an address, tombstoned ones included, answered from
+an index on every backend, never a scan; a delegated `ItemStore` that cannot answer it does not
+conform (§2). **running** for the lookup (`items_naming`) on sqlite, and on Postgres once the owner's
+schema step has run.
 
 ## 5 · Silence-not-errors at the storage boundary
 

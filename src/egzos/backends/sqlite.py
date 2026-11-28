@@ -15,13 +15,14 @@ from typing import Any
 from egzos._types import (
     ConfirmChallenge,
     ConfirmCredential,
+    NotIndexed,
     Registration,
     StorageBusy,
     ThrottleSurface,
     UploadRecord,
     UserGrant,
 )
-from egzos.backends.base import ChainConflict, refuse_nul
+from egzos.backends.base import ChainConflict, naming, place_ready, refuse_nul
 from egzos.model import ContextItem, Node, Token
 
 #: How long a writer waits for the container's write lock, in seconds, before it raises
@@ -93,21 +94,26 @@ CREATE TABLE IF NOT EXISTS spent_grants (sig_hash TEXT PRIMARY KEY, expires_at T
 #: once settled and unpurged, and while unsettled; and items by address, an upload by its item, an
 #: item's entries, read by `_AT` with built-in functions alone, so any other sqlite can still write
 #: the file; as on postgres, a document not JSON or a value over 256 characters reads as `?`.
+#: sqlite 3.42 to 3.44 count `NaN` as JSON and later ones do not, so a document can read as its
+#: value on one build and `?` on another: the lookups ask for both and find it either way.
 _AT = ("(CASE WHEN NOT json_valid(doc) THEN '?' WHEN length(json_extract(doc, '$.{0}')) > 256"
        " THEN '?' ELSE json_extract(doc, '$.{0}') END)")
-_SCHEMA_DELETED = f"""
-CREATE TABLE IF NOT EXISTS deleted_blobs (sha256 TEXT PRIMARY KEY, purge_after TEXT NOT NULL,
-  settled INTEGER NOT NULL, purged INTEGER NOT NULL, doc TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS deleted_blobs_due ON deleted_blobs(purge_after)
-  WHERE settled = 1 AND purged = 0;
-CREATE INDEX IF NOT EXISTS deleted_blobs_unsettled ON deleted_blobs(sha256) WHERE settled = 0;
-CREATE INDEX IF NOT EXISTS uploads_item ON uploads({_AT.format("item")});
-CREATE INDEX IF NOT EXISTS items_sha256 ON items({_AT.format("content.sha256")});
-CREATE INDEX IF NOT EXISTS audit_subject ON audit({_AT.format("subject")}, seq);
-"""
+_PLACE = [(f"{k.lower()} {n}", f"CREATE {k} IF NOT EXISTS {n} {on}") for k, n, on in [
+    ("TABLE", "deleted_blobs", "(sha256 TEXT PRIMARY KEY, purge_after TEXT NOT NULL,\n"
+     "  settled INTEGER NOT NULL, purged INTEGER NOT NULL, doc TEXT NOT NULL)"),
+    ("INDEX", "deleted_blobs_due",
+     "ON deleted_blobs(purge_after)\n  WHERE settled = 1 AND purged = 0"),
+    ("INDEX", "deleted_blobs_unsettled", "ON deleted_blobs(sha256) WHERE settled = 0"),
+    ("INDEX", "uploads_item", f"ON uploads({_AT.format('item')})"),
+    ("INDEX", "items_sha256", f"ON items({_AT.format('content.sha256')})"),
+    ("INDEX", "audit_subject", f"ON audit({_AT.format('subject')}, seq)")]]
+_SCHEMA_DELETED = "".join(f"{statement};\n" for _, statement in _PLACE)
 #: An upload record that holds a transfer's mark: its key, which no string value's text can
 #: contain, a JSON writer escaping every quote inside one.
 MARKED = """instr(doc, '"receiving":') > 0"""
+#: The indexed lookups (storage.md §2, §3.4) by the indexes' own expression, each found re-read.
+ITEMS_NAMING = f"SELECT doc FROM items WHERE {_AT.format('content.sha256')} IN (?, '?')"
+UPLOAD_OF = f"SELECT doc FROM uploads WHERE {_AT.format('item')} IN (?, '?')"
 
 
 class SqliteBackend:
@@ -128,6 +134,7 @@ class SqliteBackend:
             self.db.executescript(_SCHEMA_DELETED)
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
+        self._indexed: bool | None = None  # its latest `deleted_ready()` answer
 
     @contextmanager
     def atomic(self):
@@ -279,6 +286,33 @@ class SqliteBackend:
         item.lifecycle["tombstoned"] = True
         self.put(item)
         return True
+
+    def items_naming(self, sha256: str) -> list[ContextItem]:
+        refuse_nul(sha256)
+        rows = self._indexed_read(ITEMS_NAMING, sha256)
+        return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
+
+    def _indexed_read(self, query: str, value: str) -> list[Any]:
+        if self._indexed is None:
+            self.deleted_ready()
+        if not self._indexed:
+            raise NotIndexed("the place for deleted bytes' indexes are not there")
+        return self.db.execute(query, (value,)).fetchall()
+
+    # -- DeletedState (storage.md §3.8) ------------------------------------------------------
+    def deleted_ready(self, role: str | None = None) -> bool:
+        """Every object of the place as `_PLACE` writes it, its JSON functions run; no `role`."""
+        try:
+            self.db.execute("SELECT json_valid('{}')").fetchone()
+            found = {f"{t} {n}": sql for t, n, sql in self.db.execute(
+                "SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'deleted_blobs%'"
+                " OR name IN ('uploads_item', 'items_sha256', 'audit_subject')")}
+            missing = next((n for n, statement in _PLACE
+                            if found.get(n) != statement.replace(" IF NOT EXISTS", "")), None)
+        except sqlite3.Error:
+            missing = "the store could not be read"
+        self._indexed = place_ready(missing)
+        return self._indexed
 
     # -- audit --------------------------------------------------------------------------
     def audit_append(self, entry: dict[str, Any]) -> dict[str, Any]:
@@ -523,6 +557,11 @@ class SqliteBackend:
         if principal is not None:
             sql, args = sql + " AND principal=?", (principal,)
         return [json.loads(r[0]) for r in self.db.execute(sql + " ORDER BY rowid", args)]
+
+    def upload_of(self, item_id: str) -> UploadRecord | None:
+        refuse_nul(item_id)
+        found = naming(self._indexed_read(UPLOAD_OF, item_id), ("item",), item_id)
+        return found[0] if found else None
 
     def spend_upload(self, upload_id: str, step: str) -> bool:
         refuse_nul(upload_id)

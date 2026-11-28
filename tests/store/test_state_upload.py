@@ -11,7 +11,8 @@ import pytest
 
 from egzos._types import UploadState
 
-UPLOAD_STATE = frozenset({"put_upload", "get_upload", "list_uploads", "spend_upload"})
+UPLOAD_STATE = frozenset({"put_upload", "get_upload", "list_uploads", "spend_upload",
+                          "upload_of"})
 
 
 def _upload(uid="u1", principal="t1"):
