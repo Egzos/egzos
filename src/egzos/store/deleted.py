@@ -2,24 +2,45 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """The place for deleted bytes (storage.md §4, v0.7 §AN): `agent_kept` is the one reading of
 condition (a), "kept from an upload an agent's `Token` opened, the upload's record saying so", for
-the move, the pass and the schema step's undo alike; `agent_copy` is the one reading of "a copy an
-agent made", from the copy's own `item.copy` entry (`copy_entry`)."""
+the move and the pass, and the uploads' own `person_of` reads the opener the same way;
+`agent_copy` is the one reading of "a copy an agent made", from the copy's own `item.copy` entry
+(`copy_entry`); `agent_file` walks a removed item's chain for (a) and (b), `held` answers (c), and
+`deletable` is what a decision that would delete bytes asks, every failure of it reading as held."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+import logging
+from collections.abc import Callable, Mapping
+from typing import Any, TypeVar
 
-from egzos.identity import principal_of
+from egzos.identity import owned_principal, principal_of
+from egzos.model import ContextItem
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+
+
+class Unread(Exception):
+    """A lookup of what holds an address failed, by the kind of error named (storage.md §4): the
+    address is held, since bytes are never deleted on a record that could not be read."""
+
+
+def kept_by_agent_id(record: Mapping[str, Any]) -> bool:
+    """`promoted` true and `principal` (the opener's `Token.id`) an agent's id in either spelling
+    `principal_id` writes, whatever owner is recorded beside it: the wider reading, which the
+    schema step's undo refuses on, so that no record which may be an agent's kept file is passed
+    over there."""
+    return record.get("promoted") is True and (
+        principal_of(record.get("principal") or "") or ("",))[0] == "agent"
 
 
 def agent_kept(record: Mapping[str, Any]) -> bool:
-    """Whether an upload record says its item's bytes were kept and an agent opened it: `promoted`
-    true, and `principal` (the opener's `Token.id`) an agent's id in either spelling `principal_id`
-    writes. A person's, a terminal's and a container `Token`'s id are not; nor is any record that
-    was not kept."""
-    return record.get("promoted") is True and (
-        principal_of(record.get("principal") or "") or ("",))[0] == "agent"
+    """Whether an upload record says its item's bytes were kept and an agent opened it:
+    `kept_by_agent_id`, and the recorded `actor` that agent's own `agent:<client_id>`, as
+    `person_of` reads whom an upload answers to. A person's, a terminal's and a container
+    `Token`'s id are not; nor is any record that was not kept."""
+    return kept_by_agent_id(record) and owned_principal(
+        record["principal"], record.get("actor") or "") is not None
 
 
 def agent_copy(entry: Mapping[str, Any] | None) -> bool:
@@ -33,3 +54,77 @@ def agent_copy(entry: Mapping[str, Any] | None) -> bool:
     details, actor = entry.get("details"), entry.get("actor")
     return (isinstance(actor, str) and actor.startswith("agent:") and isinstance(details, dict)
             and isinstance(details.get("for"), str) and details["for"] != "")
+
+
+def _lookup(read: Callable[[str], T], key: str) -> T:
+    """One of the place's lookups, its failure raised as `Unread` naming the kind of error."""
+    try:
+        return read(key)
+    except Exception as e:
+        raise Unread(type(e).__name__) from None
+
+
+def agent_file(backend: Any, item: ContextItem, naming: Mapping[str, ContextItem],
+               uploads: dict[str, Any] | None = None) -> bool:
+    """(a) and (b) of storage.md §4 for `item`, among `naming`, the items `items_naming` found for
+    its address: a copy must be an agent's by its own `item.copy` entry; then its chain of sources
+    is followed by `derived_from` within `naming`, ended as no agent's file by any `approved_by`
+    met, and answered by the first item that has an upload, whose record must say an agent's file
+    was kept. Who made the copies in between is not asked. A source outside `naming`, a chain that
+    comes back on itself, and an item with no upload at its end are no agent's file. Each item's
+    upload is read once into `uploads`, which one decision shares across its walks. Raises
+    `Unread`."""
+    if item.provenance.get("derived_from") and not agent_copy(
+            _lookup(backend.copy_entry, item.id)):
+        return False
+    seen: set[str] = set()
+    uploads = {} if uploads is None else uploads
+    at: ContextItem | None = item
+    while at is not None and at.id not in seen:
+        seen.add(at.id)
+        if at.provenance.get("approved_by"):
+            return False
+        if at.id not in uploads:
+            uploads[at.id] = _lookup(backend.upload_of, at.id)
+        record = uploads[at.id]
+        if record is not None:
+            return agent_kept(record)
+        at = naming.get(at.provenance.get("derived_from") or "")
+    return False
+
+
+def _naming(backend: Any, sha: str) -> dict[str, ContextItem]:
+    return {i.id: i for i in _lookup(backend.items_naming, sha)}
+
+
+def _holds(backend: Any, naming: Mapping[str, ContextItem], but: str | None,
+           uploads: dict[str, Any]) -> bool:
+    return any(i.id != but and (not i.lifecycle.get("tombstoned")
+                                or not agent_file(backend, i, naming, uploads))
+               for i in naming.values())
+
+
+def held(backend: Any, sha: str, *, but: str | None = None) -> bool:
+    """(c) of storage.md §4: whether an item other than `but` holds the address `sha`, read only
+    through `items_naming`, `copy_entry` and `upload_of`: one not tombstoned, of whatever kind or
+    status, or one tombstoned that is not an agent's file (`agent_file`). Uploads, entries, grants
+    and addresses hold nothing. Raises `Unread`."""
+    return _holds(backend, _naming(backend, sha), but, {})
+
+
+def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None) -> bool:
+    """Whether bytes at `sha` may go: nothing holds the address and, with `removing`, the artifact
+    being removed is an agent's file naming it. Asked under the lock, with the place there. Any
+    failure, a lookup's or a document the walk cannot read, keeps the bytes: it is logged once, by
+    its kind alone, and answered False."""
+    try:
+        naming, uploads = _naming(backend, sha), {}
+        if removing is not None and not (
+                removing.kind == "artifact" and removing.content.get("sha256") == sha
+                and agent_file(backend, removing, naming, uploads)):
+            return False
+        return not _holds(backend, naming, None if removing is None else removing.id, uploads)
+    except Exception as e:
+        kind = e.args[0] if isinstance(e, Unread) else type(e).__name__
+        log.warning("bytes were kept: what holds their address could not be read (%s)", kind)
+        return False

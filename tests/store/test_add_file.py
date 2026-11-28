@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -17,7 +18,7 @@ from egzos._ids import ulid
 from egzos._types import StorageBusy
 from egzos.identity import principal_id
 from egzos.ledger import Ledger
-from egzos.model import Node, Token
+from egzos.model import ContextItem, Node, Token
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import NodeService
 from egzos.store.uploads import AGENT_BYTELESS_MAX, MAX_HELD, TooManyUploads, Uploads
@@ -115,28 +116,63 @@ def test_a_copy_held_before_the_call_or_by_a_failing_short_block_stays_with_the_
     assert blobs.get(SHA) == DATA and staged(blobs, SHA) is None
 
 
-@pytest.mark.parametrize("who", sorted(WHO))
+def _keep(uploads: Uploads, item_id: str) -> None:
+    """What keep does to an agent's file: its bytes promoted and its record saying so, in one
+    block (storage.md §4 (a))."""
+    with uploads.backend.atomic():
+        record = next(r for r in uploads.backend.list_uploads() if r["item"] == item_id)
+        uploads.blobs.promote(record["sha256"])
+        uploads.backend.put_upload({**record, "promoted": True})
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["the place", "no place"])
+@pytest.mark.parametrize("who", ["a person", "an agent", "an agent, kept", "an agent, promoted"])
 @pytest.mark.parametrize("removed", [False, True])
 def test_a_copy_an_item_holds_by_the_short_block_stays(make_backend, blobs, fail_commit,
-                                                       monkeypatch, tmp_path, who, removed):
+                                                       monkeypatch, tmp_path, who, removed, ready):
     uploads = _uploads(make_backend, blobs)
     (tmp_path / "n.txt").write_bytes(DATA)
     release = uploads.release
 
     def name_it(sha):  # committed between the failed block and the short block
+        uploads.release = release  # once
         release(sha)
-        item = _add(uploads, AGENT) if who == "an agent" else uploads.store.add(
+        item = _add(uploads, AGENT) if who != "a person" else uploads.store.add(
             file=tmp_path / "n.txt", scope=PLACE, token=ALICE, actor=ALICE.owner,
             principal="interactive")
+        if who == "an agent, kept":
+            _keep(uploads, item.id)
+        if who == "an agent, promoted":  # a person approved it
+            uploads.backend.put(ContextItem.from_dict({**item.to_dict(), "provenance": {
+                **item.provenance, "approved_by": ALICE.id}}))
+        _add(uploads, ALICE, b"other bytes")  # a live item naming another address holds nothing
         if removed:
             uploads.backend.tombstone(item.id)
 
     monkeypatch.setattr(uploads, "release", name_it)
+    if not ready:  # a store without the place answers as it did before it
+        monkeypatch.setattr(uploads.backend, "deleted_ready", lambda role=None: False)
     fail_commit(uploads.backend)
     with pytest.raises(ConnectionError):
         _add(uploads, ALICE)
-    # storage.md §4: a removed item holds the address unless it is an agent's file unpromoted.
-    assert (blobs.get(SHA) == DATA) is (who == "a person" or not removed)
+    # storage.md §4: a removed item holds the address unless it is an agent's kept file no person
+    # promoted; without the place, as before it, unless it is an agent's file no person promoted.
+    gone = removed and (who == "an agent, kept" or (not ready and who == "an agent"))
+    assert (blobs.get(SHA) == DATA) is not gone
+
+
+def test_a_copy_whose_holders_cannot_be_read_stays_and_is_logged_once(make_backend, blobs,
+                                                                      fail_commit, monkeypatch,
+                                                                      caplog):
+    uploads = _uploads(make_backend, blobs)
+    monkeypatch.setattr(uploads.backend, "items_naming",
+                        lambda _: (_ for _ in ()).throw(OSError("x")))
+    fail_commit(uploads.backend)
+    with caplog.at_level(logging.WARNING), pytest.raises(ConnectionError):
+        _add(uploads, ALICE)
+    assert blobs.get(SHA) == DATA
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == [
+        "bytes were kept: what holds their address could not be read (OSError)"]
 
 
 @pytest.mark.parametrize("who", sorted(WHO))

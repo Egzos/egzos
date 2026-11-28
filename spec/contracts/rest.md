@@ -1630,7 +1630,9 @@ and is served back once its person promotes it.
      store that a failed commit leaves names no item and is never served (`storage.md` §3.6), and
      is deleted after the failed block, in a short block of its own that first re-checks, under the
      lock, that nothing holds the address, as §3.6 deletes a `promote`'s staged copy; "holds" as
-     `storage.md` §4 has it for an address in `sha256/` (**a1p**). A crash, or a short block that
+     `storage.md` §4 has it for an address in `sha256/` (**a1p**; running on sqlite, and on
+     Postgres once the owner's schema step has run; until then, a removed item whose provenance
+     names a `client` principal and that no person promoted holds nothing). A crash, or a short block that
      does not run, leaves the copy where it is, naming no item and never served, as a failed
      COMMIT's copy is, and no sweep deletes it (**a1p**).
 

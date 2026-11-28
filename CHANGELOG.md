@@ -37,6 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `client` principal, an `agent:` actor and the person its grant acted for. A copy a person made,
   approved or confirmed, or a client container `Token` made, is not an agent's. Nothing calls them
   yet.
+- **What holds an address, and which removed file is an agent's** (`storage.md` §4; #405):
+  `held` reads (c) from the place's lookups alone, `agent_file` walks a removed item's chain of
+  sources for (a) and (b), and `deletable` asks both, keeping the bytes, with one log line naming
+  the kind of error, where any of it cannot be read. `agent_kept` reads the opener as the uploads'
+  own count does, its recorded actor that agent's own; the schema step's undo refuses as before. A
+  copy a failed `egzos_add_file` left is now kept by exactly what storage.md §4 says holds an
+  address, where the place is there. The postgres lookups name the container's own schema.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it
