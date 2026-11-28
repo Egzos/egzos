@@ -188,7 +188,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   door sends over stdio and `/mcp` (an echoed id, a protocol error and its data) escapes the same
   characters, `prompts/get`, `resources/read` and a method the door does not have are answered
   `Unknown prompt`, `Unknown resource` and `Method not found` without the name, uri or method, and
-  the door's log lines show those characters as escapes.
+  the door's log lines show those characters as escapes. The same class, which now also takes
+  every invisible character (Default_Ignorable_Code_Point: variation selectors, Hangul fillers,
+  U+034F, the whole tag block) but the text and emoji presentation selectors U+FE0E and U+FE0F, is
+  what the command line prints as escapes, in words and with `--json`, with the presence page's
+  error line, and the message, traceback and stack of every `mcp` and `egzos` log record are
+  escaped on whichever handler they reach.
 
 ## [0.2.0] — the door opens, and the package becomes egzoscore (2026-11-15)
 
