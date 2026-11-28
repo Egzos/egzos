@@ -13,14 +13,14 @@
   {%- if shell.nav %}
   <nav aria-label="egzos">
     {%- for n in shell.nav %}
-    <a href="{{ n.href }}"{% if n.current %} aria-current="page"{% endif %}>{{ n.label }}</a>
+    <a href="{{ n.href | sent }}"{% if n.current %} aria-current="page"{% endif %}>{{ n.label }}</a>
     {%- endfor %}
   </nav>
   {%- endif %}
   {%- if shell.scheme %}
   <form class="scheme" method="post" action="/prefs">
-    <input type="hidden" name="csrf" value="{{ shell.scheme.csrf }}">
-    <input type="hidden" name="return" value="{{ shell.scheme.return }}">
+    <input type="hidden" name="csrf" value="{{ shell.scheme.csrf | sent }}">
+    <input type="hidden" name="return" value="{{ shell.scheme.return | sent }}">
     {%- for value, key in [("light", "scheme.light"), ("dark-neutral", "scheme.darkNeutral"), ("dark-violet", "scheme.darkViolet")] %}
     <button name="scheme" value="{{ value }}" aria-pressed="{{ 'true' if shell.scheme.current == value else 'false' }}">{{ S[key] }}</button>
     {%- endfor %}

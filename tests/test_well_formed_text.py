@@ -130,7 +130,8 @@ def test_the_lifeboat_serves_an_item_holding_a_surrogate(tmp_path):
     for path in ("/", "/?q=held", f"/items/{item.id}"):
         r = client.get(path)
         assert r.status_code == 200, path
-    assert "held \ufffd text" in r.text  # drawn as U+FFFD on the item's page
+    # Drawn as its escape on the item's page, as the command line prints it.
+    assert "held \\ud800 text" in r.text and "\ufffd" not in r.text
 
 
 def test_add_from_standard_input_refuses_text_that_is_not_well_formed(
