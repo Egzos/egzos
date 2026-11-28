@@ -35,6 +35,7 @@ from egzos._types import (
     UserGrant,
 )
 from egzos.backends.base import (
+    DUE_ORDER,
     PUT_DELETED,
     ChainConflict,
     deleted_row,
@@ -135,16 +136,21 @@ GRANT SELECT, INSERT, UPDATE ON deleted_blobs TO {role};
 _TABLE = """CREATE TABLE IF NOT EXISTS deleted_blobs (sha256 text COLLATE "C" PRIMARY KEY,
   purge_after text COLLATE "C" NOT NULL, settled boolean NOT NULL, purged boolean NOT NULL,
   doc text NOT NULL);\n"""
+#: How every text key of the place's indexes is ordered: byte-wise, as every column above that is
+#: ordered, ranged or matched, so that no index depends on a collation library's version. The
+#: lookups compare in it too, so the planner can use the index; equality is the same in either.
+#: `items_sha256` needs no clause: `items.doc` is byte-wise already.
+BYTEWISE = 'COLLATE "C"'
 #: The record per address, found by its time once settled and unpurged, and while unsettled; then
 #: items by address, an upload by its item and an item's entries, smallest table first.
 _PLACE_TABLE = [("deleted_blobs", _TABLE)] + [(n, f"CREATE INDEX IF NOT EXISTS {n} ON {on};\n")
                                               for n, on in [
-    ("deleted_blobs_due", "deleted_blobs (purge_after) WHERE settled AND NOT purged"),
+    ("deleted_blobs_due", f"deleted_blobs ({DUE_ORDER}) WHERE settled AND NOT purged"),
     ("deleted_blobs_unsettled", "deleted_blobs (sha256) WHERE NOT settled")]]
 _PLACE_INDEXES = [(n, f"CREATE INDEX IF NOT EXISTS {n} ON {on};\n") for n, on in [
-    ("uploads_item", "uploads ({schema}.doc_path(doc, '{{item}}'))"),
+    ("uploads_item", "uploads ({schema}.doc_path(doc, '{{item}}') " + BYTEWISE + ")"),
     ("items_sha256", "items ({schema}.doc_path(doc, '{{content,sha256}}'))"),
-    ("audit_subject", "audit ({schema}.doc_path(doc, '{{subject}}'), seq)")]]
+    ("audit_subject", "audit ({schema}.doc_path(doc, '{{subject}}') " + BYTEWISE + ", seq)")]]
 #: An upload record that holds a transfer's mark (storage.md §3.4): its key, which no string
 #: value's text can contain, a JSON writer escaping every quote inside one. `list_uploads` filters
 #: on it and the index the read limits use holds only the records it matches, one text for both,
@@ -163,11 +169,13 @@ _PLACE_DEFS = {n: (f"CREATE {'UNIQUE ' * (n == 'deleted_blobs_pkey')}INDEX {n} O
                    n == "deleted_blobs_pkey") for n, on in [
     ("deleted_blobs_pkey", "deleted_blobs USING btree (sha256)"),
     ("deleted_blobs_due",
-     "deleted_blobs USING btree (purge_after) WHERE (settled AND (NOT purged))"),
+     f"deleted_blobs USING btree ({DUE_ORDER}) WHERE (settled AND (NOT purged))"),
     ("deleted_blobs_unsettled", "deleted_blobs USING btree (sha256) WHERE (NOT settled)"),
-    ("uploads_item", "uploads USING btree ({s}.doc_path(doc, '{{item}}'::text[]))"),
+    ("uploads_item",
+     "uploads USING btree ({s}.doc_path(doc, '{{item}}'::text[]) " + BYTEWISE + ")"),
     ("items_sha256", "items USING btree ({s}.doc_path(doc, '{{content,sha256}}'::text[]))"),
-    ("audit_subject", "audit USING btree ({s}.doc_path(doc, '{{subject}}'::text[]), seq)")]}
+    ("audit_subject",
+     "audit USING btree ({s}.doc_path(doc, '{{subject}}'::text[]) " + BYTEWISE + ", seq)")]}
 _PLACE_COLUMNS = [("sha256", "text", True, "C"), ("purge_after", "text", True, "C"),
                   ("settled", "boolean", True, None), ("purged", "boolean", True, None),
                   ("doc", "text", True, "default")]
@@ -175,15 +183,16 @@ _PLACE_COLUMNS = [("sha256", "text", True, "C"), ("purge_after", "text", True, "
 #: Each names its table and `doc_path` in the container's own schema (`{s}`, as quoted).
 ITEMS_NAMING = ("SELECT doc FROM {s}.items WHERE {s}.doc_path(doc, '{{content,sha256}}')"
                 " IN (%s, '?')")
-UPLOAD_OF = "SELECT doc FROM {s}.uploads WHERE {s}.doc_path(doc, '{{item}}') IN (%s, '?')"
+UPLOAD_OF = ("SELECT doc FROM {s}.uploads WHERE {s}.doc_path(doc, '{{item}}') " + BYTEWISE
+             + " IN (%s, '?')")
 #: The records by their partial indexes (storage.md §3.8), each predicate the index's own, and a
 #: copy's first entry by `audit_subject`: the exact key alone, so the earliest is the index's first
 #: and an entry the index reads as `?` is not found.
 DELETED_DUE = ("SELECT doc FROM {s}.deleted_blobs WHERE settled AND NOT purged"
-               " AND purge_after <= %s ORDER BY purge_after")
+               " AND purge_after <= %s ORDER BY " + DUE_ORDER)
 DELETED_UNSETTLED = "SELECT doc FROM {s}.deleted_blobs WHERE NOT settled ORDER BY sha256"
-COPY_ENTRY = ("SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') = %s"
-              " ORDER BY seq LIMIT 1")
+COPY_ENTRY = ("SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') " + BYTEWISE
+              + " = %s ORDER BY seq LIMIT 1")
 #: The vendor's own API roles: where one exists, the step takes back what a default gave it.
 VENDOR_ROLES = ("anon", "authenticated", "service_role")
 
@@ -261,7 +270,9 @@ def upgrade_schema(owner: psycopg.Connection[Any], schema: str, role: str, *,
     `SchemaRefused`, that part rolled back, where `doc_path` or the read limits' index is defined
     otherwise or any role holds on the new objects but the container's EXECUTE, SELECT, INSERT and
     UPDATE. `counts_only` changes nothing and answers the server's major version and the rows in
-    `items`, `uploads` and `audit`, to estimate its hold."""
+    `items`, `uploads` and `audit`, to estimate its hold. It leaves a place index already there as
+    it is: one of an older definition reads not ready, naming it (`deleted_ready`), until
+    `downgrade_schema` and this step again make it anew."""
     def q(text: str, **names: str) -> Any:
         return SQL(text).format(schema=Identifier(schema), role=Identifier(role),
                                 **{k: Identifier(v) for k, v in names.items()})
@@ -319,23 +330,35 @@ def downgrade_schema(owner: psycopg.Connection[Any], schema: str) -> dict[str, s
     container's write lock, naming each `dropped` or `not there`. It raises `SchemaRefused`, with
     nothing dropped, once `deleted_blobs` holds a record (records are never deleted) or an upload
     record may say an agent's file was kept (`kept_by_agent_id`), or cannot be read: either needs
-    the place for 30 days."""
+    the place for 30 days; or where a relation of another kind holds the name of one of its
+    indexes or of `deleted_blobs`. An index of the step's name is dropped whatever its
+    definition, so that the step run again makes it as it now defines it."""
     dropped: dict[str, str] = {}
+    names = [n for n, _ in [*_MARKED_INDEXES, *_PLACE_INDEXES, *reversed(_PLACE_TABLE)]]
     with _locked(owner, schema, {}, "downgrade"):
-        if _exists(owner, "deleted_blobs") and owner.execute(
-                "SELECT EXISTS (SELECT 1 FROM deleted_blobs)").fetchone()[0]:
+        kinds = dict(owner.execute(
+            "SELECT c.relname::text, c.relkind::text FROM pg_class c JOIN pg_namespace n"
+            " ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relname = ANY(%s)",
+            (schema, names)).fetchall())
+        for name, kind in kinds.items():
+            if kind != ("r" if name == "deleted_blobs" else "i"):
+                raise SchemaRefused(f"a relation {name} is there, of another kind")
+        own = Identifier(schema)  # the schema's own tables, named in full, are the ones read
+        if "deleted_blobs" in kinds and owner.execute(SQL(
+                "SELECT EXISTS (SELECT 1 FROM {}.deleted_blobs)").format(own)).fetchone()[0]:
             raise SchemaRefused("deleted_blobs holds a record, which only the place can finish")
         try:  # a record that cannot be read is never taken as one not kept
             kept = any(kept_by_agent_id(json.loads(doc))
-                       for (doc,) in owner.execute("SELECT doc FROM uploads"))
+                       for (doc,) in owner.execute(SQL("SELECT doc FROM {}.uploads").format(own)))
         except (ValueError, TypeError, AttributeError):
             raise SchemaRefused("an upload record could not be read") from None
         if kept:
             raise SchemaRefused("an agent's file was kept, whose removal needs the place")
-        for name, _ in [*_MARKED_INDEXES, *_PLACE_INDEXES, *reversed(_PLACE_TABLE)]:
-            dropped[name] = "dropped" if _exists(owner, name) else "not there"
+        for name in names:
+            dropped[name] = "dropped" if name in kinds else "not there"
             kind = "TABLE" if name == "deleted_blobs" else "INDEX"
-            owner.execute(SQL(f"DROP {kind} IF EXISTS {{}}").format(Identifier(name)))
+            owner.execute(SQL(f"DROP {kind} IF EXISTS {{}}.{{}}").format(Identifier(schema),
+                                                                       Identifier(name)))
         dropped["doc_path"] = "dropped" if _doc_path(owner, schema) else "not there"
         owner.execute(SQL("DROP FUNCTION IF EXISTS {}.doc_path(text, text[])").format(
             Identifier(schema)))

@@ -93,3 +93,34 @@ def test_the_place_is_added_to_a_large_file_within_the_write_locks_bound(tmp_pat
     assert _place(backend.db) == PLACE
     assert took < sqlite_backend.LOCK_TIMEOUT, f"{took:.1f} s"
 
+
+def test_an_index_of_the_place_held_otherwise_is_made_again_at_the_next_open_and_no_record_lost(
+        tmp_path):
+    backend = SqliteBackend(tmp_path / "egzos.db")
+    records = [{"sha256": c * 64, "purge_after": "2026-12-28T10:00:00Z", "settled": True,
+                "purged": False, "item": "i1", "delete": 7, "actor": "user:alice",
+                "principal": "interactive"} for c in "cab"]
+    for record in records:
+        backend.put_deleted(record)
+    backend.db.executescript(  # as the older statement made it, and an index of another name
+        "DROP INDEX deleted_blobs_due; CREATE INDEX deleted_blobs_due ON deleted_blobs(purge_after)"
+        "\n  WHERE settled = 1 AND purged = 0; CREATE INDEX deleted_blobs_other"
+        " ON deleted_blobs(purged);")
+    other = backend.db.execute("SELECT sql FROM sqlite_master WHERE name = 'deleted_blobs_other'"
+                               ).fetchone()
+    assert backend.deleted_ready() is False
+    backend.db.close()
+    again = SqliteBackend(tmp_path / "egzos.db")
+    assert again.deleted_ready() is True
+    assert again.deleted_due("2026-12-28T10:00:00Z") == sorted(records, key=lambda r: r["sha256"])
+    assert again.db.execute("SELECT sql FROM sqlite_master WHERE name = 'deleted_blobs_other'"
+                            ).fetchone() == other
+
+
+def test_a_table_holding_an_index_name_of_the_place_is_never_dropped_at_open(tmp_path):
+    db = _made_before(tmp_path / "egzos.db")
+    db.executescript("CREATE TABLE uploads_item (x); INSERT INTO uploads_item VALUES (1);")
+    db.close()
+    backend = SqliteBackend(tmp_path / "egzos.db")
+    assert backend.db.execute("SELECT x FROM uploads_item").fetchall() == [(1,)]
+    assert backend.deleted_ready() is False

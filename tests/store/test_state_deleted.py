@@ -58,6 +58,14 @@ def test_a_record_is_due_from_its_purge_after_exactly_once_settled_and_until_pur
     assert [r["sha256"] for r in backend.deleted_unsettled()] == ["0" * 64, "c" * 64]
 
 
+def test_records_due_in_the_same_second_come_back_by_their_address(backend):
+    for sha in ("c" * 64, "a" * 64, "b" * 64):  # written in no order of their own
+        backend.put_deleted(_record(sha, "2026-12-28T10:00:00Z"))
+    backend.put_deleted(_record("f" * 64, "2026-12-28T09:00:00Z"))
+    due = [r["sha256"][0] for r in backend.deleted_due("2026-12-28T10:00:00Z")]
+    assert due == ["f", "a", "b", "c"]
+
+
 def test_a_record_rolls_back_with_its_block(backend):
     with pytest.raises(RuntimeError), backend.atomic():
         backend.put_deleted(_record())

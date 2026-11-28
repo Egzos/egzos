@@ -25,6 +25,7 @@ from egzos._types import (
     UserGrant,
 )
 from egzos.backends.base import (
+    DUE_ORDER,
     PUT_DELETED,
     ChainConflict,
     deleted_row,
@@ -113,12 +114,13 @@ _PLACE = [(f"{k.lower()} {n}", f"CREATE {k} IF NOT EXISTS {n} {on}") for k, n, o
     ("TABLE", "deleted_blobs", "(sha256 TEXT PRIMARY KEY, purge_after TEXT NOT NULL,\n"
      "  settled INTEGER NOT NULL, purged INTEGER NOT NULL, doc TEXT NOT NULL)"),
     ("INDEX", "deleted_blobs_due",
-     "ON deleted_blobs(purge_after)\n  WHERE settled = 1 AND purged = 0"),
+     f"ON deleted_blobs({DUE_ORDER})\n  WHERE settled = 1 AND purged = 0"),
     ("INDEX", "deleted_blobs_unsettled", "ON deleted_blobs(sha256) WHERE settled = 0"),
     ("INDEX", "uploads_item", f"ON uploads({_AT.format('item')})"),
     ("INDEX", "items_sha256", f"ON items({_AT.format('content.sha256')})"),
     ("INDEX", "audit_subject", f"ON audit({_AT.format('subject')}, seq)")]]
-_SCHEMA_DELETED = "".join(f"{statement};\n" for _, statement in _PLACE)
+#: Each object of the place as sqlite_master holds it once made, which `deleted_ready` compares.
+_WRITTEN = {n: statement.replace(" IF NOT EXISTS", "") for n, statement in _PLACE}
 #: An upload record that holds a transfer's mark: its key, which no string value's text can
 #: contain, a JSON writer escaping every quote inside one.
 MARKED = """instr(doc, '"receiving":') > 0"""
@@ -129,7 +131,7 @@ UPLOAD_OF = f"SELECT doc FROM uploads WHERE {_AT.format('item')} IN (?, '?')"
 #: copy's first entry by `audit_subject`: the exact key alone, so the earliest is the index's first
 #: and an entry the index reads as `?` is not found.
 DELETED_DUE = ("SELECT doc FROM deleted_blobs WHERE settled = 1 AND purged = 0"
-               " AND purge_after <= ? ORDER BY purge_after")
+               " AND purge_after <= ? ORDER BY " + DUE_ORDER)
 DELETED_UNSETTLED = "SELECT doc FROM deleted_blobs WHERE settled = 0 ORDER BY sha256"
 COPY_ENTRY = f"SELECT seq, doc FROM audit WHERE {_AT.format('subject')} = ? ORDER BY seq LIMIT 1"
 
@@ -149,7 +151,7 @@ class SqliteBackend:
         self.db.executescript(_SCHEMA)
         # Never a reason an open fails: a store that cannot take them now runs without the place.
         with contextlib.suppress(sqlite3.OperationalError):
-            self.db.executescript(_SCHEMA_DELETED)
+            self._make_place()
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
@@ -310,6 +312,30 @@ class SqliteBackend:
         rows = self._indexed_read(ITEMS_NAMING, sha256)
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
 
+    def _make_place(self) -> None:
+        """The place's objects, each made where missing. Where an index of one of its names holds
+        another statement, as one an older open made, it is dropped and made again, every such
+        index in one transaction under the write lock; nothing else is dropped, no record lost."""
+        if self._stale():
+            self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for name in self._stale():  # read again under the lock: another open may have run
+                self.db.execute(f'DROP INDEX "{name}"')
+            for _, statement in _PLACE:
+                self.db.execute(statement)
+            if self.db.in_transaction:
+                self.db.commit()
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.rollback()
+            raise
+
+    def _stale(self) -> list[str]:
+        """The indexes held under one of the place's index names, with another statement."""
+        return [n for n, sql in self.db.execute("SELECT name, sql FROM sqlite_master"
+                                                " WHERE type = 'index'")
+                if _WRITTEN.get(f"index {n.lower()}", sql) != sql]
+
     def _place(self) -> None:
         if self._indexed is None:
             self.deleted_ready()
@@ -350,8 +376,7 @@ class SqliteBackend:
             found = {f"{t} {n}": sql for t, n, sql in self.db.execute(
                 "SELECT type, name, sql FROM sqlite_master WHERE name LIKE 'deleted_blobs%'"
                 " OR name IN ('uploads_item', 'items_sha256', 'audit_subject')")}
-            missing = next((n for n, statement in _PLACE
-                            if found.get(n) != statement.replace(" IF NOT EXISTS", "")), None)
+            missing = next((n for n, text in _WRITTEN.items() if found.get(n) != text), None)
         except sqlite3.Error:
             missing = "the store could not be read"
         self._indexed = place_ready(missing)
