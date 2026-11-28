@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from dataclasses import fields, replace
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -22,7 +23,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from egzos import binding
-from egzos.api.app import Door, create_app
+from egzos._types import StorageBusy
+from egzos.api.app import Door, _staged, create_app
 from egzos.api.throttle import GLOBAL, PER_TOKEN, RATE, WINDOW_SECONDS, Throttle
 from egzos.binding import DATABASE_URL
 from egzos.container import OWNER, Container
@@ -429,6 +431,39 @@ def test_an_address_wrong_at_check_five_or_six_gets_check_ones_refusal_its_trace
     assert [r.get("receiving") for r in c.backend.list_uploads()] == marks  # its own is cleared
 
 
+@pytest.mark.parametrize("granted", ["at its issue's instant", "in its issue's second",
+                                     "a second later"])
+def test_an_opener_granted_in_its_addresss_own_second_is_the_one_it_named(c, granted, monkeypatch):
+    c.clock.now += 0 if granted.startswith("at") else 0.5  # issued on, or part-way through, T0
+    address = _address(c)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(T0 + (granted == "a second later")))
+    monkeypatch.setattr(c.trust, "named", lambda token_id: replace(c.bot, created_at=stamp))
+    before, r = len(_log(c)), _put(c, address)
+    if granted == "a second later":
+        assert _refused(r)
+        _traced(c, before, 6, address["upload"])
+    else:
+        assert r.status_code == 200
+
+
+def test_a_discarded_upload_and_a_failing_opener_get_check_fives_trace(c, monkeypatch):
+    address = _address(c)
+    c.uploads.discard(c.bot, address["upload"], admin=False)
+    monkeypatch.setattr(c.trust, "named", lambda token_id: replace(c.bot, scopes=[GHOST]))
+    before = len(_log(c))
+    assert _refused(_put(c, address))
+    _traced(c, before, 5, address["upload"])
+
+
+def test_check_six_runs_before_the_admission(c, monkeypatch):
+    other, address = _address(c), _address(c)
+    c.uploads.admit(c.bot, other["upload"])  # the opener's one read is taken
+    monkeypatch.setattr(c.trust, "named", lambda token_id: replace(c.bot, scopes=[GHOST]))
+    before = len(_log(c))
+    assert _refused(_put(c, address))
+    _traced(c, before, 6, address["upload"])
+
+
 def test_an_address_wrong_at_checks_five_and_six_gets_check_fives_trace(c):
     c.auth.revoke(c.bot.id, actor=OWNER, principal="interactive")
     before = len(_log(c))
@@ -453,11 +488,15 @@ class Body:
 PART = {"type": "http.request", "body": b"hel", "more_body": True}
 
 
-async def _sent(c, address: dict, receive) -> tuple[int, bytes]:
-    """The door's answer to an address's PUT whose body `receive` gives: (status, body)."""
-    url, sent = urlsplit(_path(address)), []
+async def _sent(c, address: dict, receive, *, bearer: bool = False) -> tuple[int, bytes]:
+    """The door's answer to an address's PUT whose body `receive` gives, or with `bearer` to its
+    opener's bearer PUT to the same upload: (status, body)."""
+    url, sent = urlsplit(f"/v1/uploads/{address['upload']}" if bearer else _path(address)), []
+    headers = [(b"content-length", b"5")]
+    if bearer:
+        headers.append((b"authorization", f"Bearer {c.bot.secret}".encode()))
     scope = {"type": "http", "method": "PUT", "path": url.path,
-             "query_string": url.query.encode(), "headers": [(b"content-length", b"5")]}
+             "query_string": url.query.encode(), "headers": headers}
 
     async def send(message):
         sent.append(message)
@@ -518,6 +557,25 @@ def test_a_check_six_that_raises_is_a_500_that_clears_its_mark_and_leaves_the_ad
     r = _put(c, address)
     assert (r.status_code, r.content) == (500, b'{"error":"internal"}') and _unmarked(c)
     assert len(_log(c)) == before and not c.trust.spend_address(address)
+
+
+def test_an_address_body_that_ends_short_of_its_declared_length_is_400_length(c):
+    body = Body({"type": "http.request", "body": b"hel"})
+    assert asyncio.run(_sent(c, _address(c), body)) == (400, INVALID)
+    assert _reason(c) == "length" and _unmarked(c)
+
+
+def test_an_upload_discarded_before_its_admission_is_check_fives_refusal(c, monkeypatch):
+    address, held = _address(c), c.trust.remembers
+
+    def then_discarded(token, record, issued):
+        c.uploads.discard(c.bot, record["id"], admin=False)
+        return held(token, record, issued)
+    monkeypatch.setattr(c.trust, "remembers", then_discarded)
+    before = len(_log(c))
+    assert _refused(_put(c, address))
+    fetch = [e for e in _log(c)[before:] if e["event"] == "context.fetch"]
+    assert [e["details"]["check"] for e in fetch] == [5] and _bucket(c) == 1 and _unmarked(c)
 
 
 def test_an_address_whose_client_goes_away_is_400_length_and_its_mark_cleared(c):
@@ -614,6 +672,45 @@ def test_an_address_that_waits_past_the_bounded_wait_answers_busy_and_appends_no
     other.close()
 
 
+def test_a_busy_check_five_appends_nothing_counts_nothing_and_leaves_the_address_spent(
+        c, monkeypatch):
+    address = _address(c)
+
+    def busy(*args, **kw):
+        raise StorageBusy
+    monkeypatch.setattr(c.uploads, "mark", busy)
+    before, r = len(_log(c)), _put(c, address)
+    assert (r.status_code, r.content) == (503, b'{"error":"busy"}')
+    assert len(_log(c)) == before and _bucket(c) == 0 and not c.trust.spend_address(address)
+
+
+def test_an_address_admission_whose_mark_is_another_transfers_is_none_and_leaves_it(c):
+    address = _address(c)
+    marked = c.uploads.mark(c.bot, address["upload"], 5, SHA, c.clock() + 60)
+    c.clock.now += 60  # its mark lapses, and a bearer transfer marks the upload
+    bearer = c.uploads.admit(c.bot, address["upload"])
+    assert c.uploads.admit(c.bot, address["upload"], marked) is None
+    assert c.backend.get_upload(address["upload"])["receiving"]["by"] == bearer.name
+
+
+def test_an_address_admission_whose_own_mark_lapsed_is_none_and_clears_it(c):
+    address = _address(c)
+    marked = c.uploads.mark(c.bot, address["upload"], 5, SHA, c.clock() + 60)
+    c.clock.now += 60
+    assert c.uploads.admit(c.bot, address["upload"], marked) is None
+    assert "receiving" not in c.backend.get_upload(address["upload"])
+
+
+def test_a_last_step_whose_own_mark_lapsed_is_stalled(c):
+    address = _address(c)
+    marked = c.uploads.mark(c.bot, address["upload"], 5, SHA, c.clock() + 60)
+    taken = c.uploads.admit(c.bot, address["upload"], marked)
+    staged = c.uploads.stage(b"hello", taken.record, taken.name)
+    c.clock.now += 60
+    assert c.uploads.commit_bytes(c.bot, address["upload"], staged, taken.name, True) == "stalled"
+    assert _reason(c) == "stalled" and _unmarked(c) and c.blobs._own_names() == []
+
+
 def test_a_last_step_that_finds_the_mark_another_transfers_is_check_fives_refusal(c):
     address = _address(c)
     marked = c.uploads.mark(c.bot, address["upload"], 5, SHA, c.clock() + 60)
@@ -662,3 +759,216 @@ def test_a_terminals_address_is_refused_while_its_person_reads_two_and_names_the
     assert (r.status_code, r.content) == (429, b'{"error":"too_many_transfers"}')
     assert _log(c)[-1]["details"]["terminal"] == "t3" and _reason(c) == "too_many_transfers"
     assert "receiving" not in c.backend.get_upload(opened[third.id]["id"])
+
+
+# -- an upload whose hour passed, and a discard, at the last step ---------------------------------
+@pytest.mark.parametrize("case", ["in its hour", "past its hour", "past it, one more opened"])
+def test_bytes_an_address_delivers_after_its_uploads_hour_count_its_persons_sixteen_again(
+        c, case):
+    root, owner = c.nodes.user_root(), c.owner
+    for n in range(15):  # a person's fifteen staged uploads
+        data = b"held %d" % n
+        record = c.uploads.open(owner, scope=root, name="f", mime="a/b", size=len(data),
+                                sha256=hashlib.sha256(data).hexdigest())
+        assert c.uploads.put(owner, record["id"], data) == "staged"
+    record = c.uploads.open(owner, scope=root, name="a", mime="a/b", size=5, sha256=SHA)
+    c.clock.now += 2690
+    address, calls, opened = c.trust.address(record, owner), [], case.endswith("opened")
+
+    async def receive():
+        calls.append(1)
+        if len(calls) == 2 and case != "in its hour":
+            c.clock.now = T0 + 3610  # its hour has passed with no bytes: it holds no slot
+            if opened:  # so the person may open one more
+                c.uploads.open(owner, scope=root, name="g", mime="a/b", size=1, sha256="0" * 64)
+        return [PART, {"type": "http.request", "body": b"lo"}][len(calls) - 1]
+    before = len(_log(c))
+    answer = asyncio.run(_sent(c, address, receive))
+    assert sum(c.uploads.holds(r) for r in c.backend.list_uploads()) == 16
+    assert [e["event"] for e in _log(c)[before:]] == ["upload.put"]
+    assert _count(c, c.throttle._token(owner.id)) == 0 and _unmarked(c)
+    assert c.blobs._own_names() == [] and c.backend.get_upload(record["id"])["staged"] != opened
+    assert not c.trust.spend_address(address)
+    if opened:
+        assert answer == (429, b'{"error":"too_many_uploads"}')
+        assert _reason(c) == "too_many_uploads" and SHA not in c.blobs._staged_names()
+    else:
+        assert answer[0] == 200 and _reason(c) == "staged"
+
+
+@pytest.mark.parametrize("when", ["its client sends nothing", "its parts still arrive",
+                                  "it stages"])
+@pytest.mark.parametrize("route", ["address", "bearer"])
+def test_a_discard_ends_a_running_transfers_read_which_stages_nothing(c, route, when,
+                                                                      monkeypatch):
+    if when == "its client sends nothing":
+        monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    address, other, calls, during = _address(c), _address(c), [], []
+    bearer = {"Authorization": f"Bearer {c.bot.secret}"}
+
+    def discard():
+        during.append(c.door.delete(f"/v1/uploads/{address['upload']}", headers=bearer))
+        during.append(c.door.put(f"/v1/uploads/{other['upload']}", content=b"hi", headers=bearer))
+        assert not _unmarked(c)  # the read is held until the transfer ends
+
+    async def receive():
+        calls.append(1)
+        if len(calls) == 2 and when == "its parts still arrive":
+            discard()
+        elif len(calls) == 2:
+            await asyncio.Event().wait()
+        return [PART, {"type": "http.request", "body": b"l", "more_body": True}][len(calls) - 1]
+
+    async def staged(*args):
+        discard()
+        return await _staged(*args)
+    body = receive
+    if when == "it stages":
+        monkeypatch.setattr("egzos.api.app._staged", staged)
+        body = Body(PART, {"type": "http.request", "body": b"lo"})
+
+    async def run():
+        task = asyncio.ensure_future(_sent(c, address, body, bearer=route == "bearer"))
+        if when == "its client sends nothing":
+            while len(calls) < 2:
+                await asyncio.sleep(0.01)
+            discard()
+        return await asyncio.wait_for(task, 5)
+    before = len(_log(c))
+    assert asyncio.run(run()) == (404, NOT_FOUND)
+    assert [r.status_code for r in during] == [200, 429]
+    assert during[1].content == b'{"error":"too_many_transfers"}'
+    assert len(calls) <= 2  # no part is read past the discard
+    log = [e for e in _log(c)[before:] if e["details"].get("reason") != "too_many_transfers"]
+    assert [e["event"] for e in log] == ["upload.discard", "context.fetch"]
+    if route == "address":
+        assert log[-1]["details"]["check"] == 5 and _bucket(c) == 1
+    assert _unmarked(c) and not c.uploads.dropped and c.blobs._own_names() == []
+    assert c.blobs._staged_names() == [] and not c.backend.get_upload(address["upload"])["staged"]
+    r = c.door.put(f"/v1/uploads/{other['upload']}", content=b"hello", headers=bearer)
+    assert r.status_code == 200  # the opener's read is free once the transfer has ended
+
+
+def test_an_opener_that_opens_reads_and_discards_in_turn_reads_one_body_at_a_time(c, monkeypatch):
+    monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    bearer = {"Authorization": f"Bearer {c.bot.secret}"}
+
+    async def run():
+        tasks = []
+        for _ in range(4):
+            upload, body = _address(c)["upload"], Body(PART)
+            tasks.append(asyncio.ensure_future(_sent(c, {"upload": upload}, body, bearer=True)))
+            while body.calls < 2:  # admitted, and reading
+                await asyncio.sleep(0.01)
+            assert sum(not t.done() for t in tasks) == 1
+            assert c.door.delete(f"/v1/uploads/{upload}", headers=bearer).status_code == 200
+            await asyncio.wait_for(asyncio.shield(tasks[-1]), 5)
+        return [t.result() for t in tasks]
+    assert asyncio.run(run()) == [(404, NOT_FOUND)] * 4 and _unmarked(c)
+
+
+def test_a_discard_leaves_another_uploads_running_mark(c):
+    upload, other = _address(c)["upload"], _address(c)["upload"]
+    taken = c.uploads.admit(c.bot, other)
+    assert c.uploads.discard(c.bot, upload, admin=False)
+    assert c.backend.get_upload(other)["receiving"]["by"] == taken.name
+    assert not c.uploads.dropped
+
+
+@pytest.mark.parametrize("end", ["a discard", "its cut-off"])
+@pytest.mark.parametrize("route", ["address", "bearer"])
+def test_a_transfer_whose_end_waits_past_the_bounded_wait_is_busy_and_the_closer_clears_its_mark(
+        c, route, end, monkeypatch):
+    monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    if hasattr(c.backend.db, "iterdump"):
+        c.backend.db.execute("PRAGMA busy_timeout = 50")
+    else:
+        c.backend._begin = c.backend._begin.replace("'10s'", "'50ms'")
+    address, other, body = _address(c), _address(c), Body(PART)
+    locker, held = Container(c.home), contextlib.ExitStack()
+    bearer = {"Authorization": f"Bearer {c.bot.secret}"}
+    cut = c.uploads.cut
+
+    def then_held(*args, **kw):
+        held.enter_context(locker.backend.atomic())  # the lock is another's from here on
+        return cut(*args, **kw)
+    monkeypatch.setattr(c.uploads, "cut", then_held)
+
+    async def run():
+        task = asyncio.ensure_future(_sent(c, address, body, bearer=route == "bearer"))
+        while body.calls < 2:
+            await asyncio.sleep(0.01)
+        if end == "a discard":
+            r = c.door.delete(f"/v1/uploads/{address['upload']}", headers=bearer)
+            assert r.status_code == 200
+        else:
+            c.clock.now = c.backend.get_upload(address["upload"])["receiving"]["until"]
+        return await asyncio.wait_for(task, 5)
+    before = len(_log(c))
+    with held:
+        answer = asyncio.run(run())
+    assert answer == (503, b'{"error":"busy"}')
+    assert [e["event"] for e in _log(c)[before:]] == ["upload.discard"] * (end == "a discard")
+    assert not _unmarked(c)  # its clear waited too
+    c.uploads.unmark()  # the closer's step
+    assert _unmarked(c) and not c.uploads.dropped and c.blobs._own_names() == []
+    r = c.door.put(f"/v1/uploads/{other['upload']}", content=b"hello", headers=bearer)
+    assert r.status_code == 200
+    locker.close()
+
+
+def test_a_discards_stop_forgets_a_name_once_its_mark_lapses_or_its_transfer_ends_here(c):
+    upload, late = _address(c)["upload"], _address(c)["upload"]
+    taken = c.uploads.admit(c.bot, upload)  # read by another process: nothing here ends it
+    assert c.uploads.discard(c.bot, upload, admin=False)
+    c.uploads.unmark()
+    assert list(c.uploads.dropped) == [taken.name]
+    c.clock.now = taken.until
+    c.uploads.unmark()  # the closer's step
+    assert not c.uploads.dropped
+    assert c.backend.get_upload(upload)["receiving"]["by"] == taken.name  # lapsed, not cleared
+    lapsing = c.uploads.admit(c.bot, late)
+    c.clock.now = lapsing.until
+    assert c.uploads.discard(c.bot, late, admin=False) and not c.uploads.dropped
+    other = _address(c)["upload"]
+    running = c.uploads.admit(c.bot, other)
+    assert c.uploads.discard(c.bot, other, admin=False)
+    assert list(c.uploads.dropped) == [running.name]
+    assert not c.uploads.cut(c.bot, other, running.name) and not c.uploads.dropped
+
+
+def test_a_discard_with_no_transfer_running_changes_only_discarded(c):
+    upload = _address(c)["upload"]
+    record = c.backend.get_upload(upload)
+    r = c.door.delete(f"/v1/uploads/{upload}", headers={"Authorization": f"Bearer {c.bot.secret}"})
+    assert (r.status_code, c.backend.get_upload(upload)) == (200, {**record, "discarded": True})
+
+
+def test_a_bearer_put_to_anothers_running_upload_is_refused_as_absent(c):
+    address = _address(c)
+    c.uploads.admit(c.bot, address["upload"])  # its opener's transfer runs
+    before = len(_log(c))
+    r = c.door.put(f"/v1/uploads/{address['upload']}", content=b"hello",
+                   headers={"Authorization": f"Bearer {c.owner.secret}"})
+    assert _refused(r) and [e["event"] for e in _log(c)[before:]] == ["context.fetch"]
+
+
+@pytest.mark.parametrize("end", ["delivered", "cut off"])
+def test_a_bearer_put_whose_upload_hour_passes_meanwhile_is_refused_and_probed(c, end,
+                                                                               monkeypatch):
+    monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    upload, calls = _address(c)["upload"], []
+    c.clock.now += 3000
+
+    async def receive():
+        calls.append(1)
+        if len(calls) == 2:
+            c.clock.now += 1000  # its hour passes
+            if end == "cut off":
+                c.clock.now += 1800
+                await asyncio.Event().wait()
+        return [PART, {"type": "http.request", "body": b"lo"}][len(calls) - 1]
+    before = len(_log(c))
+    sent = _sent(c, {"upload": upload}, receive, bearer=True)
+    assert asyncio.run(asyncio.wait_for(sent, 5)) == (404, NOT_FOUND)
+    assert [e["event"] for e in _log(c)[before:]] == ["context.fetch"] and _unmarked(c)

@@ -18,8 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opener's bucket, and while that bucket holds its addresses are refused unspent and untraced.
   Check 4 spends the address. The transfer is then admitted, read and staged as a bearer `PUT`'s
   is, with its answers and `upload.put` entries, attributed to the opener, and cut off 900 seconds
-  after the address's `expires_at`; an upload whose hour passes meanwhile still gets its bytes.
-  No route issues an address yet. A `PUT` that carries the header is answered as before.
+  after the address's `expires_at`; an upload whose hour passes meanwhile still gets its bytes,
+  counted against its person's 16 again where it held no slot before them. A discard ends a
+  running transfer's read within a second where it reaches the door reading it, and at its last
+  step or its cut-off where it reaches another, the read held until then; that transfer is
+  refused as check 5 refuses, and where that step finds the store busy, answers busy and has its
+  mark cleared at a later step. An opener granted in its address's own second is the one it
+  named. No route issues an address yet. A `PUT` that carries the header is answered as before.
 - **The schema step for the place for deleted bytes** (`storage.md` §3.7, §4, v0.7 §AN; #405):
   `upgrade_schema` gives a postgres schema made before it the place's objects, as the owner from
   outside the container, each part under the container's write lock, saying what it made and how
