@@ -50,6 +50,45 @@ def test_promote_moves_bytes_the_way_the_service_can(root, make, by):
     assert blobs.get(SHA) == DATA
 
 
+@pytest.mark.parametrize(("make", "by"), [
+    (lambda root: opendal.Operator("memory"), "read+write+delete"),
+    (fs_operator, "copy+rename+delete"),
+    (lambda root: _without(fs_operator(root), "rename"), "copy+delete"),
+    (lambda root: _without(fs_operator(root), "copy"), "read+write+delete"),
+])
+def test_set_aside_copies_promoted_bytes_whole_the_way_the_service_can(root, make, by):
+    """storage.md §4: the place's copy takes `promote`'s way; nothing promoted is `False`."""
+    blobs = ObjectBlobStore(make(root))
+    assert blobs.promotes_by == by
+    assert blobs.set_aside(SHA) is False and blobs._deleted_names() == []
+    blobs.put(DATA)
+    assert blobs.set_aside(SHA) is True and blobs.op.read(f"deleted/{SHA}") == DATA
+    assert blobs.get(SHA) == DATA and blobs._own_names() == []
+
+
+class _GoneBeforeCopy:
+    """An operator whose source is deleted the moment a copy of it starts."""
+
+    def __init__(self, op: opendal.Operator) -> None:
+        self.op = op
+
+    def __getattr__(self, name: str):
+        return getattr(self.op, name)
+
+    def copy(self, src: str, dst: str) -> None:
+        self.op.delete(src)
+        self.op.copy(src, dst)
+
+
+@pytest.mark.parametrize("by", ["copy+rename+delete", "copy+delete"])
+def test_set_aside_of_bytes_gone_before_the_copy_is_false(root, by):
+    blobs = ObjectBlobStore(fs_operator(root))
+    blobs.put(DATA)
+    blobs.promotes_by = by
+    blobs.op = _GoneBeforeCopy(blobs.op)
+    assert blobs.set_aside(SHA) is False and blobs._deleted_names() == []
+
+
 @pytest.mark.parametrize("off", [None, "rename"])
 def test_on_a_directory_promote_copies_whether_or_not_the_service_renames(root, off):
     """storage.md §3.6: never a rename, so a block that rolls back keeps the staged file."""

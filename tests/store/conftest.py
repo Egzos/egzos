@@ -118,13 +118,13 @@ if kind == "fs":
 else:
     store = ObjectBlobStore(fs_operator(where / "objects"))
     store.op = Killing(store.op)
-getattr(store, write)(BlobStore.digest(data) if write == "promote" else data)
+getattr(store, write)(BlobStore.digest(data) if write in ("promote", "set_aside") else data)
 """
 
 
 def _killed(kind: str) -> Callable[[Path, str, bytes], int | None]:
     def run(where: Path, write: str, data: bytes) -> int | None:
-        if kind != "fs" and write != "promote":
+        if kind != "fs" and write not in ("promote", "set_aside"):
             return None  # OpenDAL's temporary write and its rename have no seam between them
         done = subprocess.run([sys.executable, "-c", _KILLED, str(where), write, kind],
                               input=data, check=False)

@@ -120,6 +120,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused during a running transfer, and a stalled transfer cut off, now leave their own trace
   (`receiving`, `stalled`). Not running until the code lands.
 
+- **The blob stores keep the place for deleted bytes** (`storage.md` §4, v0.7 §AN; #405): the
+  home's blob directory and an object store keep `deleted/<hash>` beside `sha256/` and `staging/`,
+  can copy promoted bytes there whole and delete them from there alone; `get` and `exists` never
+  read it. Nothing moves bytes there yet. Answers and entries are unchanged.
+
 ### Changed
 
 - **A blob lands whole and is served only as its address says** (`storage.md` §3.6, §4; #405): the

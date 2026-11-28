@@ -483,11 +483,14 @@ promote(sha)   -> bool          # staging -> promoted: a person's or a kept agen
 get(sha)       -> bytes | None
 exists(sha)    -> bool
 discard(sha)   -> bool          # deletes staged bytes only; True if there were any
+set_aside(sha) -> bool          # sha256/<h> copied whole to deleted/<h>; False where none there
+purge(sha)     -> bool          # deletes deleted/<h> only; True if there was a copy
 ```
 
 Two prefixes under the blob root: `sha256/<hash>` for promoted bytes and `staging/<hash>` for staged
 bytes. `put` is idempotent — an identical write of existing content is a no-op returning the same
-address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; not running). Under
+address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; running for the
+location, which both stores keep, and not running for the move, which nothing calls yet). Under
 `staging/` a transfer's copy sits under a name of its own, a ULID, which no address takes
 (`stage_as`), until `settle` moves it to its address whole, by a rename where the store has one, or
 drops it where bytes are staged there already. **a1p** (v0.7 §AL); running on `rest.md` §4.4 item 2.
@@ -580,7 +583,9 @@ open-time sweep (§3.6) is no purge**: it finishes the deletes committed acts al
 `promote`'s staged copy or a `discard`'s bytes that a crash left between COMMIT and delete. It
 lists `staging/` through the store's own internal listing, which is no `BlobStore` method and no
 reader's (§5), and deletes, under the lock, only addresses that no live upload or staged item
-holds. **a1p** (#341); not running (#342). An owner
+holds. **a1p** (#341); running: both stores hand a staged delete to `defer`, which a container
+runs after the COMMIT with its re-check, and every open runs the sweep, on every blob store
+(`test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds`). An owner
 purge act for promoted bytes is `[v1.1]`: the record defers it to the v1.1 boundary. The one
 exception to [0.3 · 44] is an agent's kept file that no person promoted, whose bytes go to the
 place for deleted bytes (below; v0.7 §AN).
@@ -602,7 +607,8 @@ store's `promote` keeps its name).
 - **It is a location, not a status**, as staging is: `deleted/<hash>` under the blob root. `get` and
   `exists` never address it, and no route, tool, grant, address or command line verb reads, lists or
   serves it; the act that brings a removed file back (below) is the one exception to come, and a
-  later change specifies it.
+  later change specifies it. **running** for the location, which both stores keep, and for `get`
+  and `exists`, which address only `sha256/` on both (`test_deleted_blobs.py`).
 - **Which bytes.** The bytes of an artifact item go there in the act that tombstones it (`rest.md`
   §4) where (a) it was kept from an upload an agent's `Token` opened, the upload's record saying so
   (§4 above), or it is a copy an agent made (its own `provenance` naming the agent) whose chain of
@@ -667,7 +673,8 @@ store's `promote` keeps its name).
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.
 
-The `BlobStore` methods for the move and the purge enter with this code, and so do the record's, on
+The `BlobStore` methods for the move and the purge enter with this code (`set_aside`, `purge`,
+§4's block; **running** on both stores, which nothing calls yet), and so do the record's, on
 the `ContainerState` substrate and never delegated (F3), as §3.4's are, with a lookup of every item
 that names an address, tombstoned ones included, answered from an index on every backend, never a
 scan; a delegated `ItemStore` that cannot answer it does not conform (§2).
