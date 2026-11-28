@@ -169,7 +169,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value and none of those characters reaches a reader raw. The zero-width non-joiner and joiner
   (U+200C, U+200D) keep their characters, as Persian, Indic scripts and emoji sequences need them;
   printable text, accents, CJK and emoji included, keeps its characters. A call to a tool the door
-  does not have is answered `Unknown tool`, without the name it was sent.
+  does not have is answered `Unknown tool`, without the name it was sent. Every other message the
+  door sends over stdio and `/mcp` (an echoed id, a protocol error and its data) escapes the same
+  characters, `prompts/get`, `resources/read` and a method the door does not have are answered
+  `Unknown prompt`, `Unknown resource` and `Method not found` without the name, uri or method, and
+  the door's log lines show those characters as escapes.
 
 ## [0.2.0] — the door opens, and the package becomes egzoscore (2026-11-15)
 

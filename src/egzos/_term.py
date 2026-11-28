@@ -36,7 +36,9 @@ _JSON_UNSAFE = re.compile(
 
 def _escape(match: re.Match[str]) -> str:
     code = ord(match.group(0))
-    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+    if code < 0x100:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
 
 
 def _json_escape(match: re.Match[str]) -> str:
@@ -59,8 +61,23 @@ def json_text(value: object, **options: object) -> str:
     written as its escape, as the REST door's JSON writes it: the text always encodes as UTF-8 and
     no such character reaches a reader raw. Outside a string the text is ASCII, so each sits inside
     a JSON string, where the escape is valid and reads back to the same value."""
-    dumped = json.dumps(value, ensure_ascii=False, **options)  # type: ignore[arg-type]
-    return _JSON_UNSAFE.sub(_json_escape, dumped)
+    return json_escaped(json.dumps(value, ensure_ascii=False, **options))  # type: ignore[arg-type]
+
+
+def json_escaped(text: str) -> str:
+    """JSON `text`, already written, with the characters `json_text` escapes written as their
+    escapes. Outside its strings, JSON as `json.dumps` and the MCP SDK write it holds only printable
+    ASCII, space and newline, so this changes only what sits inside strings, and the text parses to
+    exactly the same value. Text it returns holds none of
+    those characters, so a second pass returns it unchanged."""
+    return _JSON_UNSAFE.sub(_json_escape, text)
+
+
+def inert(text: str) -> str:
+    """`text` for a log line read in a terminal: every character `json_text` escapes is shown as
+    its escape, as `safe` shows one, so text a caller sent cannot act on the terminal or hide in
+    the line. Newline and tab stay: a traceback has lines."""
+    return _JSON_UNSAFE.sub(_escape, text)
 
 
 def replaced(text: str) -> str:
