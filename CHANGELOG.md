@@ -24,7 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step or its cut-off where it reaches another, the read held until then; that transfer is
   refused as check 5 refuses, and where that step finds the store busy, answers busy and has its
   mark cleared at a later step. An opener granted in its address's own second is the one it
-  named. No route issues an address yet. A `PUT` that carries the header is answered as before.
+  named. A `PUT` that carries the header is answered as before. `POST /v1/uploads` now answers
+  `put_url`, on the container's public origin and never a forwarded header's, and
+  `put_expires_at`, 900 seconds on; where the key signs nothing the upload still opens, with
+  neither. `POST /v1/uploads/{id}/address`, with no body and no query, hands its opener a fresh
+  address, appending nothing, while the upload is its own, live with 900 seconds left, its bytes
+  not arrived, and `remember` is still held on its scope; any other case is §3's one refusal and
+  §4's probe. An earlier address stays good.
 - **The schema step for the place for deleted bytes** (`storage.md` §3.7, §4, v0.7 §AN; #405):
   `upgrade_schema` gives a postgres schema made before it the place's objects, as the owner from
   outside the container, each part under the container's write lock, saying what it made and how

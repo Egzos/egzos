@@ -75,7 +75,7 @@ from egzos.store.blobs import ADDRESS_QUERY, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
-from egzos.store.uploads import Admission, Staged, TooManyUploads, Uploads, valid_open
+from egzos.store.uploads import Admission, Staged, TooManyUploads, Uploads, issue, valid_open
 from egzos.store.uploads import person_of as opener_of
 from egzos.trust import HumanOnly, TrustError
 
@@ -645,7 +645,28 @@ def create_app(
                                     size=body["size"], sha256=body["sha256"])
         except TooManyUploads:
             return _json(429, {"error": "too_many_uploads"})
-        return _json(200, {"upload": record["id"], "expires_at": record["expires_at"]})
+        answer = {"upload": record["id"], "expires_at": record["expires_at"]}
+        try:
+            answer |= issue(c, token, record, public()) or {}
+        except StorageBusy:
+            pass  # the upload is open; its address is asked for at the route below
+        return _json(200, answer)
+
+    @app.post("/v1/uploads/{upload_id}/address")
+    async def fresh_address(request: Request, upload_id: str):
+        """§4.4 item 2a: a fresh address for the caller's own upload, appending nothing. No body
+        and no query; `remember` first, before a byte is read. Every case where none is given is
+        §3's one refusal with the same probe, whichever it was."""
+        token: Token = request.state.token
+        _only(request.query_params, set())
+        issued = None
+        if token.has("remember"):
+            await _bounded(request, 0)
+            issued = issue(c, token, c.backend.get_upload(upload_id), public())
+        if issued is None:
+            d.probe(token, upload_id)
+            return refusal()
+        return _json(200, {"upload": upload_id, **issued})
 
     @app.put("/v1/uploads/{upload_id}")
     async def upload_bytes(request: Request, upload_id: str):

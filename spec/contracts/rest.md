@@ -292,7 +292,7 @@ spec's job).
 | `GET /v1/scopes?under=` | the child nodes of a node the token covers | `fetch` | `egzos ls`, `egzos_places` | `context.fetch` |
 | `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | `item.add`; `blob.put` where an artifact is promoted |
 | `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | none |
-| `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; not running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, not running) | none; `context.fetch` on a refusal |
+| `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, not running) | none; `context.fetch` on a refusal |
 | `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, not running) | `upload.discard` |
 | `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
@@ -410,8 +410,8 @@ the row does not name is `400` (§3).
 | `GET /v1/inbox` | — | `{"items": [<entry>]}` |
 | `GET /v1/scopes` | — | `{"nodes": [<node>]}` |
 | `POST /v1/items` | `{"body", "kind"?, "scope"?, "key"?, "tags"?}`, or `{"kind": "artifact", "upload", "scope"?, "key"?, "tags"?}` (§4.4) | `{"item": <item>}` |
-| `POST /v1/uploads` | `{"scope", "name", "mime", "size", "sha256"}` | `{"upload": <id>, "expires_at"}`, and `"put_url"`, `"put_expires_at"` (§4.4 item 2a; not running) |
-| `POST /v1/uploads/{id}/address` | — | `{"upload": <id>, "put_url", "put_expires_at"}` (§4.4 item 2a; not running) |
+| `POST /v1/uploads` | `{"scope", "name", "mime", "size", "sha256"}` | `{"upload": <id>, "expires_at"}`, and `"put_url"`, `"put_expires_at"` (§4.4 item 2a; running) |
+| `POST /v1/uploads/{id}/address` | — | `{"upload": <id>, "put_url", "put_expires_at"}` (§4.4 item 2a; running) |
 | `PUT /v1/uploads/{id}` | the raw bytes | `{"upload": <id>, "sha256"}` |
 | `DELETE /v1/uploads/{id}` | — | `{"result": "discarded"}` |
 | `POST /v1/items/{id}/move` | `{"to", "confirm"?}` | `{"result": "moved", "item": <item>}`, `{"result": "confirm", …}` (§4.2) or `{"result": "pending", "proposal": <id>}` |
@@ -1123,7 +1123,7 @@ storage (v0.7 §S).
    The 16 still count the staged items agents wrote before item 3's keep ran. A container behind an
    edge that caps a request's body sets `blobs.upload_max_bytes` at or below that cap.
    **The answer also carries the bytes' address**: `{"upload", "expires_at", "put_url",
-   "put_expires_at"}`, item 2a's (**a1p**, not running).
+   "put_expires_at"}`, item 2a's (**a1p**; running).
 2. **Bytes.** `PUT /v1/uploads/{id}` with the raw bytes. The id is bound to the principal that opened
    it and expires after one hour; the container reads at most `size` bytes, checks length and sha256, and
    **stages** them (`BlobStore.stage`) — never `put`, so staging never answers whether the content
@@ -1161,8 +1161,9 @@ storage (v0.7 §S).
    under it, whether or not the process that set it still runs. A limit the door sets on every
    body at once is applied only after these, and admits more than one person's reads, so no one
    opener or person fills it.
-2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its redemption with no bearer, its checks,
-   the transfer and what follows them; not running: its issue).
+2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its issue at item 1's open and at
+   `POST /v1/uploads/{id}/address`, its redemption with no bearer, its checks, the transfer and
+   what follows them; not running: its issue by the tools, §4.7).
    `put_url` is the URL `<public
    origin>/v1/uploads/<id>?opener=<Token.id>&size=<n>&sha256=<hex>&expires_at=<UTC
    ISO-8601>&sig=<sig>`, to which the caller sends a `PUT`, each value percent-encoded, the origin
@@ -1174,11 +1175,12 @@ storage (v0.7 §S).
    in that one form, so one descriptor has one signed message and no signer reads `size` as a
    number. The
    `use` field is in no `BlobGrant`, so no grant's `sig` verifies as an address and no address's
-   as a grant (running in Trust's signing and verification and at `PUT /v1/uploads/{id}`; no
-   route issues an address yet).
+   as a grant (running in Trust's signing and verification, at `PUT /v1/uploads/{id}`, and at
+   the two routes that issue one).
    Where the container names no `identity.origin` and the request came over stdio, or
-   §6's key signs nothing, no address is given: an open answers as §4.7 says for that case, and
-   `POST /v1/uploads/{id}/address` is §3's refusal.
+   §6's key signs nothing, no address is given: `egzos_upload_open` answers as §4.7 says for that
+   case; `POST /v1/uploads` opens the upload and answers without `put_url` and `put_expires_at`,
+   as §6 says (running); and `POST /v1/uploads/{id}/address` is §3's refusal (running).
    - **It is bound** to the upload, to its opener (the `Token.id` that opened it), to the declared
      `size` and `sha256`, and to one use. It lives 900 seconds from its issue, a fixed contract
      value. None is issued for an upload with less than that left.
@@ -1278,8 +1280,9 @@ storage (v0.7 §S).
      `sig`'s sha256 and its `expires_at`, and the door writes neither the address nor its query to
      any log. `put_url` is carried only by the answers that hand it out (item 1's open, the
      address route and the tools that mirror them): no error body, no probe's `ref` and no orphan
-     row of `GET /v1/pending` carries it (**a1p**; running for the address route's refusals and
-     the door's logs; not running for the answers that hand it out, as none is issued yet).
+     row of `GET /v1/pending` carries it (**a1p**; running for the address route's refusals, the
+     door's logs, and item 1's open and the address route, which hand it out; not running for the
+     tools, which issue none yet).
 3. **Item.** `POST /v1/items` with `{"kind": "artifact", "upload": <id>, "scope"?, "key"?, "tags"?}`
    writes the item, `unverified` like every write. The id must be the caller's own, staged, and not yet
    itemised; `scope`, when given, must equal the upload's; otherwise §3's refusal. Bytes and item are two

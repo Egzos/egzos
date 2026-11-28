@@ -24,7 +24,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Iterator
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from egzos._ids import ulid, ulid_ms
 from egzos._types import UploadRecord
@@ -32,10 +32,13 @@ from egzos.backends.base import Backend
 from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
-from egzos.store.blobs import BlobStore
+from egzos.store.blobs import BlobStore, put_url
 from egzos.store.deleted import deletable, move, settle
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
+
+if TYPE_CHECKING:
+    from egzos.container import Container
 
 #: §4.4 item 2: an upload's id is live for an hour after it is opened.
 UPLOAD_TTL_SECONDS = 3600
@@ -117,6 +120,22 @@ def valid_open(name: Any, mime: Any, size: Any, sha256: Any, *, limit: int) -> b
         and isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= limit
         and isinstance(sha256, str) and _DIGEST.fullmatch(sha256) is not None
     )
+
+
+def issue(c: Container, token: Token, record: UploadRecord | None, origin: str | None
+          ) -> dict[str, str] | None:
+    """§4.4 item 2a: a fresh address for the bytes of `record`, as `put_url` on `origin`, the
+    container's public origin, and `put_expires_at`; None where none is given: no record, no
+    origin (stdio, where the container names none), or Trust gives none (not the caller's own,
+    not live with 900 seconds left, its bytes arrived, `remember` lost on its scope, or a key that
+    signs nothing). The open's answer and `POST /v1/uploads/{id}/address` both ask here, and only
+    for the caller's own answer. It keeps no state and logs nothing."""
+    if record is None or not origin or not Uploads.opened(token, record):
+        return None
+    address = c.trust.address(record, token)
+    if address is None:
+        return None
+    return {"put_url": put_url(origin, address), "put_expires_at": address["expires_at"]}
 
 
 class Uploads:
