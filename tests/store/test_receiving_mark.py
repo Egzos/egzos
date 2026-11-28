@@ -440,6 +440,44 @@ def test_a_door_that_stops_while_a_body_stages_frees_its_read_first(home, monkey
     assert _marks(c) == [] and c.blobs._own_names() == []
 
 
+def test_a_put_while_the_ending_doors_workers_shut_down_is_staged_on_the_next_runs(
+        home, monkeypatch):
+    c, made, go = home(), [], threading.Event()
+    pool = door.ThreadPoolExecutor
+    monkeypatch.setattr(door, "ThreadPoolExecutor", lambda n, **k: made.append(p := pool(n, **k))
+                        or p)
+    app, uid = create_app(c), c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
+
+    async def shutting(ended: ThreadPoolExecutor) -> None:
+        while True:  # until the ending workers take no more
+            try:
+                ended.submit(int)
+            except RuntimeError:
+                return
+            await asyncio.sleep(0.01)
+
+    async def run():
+        told, said = asyncio.Queue(), asyncio.Queue()
+        await told.put({"type": "lifespan.startup"})
+        life = asyncio.ensure_future(app({"type": "lifespan", "asgi": {"version": "3.0"}},
+                                         told.get, said.put))
+        assert (await said.get())["type"] == "lifespan.startup.complete"
+        made[0].submit(go.wait, 5)  # the ending workers wait on this before they are shut
+        await told.put({"type": "lifespan.shutdown"})
+        await asyncio.wait_for(shutting(made[0]), 5)
+        answer = await asyncio.wait_for(_put(c, uid, f"Bearer {c.owner.secret}", Body(
+            {"type": "http.request", "body": DATA}), app), 5)
+        go.set()
+        assert (await asyncio.wait_for(said.get(), 10))["type"] == "lifespan.shutdown.complete"
+        await life
+        return answer
+    try:
+        assert asyncio.run(run())[0] == 200
+    finally:
+        go.set()
+    assert _marks(c) == [] and len(made) == 2
+
+
 def test_a_put_to_an_upload_that_is_not_the_callers_reads_no_byte_of_its_body(home):
     bearers, body = _signed(c := home()), Body()
     assert asyncio.run(asyncio.wait_for(_put(c, ulid(), bearers[0], body), 5)) == (

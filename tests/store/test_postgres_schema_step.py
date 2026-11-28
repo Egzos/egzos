@@ -1,8 +1,9 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
-"""The schema step for the place for deleted bytes (storage.md §3.7, §4, v0.7 §AN): `upgrade_schema`
-gives a schema made before it the same objects a new one gets, run as the owner from outside the
-container, and `downgrade_schema` takes them away while nothing needs them. Each test starts from
+"""The schema step for the place for deleted bytes (storage.md §3.7, §4, v0.7 §AN) and the index the
+read limits use (§3.4): `upgrade_schema` gives a schema made before them the same objects a new one
+gets, run as the owner from outside the container, and `downgrade_schema` takes them away while
+nothing needs them. Each test starts from
 the schema as of 72900f3 (`tests/fixtures/`). It reaches past the harness to the owner's connection,
 so `test_backend_agnostic.py` exempts it. Skipped unless `EGZOS_TEST_POSTGRES` names a database."""
 
@@ -30,6 +31,7 @@ from egzos.backends.postgres import SchemaRefused, downgrade_schema, upgrade_sch
 OLD = (Path(__file__).parents[1] / "fixtures" / "postgres_schema_72900f3.sql").read_text()
 PLACE = ["doc_path", "deleted_blobs", "deleted_blobs_due", "deleted_blobs_unsettled",
          "uploads_item", "items_sha256", "audit_subject"]
+STEP = [*PLACE, "uploads_marked"]  # the place's objects, then the read limits' index
 ODD = {"nul": "a\u0000b", "nan": float("nan"), "surrogate": "\ud800"}
 
 
@@ -100,8 +102,8 @@ def _upload(uid, principal, promoted):
 
 def test_a_new_schema_and_an_old_one_upgraded_hold_the_same_catalog(where):
     fresh = _catalog(where.owner, where.schema)
-    assert set(PLACE) <= {r[0] for r in fresh[0] + fresh[1]}
-    assert _step(_remake(where))["objects"] == dict.fromkeys(PLACE, "created")
+    assert set(STEP) <= {r[0] for r in fresh[0] + fresh[1]}
+    assert _step(_remake(where))["objects"] == dict.fromkeys(STEP, "created")
     assert _catalog(where.owner, where.schema) == fresh
 
 
@@ -130,9 +132,10 @@ def test_counted_then_run_twice_the_step_changes_nothing_the_second_time(old, ma
     first = _step(old)
     before = _catalog(old.owner, old.schema)
     second = _step(old)
-    assert second["objects"] == dict.fromkeys(PLACE, "already there")
+    assert second["objects"] == dict.fromkeys(STEP, "already there")
     assert list(first["held_ms"]) == list(second["held_ms"]) == [
-        "doc_path and deleted_blobs", "uploads_item", "items_sha256", "audit_subject"]
+        "doc_path and deleted_blobs", "uploads_item", "items_sha256", "audit_subject",
+        "uploads_marked"]
     assert _catalog(old.owner, old.schema) == before
 
 
@@ -211,10 +214,10 @@ def test_the_undo_takes_every_object_away_and_the_container_writes_on(old, make_
     backend = make_backend()
     backend.put_upload(_upload("p", principal_id(None, "s"), True))  # a person's, kept
     backend.put_upload(_upload("a", principal_id("c", "s"), False))  # an agent's, waiting
-    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(PLACE, "dropped")
+    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(STEP, "dropped")
     assert _catalog(old.owner, old.schema) == before
     _writes(backend, "after")
-    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(PLACE, "not there")
+    assert downgrade_schema(old.owner, old.schema) == dict.fromkeys(STEP, "not there")
 
 
 @pytest.mark.parametrize("held", ["a record", "an agent's kept file", "one escaped", "not JSON",
@@ -235,3 +238,66 @@ def test_the_undo_is_refused_once_the_place_holds_a_record_or_an_agents_file_was
     with pytest.raises(SchemaRefused, match=said):
         downgrade_schema(old.owner, old.schema)
     assert _catalog(old.owner, old.schema) == before
+
+
+def test_a_schema_stepped_before_the_read_limits_index_gains_it_alone_when_stepped_again(where):
+    fresh = _catalog(where.owner, where.schema)
+    _step(_remake(where))
+    where.owner.execute("DROP INDEX uploads_marked")  # as a step made before the index left it
+    assert _step(where)["objects"] == {**dict.fromkeys(PLACE, "already there"),
+                                       "uploads_marked": "created"}
+    assert _catalog(where.owner, where.schema) == fresh
+
+
+@pytest.mark.parametrize("other", ["CREATE INDEX uploads_marked ON uploads (id)",
+                                   "CREATE TABLE uploads_marked (id text)"])
+def test_a_relation_holding_the_read_limits_index_name_otherwise_refuses_its_part(old, other):
+    def relations() -> dict[str, tuple]:
+        return {row[0]: row for row in _catalog(old.owner, old.schema)[0]}
+
+    old.owner.execute(other)
+    found = relations()["uploads_marked"]
+    with pytest.raises(SchemaRefused, match="uploads_marked"):
+        _step(old)
+    after = relations()
+    assert after["uploads_marked"] == found  # left as it was found; the place's parts are kept
+    assert set(PLACE) - {"doc_path"} <= set(after)
+    old.owner.execute(" ".join(other.replace("CREATE", "DROP").split()[:3]))
+    assert _step(old)["objects"] == {**dict.fromkeys(PLACE, "already there"),
+                                     "uploads_marked": "created"}
+
+
+def test_the_place_reads_ready_the_same_with_or_without_the_read_limits_index(old, make_backend):
+    old.owner.execute(postgres._MARKED_INDEXES[0][1])
+    assert make_backend().deleted_ready() is False  # the index alone is not the place
+    _step(old)
+    assert make_backend().deleted_ready() is True
+    old.owner.execute("DROP INDEX uploads_marked")
+    assert make_backend().deleted_ready() is True
+
+
+def test_the_marked_records_are_listed_by_the_read_limits_index_once_the_step_has_run(
+        old, make_backend, monkeypatch):
+    backend, sent = make_backend(), []
+    old.owner.execute("INSERT INTO uploads (id, principal, doc) SELECT 'b' || g, 't',"
+                      " '{\"id\": \"b' || g || '\"}' FROM generate_series(1, 20000) AS g")
+    for uid in ("m1", "m2", "m3"):  # through the writer, so the predicate meets its own text
+        backend.put_upload({**_upload(uid, "t1", False), "receiving": {"name": uid, "at": 0}})
+    backend.put_upload({**_upload("u", "t1", False), "name": '"receiving": in a name'})
+    old.owner.execute("ANALYZE uploads")
+    every = backend._all
+    monkeypatch.setattr(backend, "_all", lambda q, a=(): sent.append((q, a)) or every(q, a))
+
+    def listed() -> tuple[list[str], str]:
+        ids = [r["id"] for r in backend.list_uploads(receiving=True)]
+        plan = backend.db.execute("EXPLAIN " + sent[-1][0], sent[-1][1]).fetchall()
+        return ids, "\n".join(line for (line,) in plan)
+
+    without, plan = listed()
+    assert without == ["m1", "m2", "m3"] and "uploads_marked" not in plan
+    _step(old)
+    with_index, plan = listed()
+    assert with_index == without and "uploads_marked" in plan
+    old.owner.execute("DROP INDEX uploads_marked")
+    again, plan = listed()
+    assert again == without and "uploads_marked" not in plan
