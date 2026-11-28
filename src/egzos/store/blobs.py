@@ -15,10 +15,12 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from egzos._ids import ulid
 from egzos._types import BlobGrant, UploadAddress
 
 
@@ -38,14 +40,33 @@ class BlobStore:
     def put(self, data: bytes) -> str:
         sha = self.digest(data)
         path = self.root / "sha256" / sha
-        if not path.exists():  # dedup by construction
-            path.write_bytes(data)
+        # Dedup by construction; a file of another size at the address is no copy of these bytes.
+        if not path.exists() or path.stat().st_size != len(data):
+            self._whole(path, lambda tmp: tmp.write_bytes(data))
         return sha
 
     def stage(self, data: bytes) -> str:
         sha = self.digest(data)
-        (self.root / "staging" / sha).write_bytes(data)
+        self._whole(self.root / "staging" / sha, lambda tmp: tmp.write_bytes(data))
         return sha
+
+    def _whole(self, dst: Path, write: Callable[[Path], object]) -> None:
+        """Write to a name of the write's own in staging, then rename it to `dst`, on the blob
+        root's one filesystem: no reader, `promote` or `settle` meets a part-written file at an
+        address, and bytes already there stay whole until the rename replaces them (storage.md
+        §4). The copy reaches the disk before the rename, and the rename before the act goes on,
+        so a power loss too leaves the address as it was or whole. A copy a crash leaves has a
+        transfer's own name's form, which the open-time sweep deletes once it is an upload's hour
+        old."""
+        tmp = self.root / "staging" / ulid()
+        try:
+            write(tmp)
+            _sync(tmp)
+            os.replace(tmp, dst)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        _sync(dst.parent)
 
     def stage_as(self, name: str, data: bytes | bytearray) -> None:
         """Write `data` to `staging/<name>`, a transfer's own name that no address takes, before
@@ -74,8 +95,8 @@ class BlobStore:
         src = self.root / "staging" / sha
         if not src.exists():
             return False
-        # A copy, never a rename: a block that rolls back keeps the staged one (storage.md §3.6).
-        (self.root / "sha256" / sha).write_bytes(src.read_bytes())
+        # A copy, never a rename of the staged file: a block that rolls back keeps it (§3.6).
+        self._whole(self.root / "sha256" / sha, lambda tmp: shutil.copyfile(src, tmp))
         self.defer(sha)
         return True
 
@@ -83,7 +104,10 @@ class BlobStore:
         if not _is_digest(sha):
             return None  # never a path built from a value that is not a digest
         path = self.root / "sha256" / sha
-        return path.read_bytes() if path.exists() else None
+        if not path.exists():
+            return None
+        data = path.read_bytes()
+        return data if self.digest(data) == sha else None  # lost, never substituted (§4)
 
     def exists(self, sha: str) -> bool:
         if not _is_digest(sha):
@@ -147,6 +171,15 @@ def put_url(origin: str, address: UploadAddress) -> str:
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def _sync(path: Path) -> None:
+    """Flush a file's bytes, or a directory's names, to the disk."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _is_digest(sha: object) -> bool:

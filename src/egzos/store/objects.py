@@ -8,10 +8,12 @@ importing this module does not.
 
 What each method relies on is read from `capability()`, never assumed:
 - `promote` copies where the service can (an S3-style store: one server-side copy, whole or not
-  at all), else reads and writes (memory, a test fake, cannot), and never renames, so a block that
-  rolls back keeps the staged copy. Its delete, as `discard`'s, waits for the act's COMMIT
-  (`defer`, §3.6); a crash before it leaves a staged copy a retried `promote` or the next open's
-  sweep removes (§4).
+  at all), else reads and writes (memory, a test fake, cannot), and never renames the staged copy,
+  so a block that rolls back keeps it. A service that renames as well, a directory, copies to a
+  name of its own in staging, of a transfer's own name's form, and renames that into place, as
+  its copy is written in place.
+  Its delete, as `discard`'s, waits for the act's COMMIT (`defer`, §3.6); a crash before it leaves
+  a staged copy a retried `promote` or the next open's sweep removes (§4).
 - `settle` moves a transfer's copy (`stage_as`) to its address whole: a rename where the service
   has one, else a server-side copy and a delete, else a read, a write and a delete.
 - A blob is written as whole bytes in one `write`, never through `open(..., "wb")`, whose exit
@@ -33,6 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from egzos._ids import ulid
 from egzos.store.blobs import (
     GRANT_QUERY,
     BlobStore,
@@ -80,8 +83,9 @@ class ObjectBlobStore:
         self._taken = opendal.exceptions.ConditionNotMatch
         can = op.capability()
         self.create_only = bool(can.write_with_if_not_exists)
-        self.promotes_by = "copy+delete" if can.copy else "read+write+delete"
-        self.settles_by = "rename" if can.rename else self.promotes_by
+        moves = "copy+delete" if can.copy else "read+write+delete"
+        self.promotes_by = "copy+rename+delete" if can.copy and can.rename else moves
+        self.settles_by = "rename" if can.rename else moves
         self.defer: Callable[[str], object] = self._unstage  # as the directory store's
 
     def put(self, data: bytes) -> str:
@@ -135,6 +139,10 @@ class ObjectBlobStore:
             self.op.write(dst, data)
         elif not self.op.exists(src):
             return False
+        elif self.promotes_by == "copy+rename+delete":
+            tmp = f"staging/{ulid()}"  # the sweep's, if a crash leaves it (§4)
+            self.op.copy(src, tmp)
+            self.op.rename(tmp, dst)
         else:
             self.op.copy(src, dst)
         self.defer(sha)  # after the COMMIT, a re-check, then the delete

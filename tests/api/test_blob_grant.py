@@ -331,6 +331,18 @@ def test_bytes_the_item_no_longer_names_or_no_longer_held_are_refused(c, door, t
     assert door.get(url).content == NOT_FOUND and _check(c) == 4
 
 
+@pytest.mark.parametrize("fault", ["cut short", "other bytes"])
+def test_bytes_that_no_longer_hash_to_their_address_are_never_served(c, door, tmp_path, fault):
+    """storage.md §4: a store can lose bytes but never substitute them, on the route and in
+    `blob_pull` alike; the grant is spent at check 8, as for bytes no longer held."""
+    item = _artifact(c, tmp_path, data=b"x" * 4096)
+    path = c.home / "blobs" / "sha256" / item.content["sha256"]
+    path.write_bytes(b"x" * 4095 if fault == "cut short" else b"y" * 4096)
+    url = _url(door, c.owner, item)
+    assert door.get(url).content == NOT_FOUND and _check(c) == 8
+    assert c.store.blob_pull(item, token=c.owner, **KW) is None and not _events(c, "blob.pull")
+
+
 def test_a_new_key_voids_every_outstanding_grant_and_an_unusable_one_stops_downloads(
     c, tmp_path
 ):

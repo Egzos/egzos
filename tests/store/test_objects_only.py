@@ -36,7 +36,7 @@ def root(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize(("make", "by"), [
     (lambda root: opendal.Operator("memory"), "read+write+delete"),
-    (fs_operator, "copy+delete"),
+    (fs_operator, "copy+rename+delete"),
     (lambda root: _without(fs_operator(root), "rename"), "copy+delete"),
     (lambda root: _without(fs_operator(root), "copy"), "read+write+delete"),
 ])

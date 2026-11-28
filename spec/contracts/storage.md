@@ -375,8 +375,12 @@ already holds the bytes, which had their `blob.put` when they arrived; otherwise
 nothing staged and changes nothing, so no item is ever verified without its bytes. Bytes a failed
 COMMIT leaves at a promoted address with nothing referring to them are never served (§4, `rest.md`
 §6). Staged bytes no live record holds, which a crash between a COMMIT and its delete leaves, are
-deleted by the next open, under the lock, after the same re-check. **a1p** (v0.7 §AF); not
-running: both stores delete inside the block today (#342). The same sweep deletes a transfer's
+deleted by the next open, under the lock, after the same re-check. **a1p** (v0.7 §AF); running:
+every `put`, `stage`, `settle` and `promote` the code makes runs inside its act's block, the owner's
+local add of a file included, which reads the file before its block and writes it inside, so the
+lock is held for a write of the file's size; in a container both stores hand a staged delete to
+the backend's work after the COMMIT, which re-checks in a block of its own, and the sweep runs at
+every open. The same sweep deletes a transfer's
 own copy that no transfer can record any more (`rest.md` §4.4 item 2a): running on item 2's
 route. A transfer holds the lock only to record its bytes and move them to their address: they
 are read, hashed and written before it. **a1p**; running on item 2's route, where the body is
@@ -498,12 +502,19 @@ store has no rename, as an S3-style store has none, it copies, then deletes the 
 skeleton's directory store copies too): a crash between the two leaves only a staged copy beside the
 promoted bytes, which a retried `promote` (it copies again, deletes, and returns `True`) or a
 `discard` removes. The copy lands whole or not at all: one object write, or in a directory a write
-to a temporary name renamed into place. **a1p** (v0.7 §AF); not running in the directory store,
-whose copy is one plain write.
+to a temporary name renamed into place. **a1p** (v0.7 §AF); running: the directory store writes
+`put`, `stage` and `promote`'s copy to a name of the write's own in `staging/`, of a transfer's
+own name's form, flushes it to disk, renames it into place and flushes the directory, so a crash
+of the process, or a power loss on a disk that keeps a flush, leaves the address as it was or
+whole, and at most that copy, which the sweep at the first open an upload's hour or more after it
+deletes; an object store on a directory copies to such a name and renames it, whole against a
+crash of the process; an S3-style store's copy is one object write.
 
 **The content address is checked.** `get` returns `None` for bytes that do not hash to their
 address, and `promote` treats staged bytes that do not as nothing staged, so a store can lose bytes
-but never substitute them. **a1p** (v0.7 §AF); not running: the directory store does not re-hash.
+but never substitute them. **a1p** (v0.7 §AF); running for `get`, which both stores re-hash, and
+through which every reader of promoted bytes reads (`GET /v1/blobs`, `blob_pull`, an item's inline
+text); not running for `promote`, which neither store re-hashes.
 
 **Dedup is unobservable. [0.3 · 41]** `put` and `stage` are internal to the storage boundary: no
 external surface calls either or sees its result beyond the content address of the bytes the caller

@@ -116,6 +116,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A blob lands whole and is served only as its address says** (`storage.md` §3.6, §4; #405): the
+  home's blob directory writes each blob under a name of its own, flushes it to disk and renames it
+  into place, so no reader meets a part-written file, and a crash of the process, or a power loss
+  on a disk that keeps a flush, leaves the address as it was or whole and at most a copy the first
+  open an hour or more later deletes;
+  a `put` over a file of another size at its address writes the blob whole again; bytes that no
+  longer hash to their address are never served. A local add of a file writes its bytes inside the
+  step that records the item. Answers and entries are unchanged.
 - **An upload's bytes are staged outside the lock** (`rest.md` §4.4 item 2a, `storage.md` §3.6, §4;
   #405): a `PUT` to `/v1/uploads/{id}` is hashed and written on a worker thread under a name of the
   transfer's own before the container's write lock is taken. Its answers and entries are unchanged.

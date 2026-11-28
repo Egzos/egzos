@@ -12,8 +12,9 @@ prefix of its own, emptied after it. The six are taken out of the environment wh
 imported, at collection and so before any test runs, so that no test's container is named a store
 it did not ask for; a run that collects nothing under `tests/store/` keeps them. The probes are
 test-only and join no Protocol: `refuses` tries an update or a delete of an audit entry (events.md
-§4 item 1), `staged` reads what no `BlobStore` reader may (storage.md §4), and `fail_commit` makes a
-backend's next COMMIT fail as a disk or connection fault would (§3.6)."""
+§4 item 1), `staged` and `raw` read what no `BlobStore` reader may (storage.md §4), `plant` leaves
+bytes at a key as a fault would, `killed` runs a write in a process killed before its rename, and
+`fail_commit` makes a backend's next COMMIT fail as a disk or connection fault would (§3.6)."""
 
 from __future__ import annotations
 
@@ -21,7 +22,10 @@ import contextlib
 import functools
 import os
 import secrets
+import signal
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,7 +60,12 @@ class BackendKind:
 class BlobStoreKind:
     open: Callable[[Any], Any]  # the store kept at this per-test place
     staged: Callable[[Any, str], bytes | None]  # the bytes staged at this address, if any
+    raw: Callable[[Any, str], bytes | None]  # the bytes at this key under the blob root, if any
+    plant: Callable[[Any, str, bytes], object]  # bytes left at this key, as a fault leaves them
     place: Callable[[Path], contextlib.AbstractContextManager[Any]] = contextlib.nullcontext
+    #: The exit of a process that opened the store kept at this place and made this write of
+    #: these bytes, killed between its temporary copy and the rename; None where no seam is there.
+    killed: Callable[[Any, str, bytes], int | None] = lambda where, write, data: None
 
 
 def _sqlite_refuses(backend: SqliteBackend, act: str, seq: int) -> bool:
@@ -76,6 +85,54 @@ def _fs_staged(store: BlobStore, sha: str) -> bytes | None:
     return path.read_bytes() if path.exists() else None
 
 
+def _fs_raw(store: BlobStore, key: str) -> bytes | None:
+    try:
+        return (store.root / key).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _object_raw(store: ObjectBlobStore, key: str) -> bytes | None:
+    import opendal
+
+    try:
+        return store.op.read(key)
+    except opendal.exceptions.NotFound:
+        return None
+
+
+_KILLED = """
+import os, signal, sys
+from pathlib import Path
+from egzos.store.blobs import BlobStore
+from egzos.store.objects import ObjectBlobStore, fs_operator
+class Killing:
+    def __init__(self, op): self.op = op
+    def __getattr__(self, name): return getattr(self.op, name)
+    def rename(self, *args): os.kill(os.getpid(), signal.SIGKILL)
+where, write, kind = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+data = sys.stdin.buffer.read()
+if kind == "fs":
+    store = BlobStore(where / "blobs")
+    os.replace = Killing.rename
+else:
+    store = ObjectBlobStore(fs_operator(where / "objects"))
+    store.op = Killing(store.op)
+getattr(store, write)(BlobStore.digest(data) if write == "promote" else data)
+"""
+
+
+def _killed(kind: str) -> Callable[[Path, str, bytes], int | None]:
+    def run(where: Path, write: str, data: bytes) -> int | None:
+        if kind != "fs" and write != "promote":
+            return None  # OpenDAL's temporary write and its rename have no seam between them
+        done = subprocess.run([sys.executable, "-c", _KILLED, str(where), write, kind],
+                              input=data, check=False)
+        assert done.returncode == -signal.SIGKILL, "the write ended before the rename"
+        return done.returncode
+    return run
+
+
 def _objects_in_memory(_: Path) -> ObjectBlobStore:
     import opendal  # the dev extra's; imported here, so a missing one fails only these cases
 
@@ -93,10 +150,16 @@ BACKENDS: dict[str, BackendKind] = {
                           open=lambda where: SqliteBackend(where / "container.db")),
 }
 BLOB_STORES: dict[str, BlobStoreKind] = {
-    "fs": BlobStoreKind(open=lambda where: BlobStore(where / "blobs"), staged=_fs_staged),
+    "fs": BlobStoreKind(open=lambda where: BlobStore(where / "blobs"), staged=_fs_staged,
+                        raw=_fs_raw, plant=lambda store, key, data: (store.root / key).write_bytes(
+                            data), killed=_killed("fs")),
     "opendal-fs": BlobStoreKind(open=lambda where: ObjectBlobStore(fs_operator(where / "objects")),
-                                staged=_object_staged),
-    "opendal-memory": BlobStoreKind(open=_objects_in_memory, staged=_object_staged),
+                                staged=_object_staged, raw=_object_raw,
+                                plant=lambda store, key, data: store.op.write(key, data),
+                                killed=_killed("opendal-fs")),
+    "opendal-memory": BlobStoreKind(open=_objects_in_memory, staged=_object_staged,
+                                    raw=_object_raw,
+                                    plant=lambda store, key, data: store.op.write(key, data)),
 }
 
 if S3:
@@ -121,8 +184,9 @@ if S3:
             for entry in op.list("", recursive=True):
                 op.delete(entry.path)
 
-    BLOB_STORES["opendal-s3"] = BlobStoreKind(open=_s3_open, staged=_object_staged,
-                                              place=_s3_place)
+    BLOB_STORES["opendal-s3"] = BlobStoreKind(
+        open=_s3_open, staged=_object_staged, place=_s3_place, raw=_object_raw,
+        plant=lambda store, key, data: store.op.write(key, data))
 
 if POSTGRES:
     from psycopg import connect, errors
@@ -242,6 +306,22 @@ def s3_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[dict[st
 @pytest.fixture
 def staged(blob_store_name: str) -> Callable[[Any, str], bytes | None]:
     return BLOB_STORES[blob_store_name].staged
+
+
+@pytest.fixture
+def raw(blob_store_name: str) -> Callable[[Any, str], bytes | None]:
+    return BLOB_STORES[blob_store_name].raw
+
+
+@pytest.fixture
+def plant(blob_store_name: str) -> Callable[[Any, str, bytes], object]:
+    return BLOB_STORES[blob_store_name].plant
+
+
+@pytest.fixture
+def killed(blob_store_name: str, tmp_path: Path) -> Callable[[str, bytes], int | None]:
+    """`killed` on the store the `blobs` fixture keeps at this test's tmp_path."""
+    return functools.partial(BLOB_STORES[blob_store_name].killed, tmp_path)
 
 
 class CommitFailed(ConnectionError):
