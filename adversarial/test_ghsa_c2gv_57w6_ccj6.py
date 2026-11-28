@@ -1,14 +1,15 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
-"""GHSA-c2gv-57w6-ccj6: an MCP answer escapes control and format characters as the REST door does.
+"""GHSA-c2gv-57w6-ccj6: an MCP answer escapes control, format and invisible characters.
 A body, a title, a tag, a file's name and a place's name are untrusted display data that every
 surface escapes (rest.md §4.4 item 1, §4.7). Every answer the MCP door serves writes each character
-of category Cc, Cf, Zl or Zp as its JSON escape, but U+200C and U+200D, which ordinary writing and
-emoji sequences need, so none sits raw in its text and the answer reads back to exactly the values
-it held before; printable text, accents, CJK and emoji among it, keeps its characters, and nothing
-else about an answer changes. A tool the door does not have is answered in fixed words. Bodies,
-titles and tags may hold such characters, and so may names stored before the character rule ran,
-so the test writes those names as such a record would hold them.
+of category Cc, Cf, Zl or Zp and each with the Default_Ignorable_Code_Point property as its JSON
+escape, but four: U+200C and U+200D, which ordinary writing and emoji sequences need, and U+FE0E
+and U+FE0F, the text and emoji presentation selectors. So none sits raw in its text and the answer
+reads back to exactly the values it held before; printable text, accents, CJK and emoji among it,
+keeps its characters, and nothing else about an answer changes. A tool the door does not have is
+answered in fixed words. Bodies, titles and tags may hold such characters, and so may names stored
+before the character rule ran, so the test writes those names as such a record would hold them.
 
 Past the tools, every message the door sends over either transport is written the same way: an
 echoed id, a protocol error and its data. A prompt, a resource or a method the door does not have
@@ -44,12 +45,20 @@ from egzos.mcp.wire import Inert, stdio_wire
 pytestmark = pytest.mark.adversarial
 
 KW = {"actor": OWNER, "principal": "interactive"}
-#: The two format characters ordinary writing needs: the zero-width non-joiner and joiner.
-KEPT = {"\u200c", "\u200d"}
-#: Every character an answer may not carry raw, from the character database of the Python that
-#: runs the test, not from the code.
-BARRED = {chr(n) for n in range(0x110000)
-          if unicodedata.category(chr(n)) in ("Cc", "Cf", "Zl", "Zp")} - KEPT
+#: The four characters ordinary writing needs: the zero-width non-joiner and joiner, and the text
+#: and emoji presentation selectors.
+KEPT = {"\u200c", "\u200d", "\ufe0e", "\ufe0f"}
+#: Unicode's Default_Ignorable_Code_Point property, as DerivedCoreProperties.txt lists it.
+IGNORABLE = [(0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160),
+             (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
+             (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF),
+             (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A),
+             (0xE0000, 0xE0FFF)]
+#: Every character an answer may not carry raw: the four categories from the character database
+#: of the Python that runs the test, and the property from the list above, not from the code.
+BARRED = ({chr(n) for n in range(0x110000)
+           if unicodedata.category(chr(n)) in ("Cc", "Cf", "Zl", "Zp")}
+          | {chr(n) for low, high in IGNORABLE for n in range(low, high + 1)}) - KEPT
 RAW = re.compile("[" + "".join(sorted(BARRED)) + "]")
 #: One of each kind of control, around ordinary text.
 HOSTILE = "a\x1b[2J\x07b\x85c\x9b31md e f\u202eg\u2066h\u061ci\u200ej\x7fk"
@@ -57,9 +66,14 @@ HOSTILE = "a\x1b[2J\x07b\x85c\x9b31md e f\u202eg\u2066h\u061ci\u200ej\x7fk"
 #: joiner inside ordinary words.
 TAGGED = "".join(chr(0xE0000 + ord(ch)) for ch in "hello")
 FORMAT = f"a\U000e0001{TAGGED}\U000e007fb na\u200bme so\u00adft \ufeffbom wo\u2060rd"
-#: Persian with a zero-width non-joiner, emoji sequences with joiners and a variation selector.
+#: Bytes spelled in variation selectors, then a Hangul filler, the combining grapheme joiner and an
+#: unassigned tag-block character inside ordinary words: none of them shows.
+SPELLED = "".join(chr(0xFE00 + b) if b < 14 else chr(0xE0100 + b - 14) for b in b"hello\x00\x0d")
+HIDDEN = f"a{SPELLED}b ha\u3164ngul gra\u034fpheme ta\U000e0080g \u115f\u1160\uffa0"
+#: Persian with a zero-width non-joiner, emoji sequences with joiners, a keycap, and both
+#: presentation selectors.
 WORDS = ("café ☕ שלום 日本 \U0001f469\u200d\U0001f4bb می\u200cخواهم "
-         "\U0001f468\u200d\U0001f469\u200d\U0001f467 ❤️")
+         "\U0001f468\u200d\U0001f469\u200d\U0001f467 ❤️ 1\ufe0f\u20e3 \u2764\ufe0e")
 DATA = b"%PDF-1.7 a file"
 
 
@@ -121,7 +135,8 @@ def _answers(c, owner, place, note, report) -> dict[str, str]:
     return asyncio.run(go())
 
 
-@pytest.mark.parametrize("hostile", [HOSTILE, FORMAT], ids=["controls", "format"])
+@pytest.mark.parametrize("hostile", [HOSTILE, FORMAT, HIDDEN],
+                         ids=["controls", "format", "ignorable"])
 def test_an_mcp_answer_carries_no_control_format_or_separator_character_raw(tmp_path, hostile):
     c, owner, place, note, report = _box(tmp_path, hostile)
     answers = _answers(c, owner, place, note, report)
@@ -182,12 +197,24 @@ def test_every_control_format_and_separator_character_is_escaped_and_reads_back(
         f"<<<egzos-item {item.id} {fence}>>>\n{body}\n<<<end {item.id} {fence}>>>")
 
 
-def test_every_other_assigned_character_and_both_joiners_keep_their_characters():
+def test_every_other_assigned_character_and_the_four_kept_ones_keep_their_characters():
     kept = [chr(n) for n in range(0x110000) if chr(n) in KEPT
             or unicodedata.category(chr(n))[0] in "LMNPS" or unicodedata.category(chr(n)) == "Zs"]
-    kept = [ch for ch in kept if ch not in '"\\']  # JSON's own two, which it always escapes
+    kept = [ch for ch in kept if ch not in BARRED and ch not in '"\\']  # and JSON's own two
     text = json_text("".join(kept))
     assert text == '"' + "".join(kept) + '"'
+    assert inert("".join(kept)) == "".join(kept)
+
+
+def test_the_class_misses_no_barred_character_or_surrogate_and_escapes_none_of_the_four():
+    lone = [chr(n) for n in range(0xD800, 0xE000)]
+    for ch in sorted(BARRED - {"\n", "\t"}) + lone:
+        n = ord(ch)
+        assert inert(ch) == (f"\\x{n:02x}" if n < 0x100 else f"\\u{n:04x}" if n < 0x10000
+                             else f"\\U{n:08x}"), ch
+        assert json.loads(json_text(ch)) == ch and ch not in json_text(ch), ch
+    for ch in KEPT:
+        assert inert(ch) == ch and json_text(ch) == f'"{ch}"'
 
 
 def test_an_unknown_tool_is_answered_in_fixed_words_that_carry_none_of_its_name(tmp_path):
@@ -207,8 +234,8 @@ def test_an_unknown_tool_is_answered_in_fixed_words_that_carry_none_of_its_name(
 
 # -- every message the door sends, over both transports ------------------------------------------
 #: A caller's text that holds every kind: C0 and C1 controls, ESC sequences, bidi, zero-width and
-#: tag characters, U+FEFF and a line separator.
-ASKED = f"x{HOSTILE}{FORMAT}\u2028y"
+#: tag characters, U+FEFF, the invisible characters above and a line separator.
+ASKED = f"x{HOSTILE}{FORMAT}{HIDDEN}\u2028y"
 #: Every barred character, as one string.
 EVERY = "".join(sorted(BARRED))
 #: What a log line may hold besides text: its own newlines and tabs.
@@ -501,6 +528,36 @@ def test_every_console_handler_writes_the_doors_lines_escaped(tmp_path, settings
         for h, f in held:
             if not any(isinstance(g, Inert) for g in h.filters):
                 h.addFilter(f)
+
+
+def test_a_handler_added_after_the_door_is_built_writes_its_lines_escaped(tmp_path):
+    c = Container(tmp_path)
+    c.init()
+    made = logging.getLogRecordFactory()
+    root, own = logging.getLogger(), logging.getLogger("egzos.probe")
+    out = io.StringIO()
+    late = logging.StreamHandler(out)
+    try:
+        build(c, lambda: None)
+        wrapped = logging.getLogRecordFactory()
+        build(c, lambda: None)
+        assert logging.getLogRecordFactory() is wrapped  # a second door wraps it no further
+        for logger in (root, own):
+            logger.addHandler(late)  # an operator's handler, on the root or on a logger of its own
+        own.propagate = False
+        every = "".join(sorted(BARRED - {"\n", "\t"}))
+        own.warning("asked for %s", every)
+        logging.getLogger("mcp.server.probe").error("asked for %s", every)
+        logging.getLogger("elsewhere.probe").warning("%s", "\x1b")
+        lines = out.getvalue()
+        assert lines.count(f"asked for {inert(every)}\n") == 2
+        assert lines.endswith("\x1b\n")  # a logger not the core's is left to its own handlers
+        assert not LOG_RAW.search(lines[:-2])
+    finally:
+        for logger in (root, own):
+            logger.removeHandler(late)
+        own.propagate = True
+        logging.setLogRecordFactory(made)
 
 
 def test_the_stdio_wire_escapes_a_line_where_standard_output_has_no_descriptor(monkeypatch, capsys):

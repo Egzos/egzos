@@ -4,9 +4,10 @@
 
 Anything an agent wrote (a title, a body, a scope it probed) can reach the owner's terminal through
 `ls`, `find`, `fetch` or an error line. Control characters there are not text: an escape sequence
-can rewrite what is on screen or reach the clipboard, and bidi controls can reorder a line. So
-every character that is not printable text is shown as its escape, visible and inert. Newline and
-tab stay: bodies have lines.
+can rewrite what is on screen or reach the clipboard, bidi controls can reorder a line, and an
+invisible character can carry words no reader sees. So every character of one class (`_UNSAFE`)
+is shown as its escape, visible and inert, on the command line, the presence page's error line,
+the MCP door and its log lines alike. Newline and tab stay: bodies have lines.
 """
 
 from __future__ import annotations
@@ -14,23 +15,23 @@ from __future__ import annotations
 import json
 import re
 
-# C0 controls except tab and newline, DEL, C1 controls, the bidi / directional formatting marks,
-# and surrogate code points, which no terminal or encoder takes. Written as escapes, never as the
-# characters themselves.
-_UNSAFE = re.compile(
-    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
-)
 _SURROGATE = re.compile("[\ud800-\udfff]")
-# What JSON text writes as its escape: every control (Cc), format (Cf), line separator (Zl) and
-# paragraph separator (Zp) character of every Unicode version a supported Python carries, and the
-# surrogates, but the zero-width non-joiner and joiner (U+200C, U+200D), which ordinary writing and
-# emoji sequences need. Tab and newline are left to json.dumps, which escapes them inside a string
-# and may lay out with a newline outside one.
-_JSON_UNSAFE = re.compile(
-    "[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u180e"
-    "\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ud800-\udfff"
+# The one class of characters each of those surfaces writes as its escape: every control (Cc),
+# format (Cf), line separator (Zl) and paragraph separator (Zp) character of every Unicode version a
+# supported Python carries, every character with the Default_Ignorable_Code_Point property, and the
+# surrogates. Four characters are kept as themselves: the zero-width non-joiner and joiner (U+200C,
+# U+200D), which Persian and other Arabic-script text, Indic scripts and emoji sequences need, and
+# the text and emoji presentation selectors (U+FE0E, U+FE0F). Python carries no table for the
+# property, so its ranges are written out (DerivedCoreProperties.txt, Unicode 16): the ranges it
+# reserves for ignorable characters are covered whole, and a character it makes ignorable outside
+# them needs a line here unless it is a format character, which Cf already takes. Tab and newline
+# are not in the class: each caller decides how to write those two.
+_UNSAFE = re.compile(
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2"
+    "\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164"
+    "\ufe00-\ufe0d\ufeff\uffa0\ufff0-\ufffb\ud800-\udfff"
     "\U000110bd\U000110cd\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
-    "\U000e0000-\U000e007f]"
+    "\U000e0000-\U000e0fff]"
 )
 
 
@@ -50,16 +51,16 @@ def _json_escape(match: re.Match[str]) -> str:
 
 
 def safe(text: str, *, json: bool = False) -> str:
-    """`text` with every non-printing control shown as its escape. With `json` the escape is the
-    JSON form, so serialised JSON stays valid (json.dumps escapes C0; this adds C1 and bidi)."""
+    """`text` with every character of the class shown as its escape; tab and newline stay. With
+    `json` the escape is the JSON form, so serialised JSON stays valid and reads back to the same
+    values (json.dumps already escapes C0, tab and newline among them, inside a string)."""
     return _UNSAFE.sub(_json_escape if json else _escape, text)
 
 
 def json_text(value: object, **options: object) -> str:
-    """`value` as JSON text in which printable text keeps its characters and every control, format,
-    line or paragraph separator character but U+200C and U+200D, and every surrogate code point, is
-    written as its escape, as the REST door's JSON writes it: the text always encodes as UTF-8 and
-    no such character reaches a reader raw. Outside a string the text is ASCII, so each sits inside
+    """`value` as JSON text in which printable text keeps its characters and every character of
+    the class is written as its JSON escape: the text always encodes as UTF-8 and no such character
+    reaches a reader raw. Outside a string the text is ASCII, so each sits inside
     a JSON string, where the escape is valid and reads back to the same value."""
     return json_escaped(json.dumps(value, ensure_ascii=False, **options))  # type: ignore[arg-type]
 
@@ -70,14 +71,14 @@ def json_escaped(text: str) -> str:
     ASCII, space and newline, so this changes only what sits inside strings, and the text parses to
     exactly the same value. Text it returns holds none of
     those characters, so a second pass returns it unchanged."""
-    return _JSON_UNSAFE.sub(_json_escape, text)
+    return _UNSAFE.sub(_json_escape, text)
 
 
 def inert(text: str) -> str:
     """`text` for a log line read in a terminal: every character `json_text` escapes is shown as
     its escape, as `safe` shows one, so text a caller sent cannot act on the terminal or hide in
     the line. Newline and tab stay: a traceback has lines."""
-    return _JSON_UNSAFE.sub(_escape, text)
+    return _UNSAFE.sub(_escape, text)
 
 
 def replaced(text: str) -> str:

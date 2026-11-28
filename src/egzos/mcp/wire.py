@@ -10,8 +10,12 @@ escaped as a tool answer's: over stdio the line written to standard output, over
 of a JSON answer. A message still parses to exactly the values it held, an id included, and a tool
 answer, already escaped, is unchanged.
 
-The SDK's log lines for the `mcp` loggers, and the door's own, are written with `_term.inert`, so
-a name, a uri or a method a caller sent never reaches an operator's terminal raw.
+Log lines are written with `_term.inert`, so a name, a uri or a method a caller sent never reaches
+an operator's terminal raw. Once a door is built, this holds for the message, traceback and stack
+of every record the `mcp` and `egzos` loggers make through a logging call in the process, the MCP
+door's and the rest of the core's alike: each is rewritten as it is made, so it reaches every
+handler escaped, one added after the door was built among them, and `Inert` sits on the root
+logger's handlers as well.
 """
 
 from __future__ import annotations
@@ -28,7 +32,8 @@ from starlette.types import Message, Send
 
 from egzos._term import inert, json_escaped
 
-#: The loggers whose lines are written with `inert`: the SDK's and the door's own.
+#: The loggers whose lines are written with `inert`: the SDK's, and the core's own, the MCP door's
+#: among them.
 LOGGERS = ("mcp", "egzos")
 
 
@@ -39,18 +44,24 @@ class Inert(logging.Filter):
     written as the repr of its parts, or in fixed words."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if record.name.split(".")[0] not in LOGGERS or getattr(record, "egzos_inert", False):
-            return True
-        try:
-            text = _written(record)
-        except Exception:
-            try:
-                text = _line(repr((record.msg, record.args)))
-            except Exception:
-                text = "a log record that cannot be formatted"
-        record.msg, record.args, record.egzos_inert = text, None, True
-        record.exc_info = record.exc_text = record.stack_info = None
+        _made_inert(record)
         return True
+
+
+def _made_inert(record: logging.LogRecord) -> logging.LogRecord:
+    """`record`, if it is from `LOGGERS` and not yet written inert, rewritten in place."""
+    if str(record.name).split(".")[0] not in LOGGERS or getattr(record, "egzos_inert", False):
+        return record
+    try:
+        text = _written(record)
+    except Exception:
+        try:
+            text = _line(repr((record.msg, record.args)))
+        except Exception:
+            text = "a log record that cannot be formatted"
+    record.msg, record.args, record.egzos_inert = text, None, True
+    record.exc_info = record.exc_text = record.stack_info = None
+    return record
 
 
 def _line(text: str) -> str:
@@ -70,7 +81,17 @@ def _written(record: logging.LogRecord) -> str:
 
 
 def inert_logs() -> None:
-    """Put `Inert` on every handler of the root logger, where the SDK installs its own, once."""
+    """Write the message, traceback and stack of every record of `LOGGERS` inert from here on,
+    whichever handler it reaches: wrap the logging record factory once, so each such record is
+    rewritten as it is made, and put `Inert` on every handler of the root logger, where the SDK
+    installs its own."""
+    made = logging.getLogRecordFactory()
+    if not getattr(made, "egzos_inert", False):
+        def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+            return _made_inert(made(*args, **kwargs))
+
+        factory.egzos_inert = True  # type: ignore[attr-defined]
+        logging.setLogRecordFactory(factory)
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, Inert) for f in handler.filters):
             handler.addFilter(Inert())
@@ -87,7 +108,8 @@ class _EscapedLines(io.TextIOBase):
         return len(text)
 
     def flush(self) -> None:
-        self._wire.flush()
+        if not self._wire.closed:  # a flush after the wire is closed, as at exit, has nothing to do
+            self._wire.flush()
 
 
 @contextlib.contextmanager

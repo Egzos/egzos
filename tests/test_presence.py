@@ -353,11 +353,11 @@ def test_a_failed_act_reverts_to_ready_with_the_error_line_and_a_lapse_says_noth
     assert "Sign and approve" in page and "class=note" not in page and "class=alarm" not in page
 
 
-def test_a_failed_act_is_on_the_chain_and_closes_the_window_it_opened(box, capsys):
+def test_a_failed_act_is_on_the_chain_closes_its_window_and_prints_its_error_inert(box, capsys):
     p = Presence(box)
 
     def fails(outcome, windowed, closes):
-        raise OSError("disk went away")
+        raise OSError("disk went away\x1b[2J\u3164\ufe01\U000e0041 ❤\ufe0f می\u200cخواهم")
 
     # The person signs (window mode); the act fails; nobody signs again before the timeout.
     assert p.require(ACT, timeout=3, opener=_person(), decide=fails) == "expired"
@@ -366,4 +366,7 @@ def test_a_failed_act_is_on_the_chain_and_closes_the_window_it_opened(box, capsy
     failed = _step_ups(box)[-2]
     assert failed["reason"] == "act failed" and failed["error"] == "OSError"
     assert not p.window_open(("user", "user"))  # a failed act never leaves a window open
-    assert "That didn't go through. Nothing changed." in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "That didn't go through. Nothing changed." in err
+    # The error line shows control and invisible characters as escapes and keeps ordinary text.
+    assert "(disk went away\\x1b[2J\\u3164\\ufe01\\U000e0041 ❤\ufe0f می\u200cخواهم)" in err
