@@ -25,13 +25,14 @@ from psycopg.sql import SQL, Identifier
 from egzos._types import (
     ConfirmChallenge,
     ConfirmCredential,
+    NotIndexed,
     Registration,
     StorageBusy,
     ThrottleSurface,
     UploadRecord,
     UserGrant,
 )
-from egzos.backends.base import ChainConflict, refuse_nul
+from egzos.backends.base import ChainConflict, naming, place_ready, refuse_nul
 from egzos.model import ContextItem, Node, Token
 from egzos.store.deleted import agent_kept
 
@@ -135,6 +136,22 @@ _PLACE_INDEXES = [(n, f"CREATE INDEX IF NOT EXISTS {n} ON {on};\n") for n, on in
     ("audit_subject", "audit ({schema}.doc_path(doc, '{{subject}}'), seq)")]]
 SCHEMA += (_DOC_PATH + "".join(s for _, s in _PLACE_TABLE) + _PLACE_GRANTS
            + "".join(s for _, s in _PLACE_INDEXES))
+#: What `deleted_ready` reads back under its pinned `search_path`, `{s}` the schema as quoted.
+_PLACE_DEFS = {n: (f"CREATE {'UNIQUE ' * (n == 'deleted_blobs_pkey')}INDEX {n} ON {{s}}.{on}",
+                   n == "deleted_blobs_pkey") for n, on in [
+    ("deleted_blobs_pkey", "deleted_blobs USING btree (sha256)"),
+    ("deleted_blobs_due",
+     "deleted_blobs USING btree (purge_after) WHERE (settled AND (NOT purged))"),
+    ("deleted_blobs_unsettled", "deleted_blobs USING btree (sha256) WHERE (NOT settled)"),
+    ("uploads_item", "uploads USING btree ({s}.doc_path(doc, '{{item}}'::text[]))"),
+    ("items_sha256", "items USING btree ({s}.doc_path(doc, '{{content,sha256}}'::text[]))"),
+    ("audit_subject", "audit USING btree ({s}.doc_path(doc, '{{subject}}'::text[]), seq)")]}
+_PLACE_COLUMNS = [("sha256", "text", True, "C"), ("purge_after", "text", True, "C"),
+                  ("settled", "boolean", True, None), ("purged", "boolean", True, None),
+                  ("doc", "text", True, "default")]
+#: The indexed lookups (storage.md §2, §3.4) by the indexes' own expression, each found re-read.
+ITEMS_NAMING = "SELECT doc FROM items WHERE doc_path(doc, '{content,sha256}') IN (%s, '?')"
+UPLOAD_OF = "SELECT doc FROM uploads WHERE doc_path(doc, '{item}') IN (%s, '?')"
 #: The vendor's own API roles: where one exists, the step takes back what a default gave it.
 VENDOR_ROLES = ("anon", "authenticated", "service_role")
 
@@ -307,6 +324,8 @@ class PostgresBackend:
         # The connection string is the host's secret (§3.7): used here, and kept nowhere.
         self.db = psycopg.connect(conninfo, autocommit=True)
         self.db.execute(SQL("SET search_path TO {}").format(Identifier(schema)))
+        self._schema = schema
+        self._indexed: bool | None = None  # its latest `deleted_ready()` answer
         key = lock_key(self.db.info.dbname, schema)
         self._begin = (f"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = "
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
@@ -455,6 +474,73 @@ class PostgresBackend:
         item.lifecycle["tombstoned"] = True
         self.put(item)
         return True
+
+    def items_naming(self, sha256: str) -> list[ContextItem]:
+        refuse_nul(sha256)
+        rows = self._indexed_read(ITEMS_NAMING, sha256)
+        return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
+
+    def _indexed_read(self, query: str, value: str) -> list[Any]:
+        if self._indexed is None:
+            self.deleted_ready()
+        if not self._indexed:
+            raise NotIndexed("the place for deleted bytes' indexes are not there")
+        # `doc_path` reads an escaped U+0000 as U+0001, so a value spelling one is looked up so
+        return self._all(query, (value.replace("\\u0000", "\\u0001"),))
+
+    # -- DeletedState (storage.md §3.8) ------------------------------------------------------
+    def deleted_ready(self, role: str | None = None) -> bool:
+        """Every object the place needs, as the step defines it (storage.md §3.8), read in a
+        transaction or savepoint rolled back either way, so that its pinned `search_path` ends."""
+        try:
+            with self.db.transaction(force_rollback=True):
+                self.db.execute("SET LOCAL search_path = pg_catalog, pg_temp")
+                missing = self._place_missing(role)
+        except psycopg.Error:
+            missing = "the database could not be read"
+        if role is None:
+            self._indexed = place_ready(missing)
+            return self._indexed
+        return place_ready(missing)
+
+    def _place_missing(self, role: str | None) -> str | None:
+        one = lambda q, *a: self.db.execute(q, a).fetchone()  # noqa: E731
+        ns, quoted = one("SELECT oid, quote_ident(nspname) FROM pg_namespace WHERE nspname = %s",
+                         self._schema) or (None, "")
+        if _doc_path(self.db, self._schema) != [_DOC_PATH_ROW] or one(
+                "SELECT prosecdef FROM pg_proc WHERE pronamespace = %s AND proname = 'doc_path'",
+                ns) != (False,):
+            return "function doc_path"
+        columns = self.db.execute(
+            "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull,"
+            " co.collname::text FROM pg_attribute a LEFT JOIN pg_collation co"
+            " ON co.oid = a.attcollation WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attrelid"
+            " = (SELECT oid FROM pg_class WHERE relnamespace = %s AND relname = 'deleted_blobs'"
+            " AND relkind = 'r' AND NOT relrowsecurity) ORDER BY a.attnum", (ns,)).fetchall()
+        if columns != _PLACE_COLUMNS:
+            return "table deleted_blobs"
+        found = {n: (d, ok, pk) for n, d, ok, pk in self.db.execute(
+            "SELECT c.relname::text, pg_get_indexdef(i.indexrelid), i.indisvalid AND i.indisready,"
+            " i.indisprimary FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+            " WHERE c.relnamespace = %s AND c.relname = ANY(%s)", (ns, list(_PLACE_DEFS)))}
+        for name, (text, pk) in _PLACE_DEFS.items():
+            if found.get(name) != (text.format(s=quoted), True, pk):
+                return f"index {name}"
+        owners = one("SELECT count(DISTINCT o) FROM (SELECT proowner FROM pg_proc WHERE"
+                     " pronamespace = %s AND proname = 'doc_path' UNION ALL SELECT relowner FROM"
+                     " pg_class WHERE relnamespace = %s AND relname IN ('items', 'uploads',"
+                     " 'audit', 'deleted_blobs')) AS t(o)", ns, ns)
+        if owners != (1,):
+            return "owner"
+        granted = one(
+            "SELECT has_schema_privilege(r, %s::oid, 'USAGE') AND has_function_privilege(r, p.oid,"
+            " 'EXECUTE') AND (SELECT count(*) = 5 AND bool_and(has_table_privilege(r, c.oid, v))"
+            " FROM pg_class c JOIN (VALUES ('items', 'SELECT'), ('uploads', 'SELECT'),"
+            " ('deleted_blobs', 'SELECT'), ('deleted_blobs', 'INSERT'), ('deleted_blobs',"
+            " 'UPDATE')) AS g(t, v) ON c.relname = g.t AND c.relnamespace = %s)"
+            " FROM (SELECT coalesce(%s, current_user)::name) AS w(r), pg_proc p"
+            " WHERE p.pronamespace = %s AND p.proname = 'doc_path'", ns, ns, role, ns)
+        return None if granted == (True,) else "grants"
 
     # -- audit --------------------------------------------------------------------------
     def audit_append(self, entry: dict[str, Any]) -> dict[str, Any]:
@@ -637,6 +723,11 @@ class PostgresBackend:
         refuse_nul(principal)
         return self._list("uploads", principal=principal,
                           _also=""" AND strpos(doc, '"receiving":') > 0""" if receiving else "")
+
+    def upload_of(self, item_id: str) -> UploadRecord | None:
+        refuse_nul(item_id)
+        found = naming(self._indexed_read(UPLOAD_OF, item_id), ("item",), item_id)
+        return found[0] if found else None
 
     def spend_upload(self, upload_id: str, step: str) -> bool:
         refuse_nul(upload_id)

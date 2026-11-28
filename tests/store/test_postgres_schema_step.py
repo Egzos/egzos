@@ -105,6 +105,20 @@ def test_a_new_schema_and_an_old_one_upgraded_hold_the_same_catalog(where):
     assert _catalog(where.owner, where.schema) == fresh
 
 
+def test_a_container_reads_the_place_only_once_the_step_has_run_and_finds_earlier_items(
+        old, make_backend):
+    from egzos._types import NotIndexed
+
+    before = make_backend()
+    assert before.deleted_ready() is False
+    with pytest.raises(NotIndexed):
+        before.items_naming("a" * 64)
+    before.put(ContextItem(id="i1", kind="artifact", scope="n", content={"sha256": "a" * 64}))
+    _step(old)
+    assert make_backend().deleted_ready() is True and before.deleted_ready() is True
+    assert [i.id for i in before.items_naming("a" * 64)] == ["i1"]
+
+
 def test_counted_then_run_twice_the_step_changes_nothing_the_second_time(old, make_backend):
     _writes(make_backend(), "w")
     old.owner.execute("SET search_path TO public")  # the step names its schema itself

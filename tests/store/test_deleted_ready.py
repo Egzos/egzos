@@ -1,0 +1,225 @@
+# Copyright 2026 Ali Sasanian
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+"""Whether a store holds the place for deleted bytes (storage.md §3.8), read by definition, and the
+two indexed lookups (§2, §3.4) reading their index, never a scan. It reaches a backend's own
+connection and the owner's, so `test_backend_agnostic.py` exempts it."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from egzos._types import NotIndexed
+from egzos.backends import sqlite
+from egzos.backends.sqlite import SqliteBackend
+from egzos.model import ContextItem
+
+SHA = "a" * 64
+ROWS = 5000
+POSTGRES = os.environ.get("EGZOS_TEST_POSTGRES")
+on_postgres = pytest.mark.skipif(not POSTGRES, reason="no postgres database is named")
+
+
+def _fill(backend):
+    """ROWS items and their uploads, a few documents unparseable, then one item to find."""
+    with backend.atomic():
+        for n in range(ROWS):
+            odd = {"odd": float("nan")} if n % 1000 == 0 else {}
+            backend.put(ContextItem(id=f"i{n:05}", kind="artifact", scope="n",
+                                    content={"sha256": f"{n:064x}", **odd}))
+            backend.put_upload({"id": f"u{n:05}", "principal": "t1", "item": f"i{n:05}"})
+        backend.put(ContextItem(id="j1", kind="artifact", scope="n", content={"sha256": SHA}))
+        backend.put_upload({"id": "v1", "principal": "t1", "item": "j1"})
+
+
+#: What every sqlite store holds since the place was added, written out, so that a change to the
+#: statements cannot leave the stores already made never ready.
+SQLITE_PLACE = {
+    "deleted_blobs": "CREATE TABLE deleted_blobs (sha256 TEXT PRIMARY KEY, purge_after TEXT NOT"
+                     " NULL,\n  settled INTEGER NOT NULL, purged INTEGER NOT NULL,"
+                     " doc TEXT NOT NULL)",
+    "deleted_blobs_due": "CREATE INDEX deleted_blobs_due ON deleted_blobs(purge_after)\n"
+                         "  WHERE settled = 1 AND purged = 0",
+    "deleted_blobs_unsettled": "CREATE INDEX deleted_blobs_unsettled ON deleted_blobs(sha256)"
+                               " WHERE settled = 0",
+    **{n: f"CREATE INDEX {n} ON {t}((CASE WHEN NOT json_valid(doc) THEN '?' WHEN length("
+          f"json_extract(doc, '$.{p}')) > 256 THEN '?' ELSE json_extract(doc, '$.{p}') END){s})"
+       for n, t, p, s in [("uploads_item", "uploads", "item", ""),
+                          ("items_sha256", "items", "content.sha256", ""),
+                          ("audit_subject", "audit", "subject", ", seq")]},
+}
+
+
+def test_a_sqlite_store_holds_the_place_as_written_out_and_says_so(tmp_path):
+    backend = SqliteBackend(tmp_path / "container.db")
+    held = dict(backend.db.execute("SELECT name, sql FROM sqlite_master"))
+    assert {n: held.get(n) for n in SQLITE_PLACE} == SQLITE_PLACE
+    assert backend.deleted_ready() is True
+    backend.db.close()
+    assert backend.deleted_ready() is False  # a store that cannot be read
+
+
+def test_each_lookup_on_sqlite_reads_its_index_and_never_scans_its_table(tmp_path):
+    backend = SqliteBackend(tmp_path / "container.db")
+    _fill(backend)
+    backend.db.execute("ANALYZE")
+    for query, value, table, index in [(sqlite.ITEMS_NAMING, SHA, "items", "items_sha256"),
+                                       (sqlite.UPLOAD_OF, "j1", "uploads", "uploads_item")]:
+        plan = " | ".join(r[-1] for r in backend.db.execute(f"EXPLAIN QUERY PLAN {query}", [value]))
+        assert f"SEARCH {table} USING INDEX {index}" in plan and "SCAN" not in plan, plan
+    seen: list[str] = []
+    backend.db.set_trace_callback(seen.append)  # and the lookups run those very statements
+    assert [i.id for i in backend.items_naming(SHA)] == ["j1"]
+    assert backend.upload_of("j1")["id"] == "v1"
+    assert [s for s in seen if " FROM items" in s or " FROM uploads" in s] == [q.replace(
+        "(?,", f"('{v}',") for q, v in [(sqlite.ITEMS_NAMING, SHA), (sqlite.UPLOAD_OF, "j1")]]
+    backend.db.execute("UPDATE items SET doc = 'not json' WHERE id = 'i00001'")  # never passed over
+    with pytest.raises(ValueError):
+        backend.items_naming(SHA)
+
+
+@pytest.mark.parametrize(("name", "change"), [
+    *[(f"{kind} {name}", f"DROP {kind.upper()} {name}") for kind, name in [
+        ("table", "deleted_blobs"), ("index", "deleted_blobs_due"),
+        ("index", "deleted_blobs_unsettled"), ("index", "uploads_item"),
+        ("index", "items_sha256"), ("index", "audit_subject")]],
+    ("index items_sha256", "DROP INDEX items_sha256; CREATE INDEX items_sha256 ON items("
+                           "json_extract(doc, '$.content.sha256'))"),
+    ("index uploads_item", "DROP INDEX uploads_item; CREATE INDEX uploads_item ON uploads(doc)"),
+])
+def test_sqlite_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_nothing(
+        tmp_path, caplog, name, change):
+    backend = SqliteBackend(tmp_path / "container.db")
+    assert backend.deleted_ready() is True
+    backend.db.executescript(change)
+    seen: list[str] = []
+    backend.db.set_trace_callback(seen.append)
+    assert backend.deleted_ready() is False
+    assert caplog.messages == [f"the place for deleted bytes is not ready: {name}"]
+    with pytest.raises(NotIndexed):
+        backend.items_naming(SHA)
+    with pytest.raises(NotIndexed):
+        backend.upload_of("j1")
+    assert not [s for s in seen if "FROM items" in s or "FROM uploads" in s]
+    if "CREATE" in change:  # defined otherwise: no open replaces it, and a first lookup reads it
+        with pytest.raises(NotIndexed):
+            SqliteBackend(tmp_path / "container.db").items_naming(SHA)
+
+
+# --- postgres ------------------------------------------------------------------------------------
+@pytest.fixture
+def backend_name() -> str:
+    return "postgres"
+
+
+def _owner(where, statement):
+    from psycopg.sql import SQL, Identifier
+
+    where.owner.execute(SQL(statement).format(s=Identifier(where.schema)))
+
+
+@on_postgres
+def test_each_lookup_on_postgres_reads_its_index_and_never_scans_its_table(where, make_backend,
+                                                                          monkeypatch):
+    from egzos.backends import postgres
+
+    backend = make_backend()
+    _fill(backend)
+    _owner(where, "ANALYZE {s}.items; ANALYZE {s}.uploads")
+    for query, value, index in [(postgres.ITEMS_NAMING, SHA, "items_sha256"),
+                                (postgres.UPLOAD_OF, "j1", "uploads_item")]:
+        plan = " | ".join(r[0] for r in backend.db.execute("EXPLAIN " + query, (value,)))
+        assert f"Index Scan using {index}" in plan or f"Bitmap Index Scan on {index}" in plan, plan
+        assert "Seq Scan" not in plan, plan
+    seen, run = [], backend._all  # and the lookups run those very statements
+    monkeypatch.setattr(backend, "_all", lambda q, *a: seen.append(q) or run(q, *a))
+    assert [i.id for i in backend.items_naming(SHA)] == ["j1"]
+    assert backend.upload_of("j1")["id"] == "v1"
+    assert seen == [postgres.ITEMS_NAMING, postgres.UPLOAD_OF]
+
+
+@on_postgres
+def test_postgres_holds_the_place_under_any_search_path_and_for_the_role_it_is_asked_about(
+        where, make_backend):
+    from egzos.backends.postgres import PostgresBackend
+
+    backend = make_backend()
+    assert backend.deleted_ready() is True
+    backend.db.execute("SET search_path TO public")
+    assert backend.deleted_ready() is True
+    as_owner = PostgresBackend(POSTGRES, where.schema)
+    where.opened.append(as_owner)
+    assert as_owner.deleted_ready(role=where.schema) is True
+    assert as_owner.deleted_ready(role="pg_monitor") is False  # a role holding none of its grants
+    assert as_owner.deleted_ready(role="egzos_no_such_role") is False
+    assert as_owner.items_naming(SHA) == []  # a check about another role leaves its own lookups
+
+
+@on_postgres
+@pytest.mark.parametrize(("name", "change"), [
+    *[(f"index {n}", f"DROP INDEX {{s}}.{n}") for n in [
+        "deleted_blobs_due", "deleted_blobs_unsettled", "uploads_item", "items_sha256",
+        "audit_subject"]],
+    ("index deleted_blobs_pkey", "ALTER TABLE {s}.deleted_blobs DROP CONSTRAINT"
+     " deleted_blobs_pkey; CREATE UNIQUE INDEX deleted_blobs_pkey ON {s}.deleted_blobs (sha256)"),
+    ("index items_sha256", "DROP INDEX {s}.items_sha256; CREATE INDEX items_sha256 ON {s}.items"
+     " (doc)"),
+    ("function doc_path", "CREATE OR REPLACE FUNCTION {s}.doc_path(doc text, path text[]) RETURNS"
+     " text LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $$BEGIN RETURN '?';"
+     " END$$"),
+    ("function doc_path", "DROP FUNCTION {s}.doc_path(text, text[]) CASCADE"),
+    *[("function doc_path", f"ALTER FUNCTION {{s}}.doc_path(text, text[]) {c}") for c in [
+        "STABLE", "CALLED ON NULL INPUT", "RESET search_path", "SECURITY DEFINER"]],
+    ("function doc_path", "CREATE FUNCTION {s}.doc_path(doc text) RETURNS text LANGUAGE sql"
+     " IMMUTABLE AS $$SELECT '?'$$"),
+    ("table deleted_blobs", "ALTER TABLE {s}.deleted_blobs ADD COLUMN extra text"),
+    *[("table deleted_blobs", f"ALTER TABLE {{s}}.deleted_blobs ALTER COLUMN purge_after TYPE {t}")
+      for t in ['text COLLATE "default"', 'varchar COLLATE "C"']],
+    ("table deleted_blobs", "ALTER TABLE {s}.deleted_blobs ALTER COLUMN doc DROP NOT NULL"),
+    ("table deleted_blobs", "ALTER TABLE {s}.deleted_blobs ENABLE ROW LEVEL SECURITY"),
+    ("table deleted_blobs", "DROP TABLE {s}.deleted_blobs"),
+    ("owner", "GRANT {s} TO current_user; GRANT CREATE ON SCHEMA {s} TO {s};"
+     " ALTER TABLE {s}.uploads OWNER TO {s}"),
+    ("grants", "REVOKE EXECUTE ON FUNCTION {s}.doc_path(text, text[]) FROM {s}"),
+    *[("grants", f"REVOKE {p} ON {{s}}.{t} FROM {{s}}") for p, t in [
+        ("UPDATE", "deleted_blobs"), ("SELECT", "deleted_blobs"), ("INSERT", "deleted_blobs"),
+        ("SELECT", "items"), ("SELECT", "uploads")]],
+    ("grants", "REVOKE USAGE ON SCHEMA {s} FROM {s}"),
+])
+def test_postgres_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_nothing(
+        where, make_backend, caplog, name, change):
+    backend = make_backend()
+    assert backend.deleted_ready() is True
+    _owner(where, change)
+    with pytest.raises(NotIndexed):  # a first lookup reads the place before it reads anything
+        make_backend().upload_of("j1")
+    assert backend.deleted_ready() is False
+    assert caplog.messages == [f"the place for deleted bytes is not ready: {name}"] * 2
+    with pytest.raises(NotIndexed):
+        backend.items_naming(SHA)
+
+
+@on_postgres
+def test_an_index_left_invalid_by_a_build_that_failed_is_not_ready(where, make_backend):
+    """A concurrent build that gives up waiting for a writer leaves its index there, invalid, with
+    the very definition the step writes."""
+    from psycopg import errors
+
+    _owner(where, "DROP INDEX {s}.items_sha256")
+    writer = make_backend()
+    with writer.atomic():
+        writer.put(ContextItem(id="i1", kind="artifact", scope="n", content={"sha256": SHA}))
+        _owner(where, "SET lock_timeout = '200ms'")
+        with pytest.raises(errors.LockNotAvailable):
+            _owner(where, "CREATE INDEX CONCURRENTLY items_sha256 ON {s}.items"
+                          " ({s}.doc_path(doc, '{{content,sha256}}'))")
+        _owner(where, "RESET lock_timeout")
+    from egzos.backends.postgres import _PLACE_DEFS
+
+    where.owner.execute("SET search_path TO pg_catalog")  # as `deleted_ready` reads it
+    valid, text = where.owner.execute(
+        "SELECT indisvalid, pg_get_indexdef(indexrelid) FROM pg_index"
+        " WHERE indexrelid = %s::regclass", (f"{where.schema}.items_sha256",)).fetchone()
+    assert (valid, text) == (False, _PLACE_DEFS["items_sha256"][0].format(s=where.schema))
+    assert make_backend().deleted_ready() is False

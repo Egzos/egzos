@@ -34,6 +34,8 @@ SKELETON_BACKEND = frozenset(
 )
 
 ITEM_STORE = frozenset({"put", "get", "query", "tombstone"})
+#: storage.md §4: the lookup of every item naming an address enters `ItemStore` with its code.
+ITEM_STORE_PLACE = frozenset({"items_naming"})
 
 CONTAINER_STATE = frozenset(
     {
@@ -57,7 +59,7 @@ def _methods(protocol: type) -> frozenset[str]:
 
 
 def test_item_store_method_set():
-    assert _methods(t.ItemStore) == ITEM_STORE
+    assert _methods(t.ItemStore) == ITEM_STORE | ITEM_STORE_PLACE
 
 
 def test_container_state_method_set():
@@ -72,6 +74,7 @@ def test_split_is_a_partition_of_the_skeleton_union():
     """F3 introduces no method, removes none and renames none."""
     assert ITEM_STORE | CONTAINER_STATE == SKELETON_BACKEND
     assert not (ITEM_STORE & CONTAINER_STATE)
+    assert not (ITEM_STORE_PLACE & SKELETON_BACKEND)
 
 
 def test_the_audit_chain_is_never_in_the_pluggable_contract():
@@ -155,3 +158,18 @@ def test_storage_busy_is_declared_beside_chain_conflict():
     assert issubclass(t.StorageBusy, Exception)
     assert t.StorageBusy is not t.ChainConflict
     assert not issubclass(t.StorageBusy, t.ChainConflict)
+
+
+# --- storage.md §3.8 · the place for deleted bytes (v0.7 §AN) ----------------------------------
+def test_deleted_state_declares_its_check_beside_container_state_and_out_of_the_door_contracts():
+    assert _methods(t.DeletedState) == {"deleted_ready"}
+    assert "DeletedState" not in t.DOOR_STATE_CONTRACTS + t.STORAGE_CONTRACTS
+    signature = "(self, role: 'str | None' = None) -> 'bool'"
+    assert str(inspect.signature(t.DeletedState.deleted_ready)) == signature
+
+
+def test_the_indexed_lookups_answer_items_and_one_upload_and_raise_their_own_type():
+    hints = typing.get_type_hints
+    assert hints(t.ItemStore.items_naming)["return"] == list[t.ContextItem]
+    assert hints(t.UploadState.upload_of)["return"] == t.UploadRecord | None
+    assert issubclass(t.NotIndexed, Exception) and not issubclass(t.NotIndexed, t.StorageBusy)
