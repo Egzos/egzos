@@ -94,7 +94,8 @@ own.
    revoked token, an expired token, and every failure of `identity.md` §3 get status `401`, the body
    `{"error":"unauthorized"}`, and `WWW-Authenticate: Bearer` with no parameters, byte-identical
    across all of them, on every route that reads a bearer: §6's redemption and §4.4 item 2a's
-   upload address read none (v0.7 §AL; **a1p**, not running, the address). **a1p**, applying
+   upload address read none (v0.7 §AL; **a1p**; running, the address, on its checks 1 to 4).
+   **a1p**, applying
    `capabilities.md` §6 clause 1: an answer that varied would test a token value without holding one.
    RFC 9728's `resource_metadata` parameter belongs to the MCP surface at `/mcp` (`identity.md` §7)
    and is not sent on `/v1/`.
@@ -108,7 +109,8 @@ own.
    or the use of §4.4 item 2a's upload address**, whose descriptor's opener is the token that keys
    the third bucket, with the address's own checks for §6's; an address refused at its check 7,
    at its admission (§4.4 item 2) or on item 1's 16 at its last step counts in no bucket and
-   appends what item 2 or 2a says (v0.7 §AL; **a1p**, not running):
+   appends what item 2 or 2a says (v0.7 §AL; **a1p**; running for the address's checks 1 to 4,
+   not for its checks 5 to 7, its admission or its last step, which do not run yet):
    - **What counts:** what a sweep looks like, and nothing else: every `401` answer, and every
      redemption whose descriptor fails §6's check 1 or 2. **decided** (the Chief on #141,
      2026-10-09). A redemption refused at check 3 or later is a refusal of a *verified* descriptor,
@@ -225,7 +227,7 @@ It is the answer to every one of these, with no distinction between them:
   caller's `GET` or `DELETE` at `/mcp` gets the transport's `405`, since `/mcp`'s `401` already
   tells everyone it exists (`identity.md` §7);
 - a `BlobGrant` redemption that fails any check (§6), and an upload address that fails any of §4.4
-  item 2a's checks 1 to 6 (v0.7 §AL; **a1p**, not running).
+  item 2a's checks 1 to 6 (v0.7 §AL; **a1p**; running for checks 1 to 4, not for 5 and 6).
 
 **The move gate keeps its order.** `organize` is checked before the audience delta is computed
 (`container.md` §6), so the refusal is the same whichever branch the move would have taken.
@@ -292,7 +294,7 @@ spec's job).
 | `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | `item.add`; `blob.put` where an artifact is promoted |
 | `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, not running), and within `egzos_add_file` (§4.7, running) | none |
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; not running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, not running) | none; `context.fetch` on a refusal |
-| `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; not running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
+| `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; its checks 1 to 4 running, its checks 5 to 7 and transfer not) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, not running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, not running) | `upload.discard` |
 | `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
 | `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen | — (new: v0.7 §V) | as move, with `item.copy` |
@@ -1157,7 +1159,9 @@ storage (v0.7 §S).
    under it, whether or not the process that set it still runs. A limit the door sets on every
    body at once is applied only after these, and admits more than one person's reads, so no one
    opener or person fills it.
-2a. **The bytes' address** (v0.7 §AL; **a1p**, not running). `put_url` is the URL `<public
+2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its redemption with no bearer and checks
+   1 to 4; not running: its issue, checks 5 to 7, the transfer and what follows them).
+   `put_url` is the URL `<public
    origin>/v1/uploads/<id>?opener=<Token.id>&size=<n>&sha256=<hex>&expires_at=<UTC
    ISO-8601>&sig=<sig>`, to which the caller sends a `PUT`, each value percent-encoded, the origin
    `identity.md` §2's, `expires_at`
@@ -1168,8 +1172,10 @@ storage (v0.7 §S).
    in that one form, so one descriptor has one signed message and no signer reads `size` as a
    number. The
    `use` field is in no `BlobGrant`, so no grant's `sig` verifies as an address and no address's
-   as a grant (running in Trust's signing and verification; no route issues or redeems an
-   address yet). Where the container names no `identity.origin` and the request came over stdio, or
+   as a grant (running in Trust's signing and verification and at `PUT /v1/uploads/{id}`; no
+   route issues an address yet, and until checks 5 to 7 run an address that passes check 4 is
+   spent there and answered with §3's refusal, appending nothing and counting in no bucket).
+   Where the container names no `identity.origin` and the request came over stdio, or
    §6's key signs nothing, no address is given: an open answers as §4.7 says for that case, and
    `POST /v1/uploads/{id}/address` is §3's refusal.
    - **It is bound** to the upload, to its opener (the `Token.id` that opened it), to the declared
@@ -1241,7 +1247,8 @@ storage (v0.7 §S).
      `items: []`, the failed check in `details`, attributed to the opener, and counts toward its
      per-token bucket, as §6's refused redemption does. Its `ref` is the upload's id. No entry the
      address route appends, `context.fetch` or `upload.put`, carries the address's `sig`, its
-     `expires_at` or `put_url`; each names the upload by its id (**a1p**, not running). An address
+     `expires_at` or `put_url`; each names the upload by its id (**a1p**; running at checks 1 to
+     4, not at 5 to 7). An address
      replayed after its spend is refused at check 4 each time it arrives, appending its
      `context.fetch` and counting in its opener's bucket, as a replayed grant does; once that
      bucket holds, the replay, the opener's own downloads (§6) and the use of its other addresses
@@ -1255,7 +1262,8 @@ storage (v0.7 §S).
      `sig`'s sha256 and its `expires_at`, and the door writes neither the address nor its query to
      any log. `put_url` is carried only by the answers that hand it out (item 1's open, the
      address route and the tools that mirror them): no error body, no probe's `ref` and no orphan
-     row of `GET /v1/pending` carries it (**a1p**, not running).
+     row of `GET /v1/pending` carries it (**a1p**; running for the address route's refusals and
+     the door's logs; not running for the answers that hand it out, as none is issued yet).
 3. **Item.** `POST /v1/items` with `{"kind": "artifact", "upload": <id>, "scope"?, "key"?, "tags"?}`
    writes the item, `unverified` like every write. The id must be the caller's own, staged, and not yet
    itemised; `scope`, when given, must equal the upload's; otherwise §3's refusal. Bytes and item are two

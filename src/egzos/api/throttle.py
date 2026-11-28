@@ -16,8 +16,9 @@ bucket under a per-container secret: it pairs a release with its tally, rotates 
 and never discloses the bucket's key — a source address never reaches the chain.
 
 A `BlobGrant` redemption whose descriptor does not verify counts as a `401` does, and the tally
-counts it under `forged` (rest.md §6). A third bucket, keyed on the `Token.id` a verified
-descriptor names, counts that token's refused redemptions alone (the Chief on #184).
+counts it under `forged` (rest.md §6), as is an upload's address that fails its check 1 or 2
+(§4.4 item 2a). A third bucket, keyed on the `Token.id` a verified descriptor names (a grant's
+token, an address's opener), counts that token's refused redemptions alone (the Chief on #184).
 """
 
 from __future__ import annotations

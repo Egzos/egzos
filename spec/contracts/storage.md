@@ -324,8 +324,8 @@ forget_grants(expired_before)                    -> None    # drops the records 
 ```
 
 - **An upload's address is spent here too** (`rest.md` §4.4 item 2a; v0.7 §AL; **a1p**; running
-  in Trust's spend, made outside any block; not running at the door, which redeems no address
-  until item 2a's route runs): its record is the sha256 of its `sig` and its
+  in Trust's spend, made outside any block, and at the door, whose check 4 on
+  `PUT /v1/uploads/{id}` spends it): its record is the sha256 of its `sig` and its
   `expires_at`, under the same rules, and no address's `sig` is ever a grant's, so one record
   names one or the other.
 - **Every record is kept at least 900 seconds past its `expires_at`**, a grant's as well as an
