@@ -197,7 +197,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   U+034F, the whole tag block) but the text and emoji presentation selectors U+FE0E and U+FE0F, is
   what the command line prints as escapes, in words and with `--json`, with the presence page's
   error line, and the message, traceback and stack of every `mcp` and `egzos` log record are
-  escaped on whichever handler they reach.
+  escaped on whichever handler they reach. The presence page, where a person confirms an act, and
+  the lifeboat's pages (`egzoscore web`) draw the same class as escapes in every value that came
+  from an item, a file, a place, a proposal, a token's name or a request (a surrogate held in
+  stored text, which the lifeboat drew as U+FFFD, now shows as its escape too), while a link, a
+  form action and a form value keep their characters, so each leads and submits what it did.
 
 ## [0.2.0] — the door opens, and the package becomes egzoscore (2026-11-15)
 

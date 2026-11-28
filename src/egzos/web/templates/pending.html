@@ -8,7 +8,7 @@
     {%- if rows or notices %}
     <ul>
       {%- for r in rows %}
-      <li><a href="/pending/{{ r.id }}"{% if r.id == open_id %} aria-current="true" class="open"{% endif %}><span class="kind">{{ r.label }}</span><span class="title">{{ r.title }}</span><span class="meta">{{ r.meta }}</span></a></li>
+      <li><a href="/pending/{{ r.id | sent }}"{% if r.id == open_id %} aria-current="true" class="open"{% endif %}><span class="kind">{{ r.label }}</span><span class="title">{{ r.title }}</span><span class="meta">{{ r.meta }}</span></a></li>
       {%- endfor %}
       {#- Quarantine notices, pinned at the end (the tap spec §3.1, R3): the only red in the queue. #}
       {%- for n in notices %}
@@ -72,7 +72,7 @@
       {%- endif %}
     </section>
 
-    <section role="region" aria-labelledby="presence-h" class="box" id="presence" data-acts{% if detail.arm %} hx-get="/pending/{{ detail.id }}" hx-trigger="load delay:{{ refresh or 10 }}s" hx-select="#presence" hx-target="this" hx-swap="outerHTML"{% endif %}>
+    <section role="region" aria-labelledby="presence-h" class="box" id="presence" data-acts{% if detail.arm %} hx-get="/pending/{{ detail.id | sent }}" hx-trigger="load delay:{{ refresh or 10 }}s" hx-select="#presence" hx-target="this" hx-swap="outerHTML"{% endif %}>
       <h2 id="presence-h">{{ S["section.presence"] }}</h2>
       {%- if message %}
       <p class="outcome{% if message[0] in ('error', 'lapsed') %} alarm-text{% endif %}" role="status">{{ message[1] }}</p>
@@ -82,13 +82,13 @@
       <p>{{ detail.presence }}</p>
       {%- if detail.terms %}<p class="mono">{{ detail.terms }}</p>{% endif %}
       {% include "_window.html" %}
-      <form method="post" action="/pending/{{ detail.id }}" class="acts" hx-post="/pending/{{ detail.id }}" hx-target="#presence" hx-select="#presence" hx-swap="outerHTML" hx-indicator="#presence" hx-disabled-elt="#presence button">
-        <input type="hidden" name="csrf" value="{{ detail.csrf }}">
+      <form method="post" action="/pending/{{ detail.id | sent }}" class="acts" hx-post="/pending/{{ detail.id | sent }}" hx-target="#presence" hx-select="#presence" hx-swap="outerHTML" hx-indicator="#presence" hx-disabled-elt="#presence button">
+        <input type="hidden" name="csrf" value="{{ detail.csrf | sent }}">
         {%- if detail.blocked %}
         <p class="alarm-line" role="status">{{ detail.blocked }}</p>
         {%- elif detail.arm %}
-        <input type="hidden" name="arm" value="{{ detail.arm.token }}">
-        <input type="hidden" name="mode" value="{{ detail.arm.mode }}">
+        <input type="hidden" name="arm" value="{{ detail.arm.token | sent }}">
+        <input type="hidden" name="mode" value="{{ detail.arm.mode | sent }}">
         <button class="act" name="step" value="confirm"><span class="idle">{{ S["act.confirm"] }}</span><span class="busy">{{ S["act.inflight"] }}</span></button>
         <span class="sr" aria-live="polite">{{ S["act.confirm.sr"] }}</span>
         {%- else %}

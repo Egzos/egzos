@@ -6,8 +6,10 @@ Anything an agent wrote (a title, a body, a scope it probed) can reach the owner
 `ls`, `find`, `fetch` or an error line. Control characters there are not text: an escape sequence
 can rewrite what is on screen or reach the clipboard, bidi controls can reorder a line, and an
 invisible character can carry words no reader sees. So every character of one class (`_UNSAFE`)
-is shown as its escape, visible and inert, on the command line, the presence page's error line,
-the MCP door and its log lines alike. Newline and tab stay: bodies have lines.
+is shown as its escape, visible and inert, on the command line, the MCP door and its log lines, and
+in every value the presence page and the lifeboat's pages draw; a link, a form action and a form
+value on those pages keep their characters, so each leads and submits what it did. Newline and tab
+stay: bodies have lines.
 """
 
 from __future__ import annotations
@@ -82,6 +84,6 @@ def inert(text: str) -> str:
 
 
 def replaced(text: str) -> str:
-    """`text` with each surrogate code point replaced by U+FFFD, for a surface that draws text
-    rather than escaping it."""
+    """`text` with each surrogate code point replaced by U+FFFD, for a value a page draws as given
+    because it is sent back or followed (a form value, a link)."""
     return _SURROGATE.sub("\ufffd", text)

@@ -47,7 +47,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from egzos._term import replaced
+from egzos._term import replaced, safe
 from egzos.authz.presence import (
     ARM_SECONDS,
     Presence,
@@ -82,13 +82,24 @@ _UNRESERVED = re.compile(r"[A-Za-z0-9\-._~]+")
 _TEMPLATES = Jinja2Templates(directory=str(resources.files("egzos.web").joinpath("templates")))
 
 
+class _Sent(str):
+    """A value a page sends back or leads to (a link, a form action, a form value): the `sent`
+    filter marks it, and it is drawn as given, so the link goes where it went and the form posts
+    what it held."""
+
+
 def _drawn(value: Any) -> Any:
-    """Every value a page draws, as text a response can encode: a surrogate code point, which is
-    not text, is drawn as U+FFFD. Escaped markup stays markup."""
-    return type(value)(replaced(value)) if isinstance(value, str) else value
+    """Every value a page draws, as text a response can encode. Each character of the escape class
+    is drawn as its escape (`_term.safe`), as the command line prints it; the template escapes the
+    HTML after. A value marked `sent` keeps its characters, a surrogate code point, which is not
+    text, drawn as U+FFFD. Escaped markup stays markup."""
+    if isinstance(value, _Sent):
+        return _Sent(replaced(value))
+    return type(value)(safe(value)) if isinstance(value, str) else value
 
 
 _TEMPLATES.env.finalize = _drawn
+_TEMPLATES.env.filters["sent"] = _Sent
 
 
 # --- formats (lifeboat.md §5) ----------------------------------------------------------------------

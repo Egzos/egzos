@@ -454,7 +454,7 @@ def _style(stylesheet: str | None) -> str:
     """Inline for the CLI's own one-page server; a link to the host's copy of `tap_css()` when the
     lifeboat hosts the page, so the lifeboat's CSP stays `style-src 'self'` (lifeboat.md §18)."""
     if stylesheet:
-        return f'<link rel=stylesheet href="{_e(stylesheet)}">'
+        return f'<link rel=stylesheet href="{_sent(stylesheet)}">'
     return f"<style>{_tokens_css()}{TAP_STYLE}</style>"
 
 
@@ -465,6 +465,13 @@ def _tokens_css() -> str:
 
 
 def _e(value: Any) -> str:
+    """Every value the page shows, as HTML: each character of the escape class is drawn as its
+    escape (`_term.safe`), as the command line prints it, then the text is HTML-escaped."""
+    return html.escape(safe("" if value is None else str(value)), quote=True)
+
+
+def _sent(value: Any) -> str:
+    """A URL the page leads to, HTML-escaped and otherwise as given: it is followed, not read."""
     return html.escape("" if value is None else str(value), quote=True)
 
 
@@ -650,7 +657,7 @@ class Tap:
         )
 
     def outcome_page(self, text: str, back: str | None = None) -> str:
-        link = f'<p><a href="{_e(back)}">Return to pending</a></p>' if back else ""
+        link = f'<p><a href="{_sent(back)}">Return to pending</a></p>' if back else ""
         return (
             "<!doctype html><html lang=en><head><meta charset=utf-8>"
             f"<title>egzos · presence</title>{_style(self.stylesheet)}</head>"

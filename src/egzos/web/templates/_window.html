@@ -1,7 +1,7 @@
 {#- Copyright 2026 Ali Sasanian -#}
 {#- SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0 -#}
 {%- if window_text %}
-<section id="window" role="status" hx-get="/pending/{{ pid }}/window" hx-trigger="every 15s" hx-swap="outerHTML"><p class="mono">{{ window_text }}</p></section>
+<section id="window" role="status" hx-get="/pending/{{ pid | sent }}/window" hx-trigger="every 15s" hx-swap="outerHTML"><p class="mono">{{ window_text }}</p></section>
 {%- else %}
 <section id="window"></section>
 {%- endif %}

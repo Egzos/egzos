@@ -6,7 +6,7 @@
   <form role="search" method="get" action="/">
     <h1 tabindex="-1" autofocus><label for="q">{{ S["search.label"] }}</label></h1>
     <div class="searchrow">
-      <input id="q" name="q" value="{{ q }}" placeholder="{{ S['search.placeholder'] }}"{% if invalid %} aria-describedby="q-invalid"{% endif %}>
+      <input id="q" name="q" value="{{ q | sent }}" placeholder="{{ S['search.placeholder'] }}"{% if invalid %} aria-describedby="q-invalid"{% endif %}>
       <button>{{ S["search.button"] }}</button>
     </div>
     {%- if q %}
@@ -25,13 +25,13 @@
   <ul class="rows">
     {%- for r in rows %}
     <li>
-      <a href="/items/{{ r.id }}"><span class="kind">{{ r.kind }}</span><span class="title{% if r.untitled %} ink-3{% endif %}" title="{{ r.title }}">{{ r.title }}</span><code class="scope">{{ r.scope }}</code><span class="stamp stamp--{{ r.status }}">{{ r.status }}</span><time datetime="{{ r.updated }}">{{ r.age }}</time></a>
+      <a href="/items/{{ r.id | sent }}"><span class="kind">{{ r.kind }}</span><span class="title{% if r.untitled %} ink-3{% endif %}" title="{{ r.title }}">{{ r.title }}</span><code class="scope">{{ r.scope }}</code><span class="stamp stamp--{{ r.status }}">{{ r.status }}</span><time datetime="{{ r.updated }}">{{ r.age }}</time></a>
       <p class="meta">{{ t("row.meta", actor=r.who, version=r.version) }}{% for tag in r.tags %} · <code>#{{ tag }}</code>{% endfor %}</p>
     </li>
     {%- endfor %}
   </ul>
   {%- if next %}
-  <nav aria-label="More results"><a class="next" href="{{ next }}">{{ S["results.next"] }}</a></nav>
+  <nav aria-label="More results"><a class="next" href="{{ next | sent }}">{{ S["results.next"] }}</a></nav>
   {%- endif %}
   {%- endif %}
   {%- endif %}

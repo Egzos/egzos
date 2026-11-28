@@ -6,7 +6,7 @@
   <p class="ref"><span title="{{ item.id }}">{{ ref }}</span> <code class="sr">{{ item.id }}</code></p>
   <h1 tabindex="-1" autofocus{% if untitled %} class="ink-3"{% endif %}>{{ heading }}</h1>
   {%- set where = around("item.scope", "scope", ring=ring) if ring else around("item.scope.root", "scope") %}
-  <p class="where">{{ where[0] }}<a href="/?q=scope:{{ scope | urlencode }}"><code>{{ scope }}</code></a>{{ where[1] }}{% if engine %} · {{ t("item.titled", engine=engine) }}{% endif %} <span class="stamp stamp--{{ item.status }}">{{ item.status }}</span></p>
+  <p class="where">{{ where[0] }}<a href="/?q=scope:{{ scope | urlencode | sent }}"><code>{{ scope }}</code></a>{{ where[1] }}{% if engine %} · {{ t("item.titled", engine=engine) }}{% endif %} <span class="stamp stamp--{{ item.status }}">{{ item.status }}</span></p>
 
   <section>
     <h2>{{ S["section.content"] }}</h2>
@@ -24,7 +24,7 @@
     <p class="ink-3">{{ S["content.empty"] }}</p>
     {%- endif %}
     {%- if cut %}
-    <p><a href="/items/{{ item.id }}?full=1">{{ S["content.more"] }}</a></p>
+    <p><a href="/items/{{ item.id | sent }}?full=1">{{ S["content.more"] }}</a></p>
     {%- endif %}
   </section>
 
@@ -33,7 +33,7 @@
     <dl>
       {%- for label, value in prov %}
       <dt>{{ label }}</dt>
-      <dd>{% if label == "derived from" and derived_link %}<a href="/items/{{ derived_link }}"><code>{{ value }}</code></a>{% elif value %}<code>{{ value }}</code>{% else %}{{ S["prov.null"] }}{% endif %}</dd>
+      <dd>{% if label == "derived from" and derived_link %}<a href="/items/{{ derived_link | sent }}"><code>{{ value }}</code></a>{% elif value %}<code>{{ value }}</code>{% else %}{{ S["prov.null"] }}{% endif %}</dd>
       {%- endfor %}
     </dl>
   </section>
@@ -66,16 +66,16 @@
   {#- lifeboat.md §18: with htmx the form posts in place and the acts block is swapped; in flight
        (R9) the button reads Promoting…, every act is disabled and the block is aria-busy. Without
        JS the same form posts the whole page. An armed block lapses back after its 10 s. #}
-  <section class="acts" id="acts" data-acts{% if arm %} hx-get="/items/{{ item.id }}" hx-trigger="load delay:{{ refresh or 10 }}s" hx-select="#acts" hx-target="this" hx-swap="outerHTML"{% endif %}>
+  <section class="acts" id="acts" data-acts{% if arm %} hx-get="/items/{{ item.id | sent }}" hx-trigger="load delay:{{ refresh or 10 }}s" hx-select="#acts" hx-target="this" hx-swap="outerHTML"{% endif %}>
     {%- if message %}
     <p class="outcome{% if message[0] in ('error', 'lapsed') %} alarm-text{% endif %}" role="status">{{ message[1] }}</p>
     {%- endif %}
     {%- if can_promote %}
-    <form method="post" action="/items/{{ item.id }}/promote" hx-post="/items/{{ item.id }}/promote" hx-target="#acts" hx-select="#acts" hx-swap="outerHTML" hx-indicator="#acts" hx-disabled-elt="#acts button">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="version" value="{{ version }}">
+    <form method="post" action="/items/{{ item.id | sent }}/promote" hx-post="/items/{{ item.id | sent }}/promote" hx-target="#acts" hx-select="#acts" hx-swap="outerHTML" hx-indicator="#acts" hx-disabled-elt="#acts button">
+      <input type="hidden" name="csrf" value="{{ csrf | sent }}">
+      <input type="hidden" name="version" value="{{ version | sent }}">
       {%- if arm %}
-      <input type="hidden" name="arm" value="{{ arm }}">
+      <input type="hidden" name="arm" value="{{ arm | sent }}">
       <button class="act"><span class="idle">{{ S["act.promote.confirm"] }}</span><span class="busy">{{ S["act.promote.inflight"] }}</span></button>
       <span class="sr" aria-live="polite">{{ S["act.promote.sr"] }}</span>
       {%- else %}
@@ -84,7 +84,7 @@
     </form>
     {%- endif %}
     {%- if artifact %}
-    <a class="ghost" href="/items/{{ item.id }}/download">{{ S["content.download"] }}</a>
+    <a class="ghost" href="/items/{{ item.id | sent }}/download">{{ S["content.download"] }}</a>
     {%- endif %}
   </section>
 </main>
