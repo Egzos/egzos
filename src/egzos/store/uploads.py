@@ -19,13 +19,14 @@ item, a copy included, still holds (rest.md §4).
 from __future__ import annotations
 
 import calendar
+import contextlib
 import logging
 import re
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterator
+from typing import Any, NamedTuple
 
-from egzos._ids import ulid
+from egzos._ids import ulid, ulid_ms
 from egzos._types import UploadRecord
 from egzos.backends.base import Backend
 from egzos.identity import principal_id, principal_of
@@ -49,6 +50,14 @@ _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
 log = logging.getLogger(__name__)
+
+
+class Staged(NamedTuple):
+    """A transfer's bytes hashed before the lock, and their name in staging (None: unwritten)."""
+
+    name: str | None
+    sha256: str
+    size: int
 
 
 class Promoted(Exception):
@@ -229,8 +238,31 @@ class Uploads:
         not `size` bytes. Returns `staged` or the refusal's reason (`already`, `too_many_uploads`,
         `length`, `hash`), each recorded by `upload.put`; None, and nothing appended, if the id is
         not the caller's live upload."""
-        digest = BlobStore.digest(data) if data is not None else None
-        with self.backend.atomic():
+        record = self.live(token, upload_id)
+        staged = self.stage(data, record) if data is not None and record is not None else None
+        return self.record(token, upload_id, staged)
+
+    def stage(self, data: bytes | bytearray, record: UploadRecord) -> Staged:
+        """`put`'s half before the write lock, on any thread, reading no state: `data` hashed, and
+        where `record` awaits bytes of that size and sha256, written under a name of this transfer's
+        own (`stage_as`; rest.md §4.4 item 2a). A failure part-way deletes what it wrote."""
+        digest = BlobStore.digest(data)
+        if record["staged"] or len(data) != record["size"] or digest != record["sha256"]:
+            return Staged(None, digest, len(data))
+        # Made after the caller found the upload live, from the clock its hour is kept by (`sweep`).
+        staged = Staged(ulid(int(self.clock() * 1000)), digest, len(data))
+        try:
+            self.blobs.stage_as(staged.name, data)
+        except BaseException:
+            self.abandon(staged)
+            raise
+        return staged
+
+    def record(self, token: Token, upload_id: str, staged: Staged | None) -> str | None:
+        """`put`'s half under the write lock, answering as `put` does, which moves the copy to its
+        address (`BlobStore.settle`) last. Short of the move, any end deletes that copy alone;
+        after it, a failed COMMIT leaves the address's bytes to the sweep."""
+        with self._abandoning(staged), self.backend.atomic():
             record = self.live(token, upload_id)
             if record is None:
                 return None
@@ -239,9 +271,9 @@ class Uploads:
                 reason = "already"
             elif record.get("client") and self._person_full(record):
                 reason = "too_many_uploads"  # §4.4 item 1: its person's 16, counted again here
-            elif data is None or len(data) != record["size"]:
+            elif staged is None or staged.size != record["size"]:
                 reason = "length"
-            elif digest != record["sha256"]:
+            elif staged.sha256 != record["sha256"] or staged.name is None:
                 reason = "hash"
             elif not self.backend.spend_upload(upload_id, "bytes"):
                 reason = "already"
@@ -249,9 +281,28 @@ class Uploads:
                 "outcome": "refused", "reason": reason})
             if reason is None:
                 self.backend.put_upload({**record, "staged": True})
-                assert data is not None
-                self.blobs.stage(data)  # last: a failure before it rolls the spend back
+                assert staged is not None and staged.name is not None
+                self.blobs.settle(staged.name, staged.sha256)  # last: a failure rolls back
         return reason or "staged"
+
+    @contextlib.contextmanager
+    def _abandoning(self, staged: Staged | None) -> Iterator[None]:
+        """Once the block inside has ended, however: the transfer's copy, moved or not, is gone."""
+        try:
+            yield
+        finally:
+            self.abandon(staged)
+
+    def abandon(self, staged: Staged | None) -> None:
+        """Delete the copy a transfer staged under its own name, and nothing else: never bytes at
+        an address, which another upload may hold. One that fails is the open-time sweep's."""
+        if staged is None or staged.name is None:
+            return
+        try:
+            self.blobs._drop(staged.name)
+        except Exception as e:
+            log.warning("a transfer's own copy was not deleted (%s); the next open's sweep does",
+                        type(e).__name__)
 
     # -- 3 · item -------------------------------------------------------------------------------
     def item(self, token: Token, upload_id: str, *, scope: Node | None, key: str | None,
@@ -323,12 +374,19 @@ class Uploads:
         returned. The rule is broader than its reason, a crash between a COMMIT and its delete: it
         also takes bytes staged by an act whose block rolled back, which nothing recorded either,
         so deleting them completes that rollback. No purge, since nothing is timed, and nothing is
-        appended: each such delete finishes an act the chain already holds, or one it never did."""
+        appended: each such delete finishes an act the chain already holds, or one it never did.
+        A transfer's own copy that no transfer can record any more goes too, and is counted."""
         with self.backend.atomic():
             gone = [sha for sha in self.blobs._staged_names() if not self._shared(sha)]
             for sha in gone:
                 self.blobs._unstage(sha)
-        return len(gone)
+            # A name made an upload's hour ago or more was made after its upload was found live
+            # (rest.md §4.4 item 2a), so no step records it now; a younger one may be running.
+            before = (self.clock() - UPLOAD_TTL_SECONDS) * 1000
+            own = [name for name in self.blobs._own_names() if ulid_ms(name) <= before]
+            for name in own:
+                self.blobs._drop(name)
+        return len(gone) + len(own)
 
     def _staged_at(self, sha: str) -> set[str]:
         """The live items whose bytes are staged at `sha`: an artifact written from an upload that

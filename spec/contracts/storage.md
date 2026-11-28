@@ -361,8 +361,8 @@ atomic()                                         -> context manager   # every wr
   the chain never forks. The store keeps one successor per entry whatever the lock, because an
   append outside a block reads the head before it holds the lock.
 
-**A block's `BlobStore` calls run inside it, and its deletes after its COMMIT.** `put`, `stage` and
-`promote`'s copy run inside the block. The staged copy a `promote` leaves behind, and the bytes a
+**A block's `BlobStore` calls run inside it, and its deletes after its COMMIT.** `put`, `stage`,
+`settle` and `promote`'s copy run inside the block, `stage_as` before it (`rest.md` §4.4 item 2a). The staged copy a `promote` leaves behind, and the bytes a
 `discard` removes, are deleted only once the outermost block has committed, each in a short block
 of its own that first re-checks that no live upload or staged item still holds the address, so a
 stage of the same bytes committed in between keeps them. A blob write is not a
@@ -376,10 +376,12 @@ nothing staged and changes nothing, so no item is ever verified without its byte
 COMMIT leaves at a promoted address with nothing referring to them are never served (§4, `rest.md`
 §6). Staged bytes no live record holds, which a crash between a COMMIT and its delete leaves, are
 deleted by the next open, under the lock, after the same re-check. **a1p** (v0.7 §AF); not
-running: both stores delete inside the block today (#342). A transfer holds the lock for as long as it takes, and a slow one reaches every other writer
-as `StorageBusy`. **a1p**, reading v0.7 §AF's "one person's container bears" synchronous database
-calls as covering transfers too. `TODO(a1p)`, #283, before a container serves more than one
-person: moving transfers out of the lock.
+running: both stores delete inside the block today (#342). The same sweep deletes a transfer's
+own copy that no transfer can record any more (`rest.md` §4.4 item 2a): running on item 2's
+route. A transfer holds the lock only to record its bytes and move them to their address: they
+are read, hashed and written before it. **a1p**; running on item 2's route, where the body is
+still read whole into memory, once. `TODO(a1p)`, #283, before a container serves more than one
+person: the address route's transfer, and a body read in parts.
 
 ## 3.7 · What every substrate keeps, and how it is named
 
@@ -471,6 +473,8 @@ and how a container names its own.
 ```
 put(data)      -> sha256        # promoted store, dedup by construction
 stage(data)    -> sha256        # staging prefix, invisible to resolution
+stage_as(name, data) -> None    # staging/<name>, a transfer's own name no address takes
+settle(name, sha)    -> None    # staging/<name> -> staging/<sha> whole, or dropped if staged there
 promote(sha)   -> bool          # staging -> promoted: a person's or a kept agent's write, or approval
 get(sha)       -> bytes | None
 exists(sha)    -> bool
@@ -479,7 +483,10 @@ discard(sha)   -> bool          # deletes staged bytes only; True if there were 
 
 Two prefixes under the blob root: `sha256/<hash>` for promoted bytes and `staging/<hash>` for staged
 bytes. `put` is idempotent — an identical write of existing content is a no-op returning the same
-address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; not running).
+address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; not running). Under
+`staging/` a transfer's copy sits under a name of its own, a ULID, which no address takes
+(`stage_as`), until `settle` moves it to its address whole, by a rename where the store has one, or
+drops it where bytes are staged there already. **a1p** (v0.7 §AL); running on `rest.md` §4.4 item 2.
 
 **The blob root is a directory or an object-store prefix**: the home's `blobs/` locally, and for a
 container egzos hosts a prefix in its own project's Storage, named by §3.7's variables, its own

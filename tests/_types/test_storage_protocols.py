@@ -44,7 +44,8 @@ CONTAINER_STATE = frozenset(
     }
 )
 
-BLOB_STORE = frozenset({"put", "stage", "promote", "get", "exists", "discard"})
+BLOB_STORE = frozenset({"put", "stage", "stage_as", "settle", "promote", "get", "exists",
+                        "discard"})
 
 
 def _methods(protocol: type) -> frozenset[str]:
@@ -89,7 +90,7 @@ def test_blob_store_exposes_no_read_path_into_staging():
     `get` and `exists` address `sha256/<hash>` only; the guard here is that no *additional* reader
     appears alongside them, since a `get_staged`/`list_staging` would make staging resolvable.
     """
-    writers = {"put", "stage", "promote", "discard"}
+    writers = {"put", "stage", "stage_as", "settle", "promote", "discard"}
     readers = {name for name in _methods(t.BlobStore) if name not in writers}
     assert readers == {"get", "exists"}
 

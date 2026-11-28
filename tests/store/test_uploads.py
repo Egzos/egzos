@@ -222,3 +222,28 @@ def test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds(box, blobs,
     for data in (DATA, b"an open upload's", b"an orphan's"):
         assert staged(blobs, hashlib.sha256(data).hexdigest()) == data
     assert again.backend.audit_last() == head and again.backend.get(item.id) is not None
+
+
+@pytest.mark.parametrize("rival", ["promote", "tombstone"])
+@pytest.mark.parametrize("first", ["the rival", "the locked step"])
+def test_a_put_racing_a_promote_or_a_tombstone_of_the_same_address_loses_or_wins_whole(
+        box, blobs, staged, rival, first):
+    """rest.md §4.4 item 2a: a transfer's copy reaches the address only in its locked step."""
+    item = _item(box)
+    record = box.uploads.open(box.agent, scope=box.nodes.user_root(), name="n", mime="a/b",
+                              size=len(DATA), sha256=SHA)
+    transfer = box.uploads.stage(DATA, record)
+
+    def act():
+        if rival == "promote":
+            box.trust.promote(item, token=box.owner, actor=OWNER)
+        else:
+            assert box.uploads.tombstone(box.owner, item.id) is not None
+
+    if first == "the rival":
+        act()
+        assert staged(blobs, SHA) is None  # nothing held them when its delete ran
+    assert box.uploads.record(box.agent, record["id"], transfer) == "staged"
+    if first == "the locked step":
+        act()
+    assert staged(blobs, SHA) == DATA and blobs._own_names() == []

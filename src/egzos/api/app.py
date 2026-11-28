@@ -45,7 +45,7 @@ from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
 from egzos._ids import is_ulid
-from egzos._types import StorageBusy
+from egzos._types import StorageBusy, UploadRecord
 from egzos.api.blobs import PULL_HEADERS, redeem
 from egzos.api.throttle import Throttle, throttle_key
 from egzos.backends.base import malformed
@@ -71,7 +71,7 @@ from egzos.store.blobs import grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
-from egzos.store.uploads import TooManyUploads, valid_open
+from egzos.store.uploads import Staged, TooManyUploads, Uploads, valid_open
 from egzos.store.uploads import person_of as opener_of
 from egzos.trust import HumanOnly, TrustError
 
@@ -151,19 +151,32 @@ async def _bounded(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _exactly(request: Request, size: int) -> bytes | None:
+async def _exactly(request: Request, size: int) -> bytearray | None:
     """An upload's bytes (rest.md §4.4 item 2): exactly `size` of them, or None. The door reads at
-    most `size` bytes, and none at all when the declared length already says otherwise."""
+    most `size` bytes, and none at all when the declared length already says otherwise. It is
+    still read whole into memory, once, into one buffer that grows as its bytes arrive."""
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdigit() or int(declared) != size):
         return None
-    chunks, got = [], 0
+    body, got = bytearray(), 0
     async for chunk in request.stream():
         got += len(chunk)
         if got > size:
             return None
-        chunks.append(chunk)
-    return b"".join(chunks) if got == size else None
+        body += chunk
+    return body if got == size else None
+
+
+async def _staged(uploads: Uploads, data: bytearray, record: UploadRecord) -> Staged:
+    """`Uploads.stage` on a worker thread, outside the write lock (rest.md §4.4 item 2a). A request
+    cancelled meanwhile leaves the worker writing: its copy is deleted once the worker is done."""
+    work = asyncio.ensure_future(asyncio.to_thread(uploads.stage, data, record))
+    try:
+        return await asyncio.shield(work)
+    except BaseException:
+        work.add_done_callback(
+            lambda done: done.cancelled() or done.exception() or uploads.abandon(done.result()))
+        raise
 
 
 async def _object(request: Request, allowed: set[str], required: set[str]) -> dict[str, Any]:
@@ -581,7 +594,9 @@ def create_app(
             return refusal()
         if c.uploads.turned_away(token, upload_id):  # its person's 16, before a byte is read
             return _json(429, {"error": "too_many_uploads"})
-        outcome = c.uploads.put(token, upload_id, await _exactly(request, record["size"]))
+        data = await _exactly(request, record["size"])
+        staged = None if data is None else await _staged(c.uploads, data, record)
+        outcome = c.uploads.record(token, upload_id, staged)
         if outcome is None:
             d.probe(token, upload_id)
             return refusal()

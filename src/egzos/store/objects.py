@@ -12,6 +12,8 @@ What each method relies on is read from `capability()`, never assumed:
   rolls back keeps the staged copy. Its delete, as `discard`'s, waits for the act's COMMIT
   (`defer`, §3.6); a crash before it leaves a staged copy a retried `promote` or the next open's
   sweep removes (§4).
+- `settle` moves a transfer's copy (`stage_as`) to its address whole: a rename where the service
+  has one, else a server-side copy and a delete, else a read, a write and a delete.
 - A blob is written as whole bytes in one `write`, never through `open(..., "wb")`, whose exit
   commits what was written so far. On a directory, an `fs_operator` writes to a temporary name on
   the root's own filesystem and renames it into place, so no blob is ever seen part-written.
@@ -31,7 +33,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from egzos.store.blobs import GRANT_QUERY, BlobStore, _check, _is_digest, grant_url
+from egzos.store.blobs import (
+    GRANT_QUERY,
+    BlobStore,
+    _check,
+    _check_own,
+    _is_digest,
+    _is_own,
+    grant_url,
+)
 
 if TYPE_CHECKING:
     import opendal
@@ -71,6 +81,7 @@ class ObjectBlobStore:
         can = op.capability()
         self.create_only = bool(can.write_with_if_not_exists)
         self.promotes_by = "copy+delete" if can.copy else "read+write+delete"
+        self.settles_by = "rename" if can.rename else self.promotes_by
         self.defer: Callable[[str], object] = self._unstage  # as the directory store's
 
     def put(self, data: bytes) -> str:
@@ -87,6 +98,29 @@ class ObjectBlobStore:
         sha = self.digest(data)
         self.op.write(f"staging/{sha}", data)  # never deduped against promoted bytes [0.3 · 41]
         return sha
+
+    def stage_as(self, name: str, data: bytes | bytearray) -> None:
+        """The directory store's `stage_as`: one whole write under the transfer's own name."""
+        _check_own(name)
+        self.op.write(f"staging/{name}", data)
+
+    def settle(self, name: str, sha: str) -> None:
+        """The directory store's `settle`, by the way `settles_by` names."""
+        _check_own(name)
+        _check(sha)
+        src, dst = f"staging/{name}", f"staging/{sha}"
+        if not self.op.exists(src):
+            raise FileNotFoundError("nothing is staged under that name")
+        if self.op.exists(dst):
+            self.op.delete(src)
+        elif self.settles_by == "rename":
+            self.op.rename(src, dst)
+        else:
+            if self.settles_by == "copy+delete":
+                self.op.copy(src, dst)
+            else:
+                self.op.write(dst, self.op.read(src))
+            self.op.delete(src)
 
     def promote(self, sha: str) -> bool:
         """The directory store's `promote` ([0.3 · 43]), decided by the staged bytes alone: any
@@ -141,3 +175,13 @@ class ObjectBlobStore:
         own listing, no `BlobStore` method and no reader's."""
         names = (entry.path.rpartition("/")[2] for entry in self.op.list("staging/"))
         return sorted(name for name in names if _is_digest(name))
+
+    def _drop(self, name: str) -> None:
+        """Delete a transfer's own copy now, if there is one; never an address."""
+        _check_own(name)
+        self.op.delete(f"staging/{name}")
+
+    def _own_names(self) -> list[str]:
+        """Every transfer's own name in staging, for the open-time sweep alone."""
+        names = (entry.path.rpartition("/")[2] for entry in self.op.list("staging/"))
+        return sorted(name for name in names if _is_own(name))

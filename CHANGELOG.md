@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **An upload's bytes are staged outside the lock** (`rest.md` §4.4 item 2a, `storage.md` §3.6, §4;
+  #405): a `PUT` to `/v1/uploads/{id}` is hashed and written on a worker thread under a name of the
+  transfer's own before the container's write lock is taken. Its answers and entries are unchanged.
 - **The upload's readings, settled** (`rest.md` §2, §4.4, §4.7, `storage.md` §3.5, §4, `events.md`
   §1; a note under v0.7 §AN): an agent's bytes are refused while its person holds 16, counted at
   admission and again when they are recorded; each transfer is admitted before its body is read,
