@@ -2,40 +2,38 @@
 
 ## Reporting a vulnerability
 
-Report privately via **GitHub Security Advisories**.
+Report it privately, through a GitHub security advisory:
+https://github.com/Egzos/egzos/security/advisories/new
 
-Go to: Security → Report a vulnerability (https://github.com/Egzos/egzos/security/advisories/new)
+Never open a public issue, pull request or discussion about a weakness that is not yet fixed. This repository is public, so anything posted there can be read by everyone before a fix exists.
 
-Do not open a public issue with a reproduction. A public issue with a repro is a zero-day disclosure. Use the advisory mechanism so the finding stays private until a fix is in place.
+A useful report says which version or commit you tested, what you did, what happened, and what an attacker gains. A short script or list of steps that shows the problem helps most.
 
-## Disclosure mechanics
+## What happens next
 
-This repository is public from Phase 0 (§L of the decisions log, `docs/build/egzos-decisions-v0.6-amendments.txt`). The disclosure split exists for that reason:
+1. The maintainer reviews every report and answers you in the advisory itself. Questions and discussion stay there, in private.
+2. If the report is confirmed, a fix is prepared in private. You may be asked to check it.
+3. When the fix is released, the advisory is published, with credit to you unless you ask not to be named.
 
-- **Security findings** live as private GitHub Security Advisories with the reproduction attached there. The regression test enters `adversarial/` only in the fix PR, at which point it flips from absent to passing. Before the fix lands, the repro stays out of the public tree.
-- **Non-security findings** (contract gaps, behavior bugs) use the xfail pattern: an `@pytest.mark.xfail_finding` test plus a public issue. The fix PR flips the marker to passing.
+## Supported versions
 
-An xfail with a repro in this public repository is a zero-day disclosure. That distinction is the whole reason for the split.
+Fixes go into the latest release. Today that is 0.2.x, published on PyPI as `egzoscore`. Older releases get no fixes.
+
+The `main` branch may hold fixes that are not yet in a release. If you install from PyPI, upgrade when a new release comes out.
 
 ## Scope
 
-The following surfaces are in scope:
+In scope:
 
-- The container (context store, trust engine, audit ledger)
-- The container's command (`egzoscore` and all subcommands)
-- The MCP server (stdio transport; remote transport in Phase 5)
-- The container's OAuth 2.1 authorization server (auth-code + PKCE, device-code, client registration, redirect-URI allowlist, AS metadata)
-- The lifeboat UI (server-rendered, in-process)
-- The `.xmb` export/import surface
+- The container: the store for items and files, the trust rules that decide who may see what, and the audit chain.
+- The `egzoscore` command and all of its subcommands.
+- The MCP server (the Model Context Protocol server that agents connect to), over stdio and over HTTP at `/mcp`.
+- The REST door: the HTTP interface under `/v1/` that `egzoscore serve --http` opens.
+- Sign-in: how the container checks sign-in tokens from the identity provider it is linked to, the grants that say who may do what there, and the confirm step (a Face ID, Touch ID or Windows Hello check) that guards changes such as granting access.
+- The local web page that `egzoscore web` opens on your own machine.
 
-## Pre-release status
+Weaknesses in the `egzos` command line, the separate program for an egzos cloud, will go to its own repository once that repository is public. Until then, report them here.
 
-egzos is pre-alpha. No product code has landed yet. The walking skeleton is Phase 0.1. Findings against the scaffold (boilerplate, stub code) are unlikely to be actionable but will be triaged.
+## No bounty
 
-## No bounty program
-
-There is no bug bounty program at this stage. We cannot pay for findings, but we will credit researchers in the advisory and changelog when a fix ships.
-
-## Contact
-
-Use GitHub Security Advisories (link above). The Chief reviews all advisories.
+There is no bug bounty program. Findings cannot be paid for, but reporters are credited in the published advisory.
