@@ -1,0 +1,319 @@
+# Copyright 2026 Ali Sasanian
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+"""rest.md §4.7's upload tools, open, address and discard: each calls the store functions its route
+calls, takes only the caller's own upload, and answers every refusal that names an upload as one,
+with the route's probe. The bytes travel by the caller's own `PUT` to `put_url`, with no bearer,
+and `put_url` appears in no answer but the one that asked for it. The file tools' descriptions name
+the limits in force each time the tool list is served. Over stdio and at `/mcp`, on sqlite, and
+on postgres when `EGZOS_TEST_POSTGRES` names a database, with `test_address_refusals.py`'s
+container."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import sys
+from pathlib import Path
+from unittest.mock import Mock
+from urllib.parse import urlsplit
+
+import httpx2
+import pytest
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "api"))
+import test_address_refusals as at_door  # noqa: E402
+
+from egzos._types import StorageBusy  # noqa: E402
+from egzos.container import OWNER  # noqa: E402
+from egzos.identity import GrantToken  # noqa: E402
+from egzos.mcp.server import NOT_LIVE, build, build_server  # noqa: E402
+from egzos.store.uploads import AGENT_BYTELESS_MAX, FILE_CALL_MAX_BYTES, MAX_HELD  # noqa: E402
+
+c = at_door.c
+OWN = "http://127.0.0.1:7426"  # the origin the test door binds
+DATA = b"hello"
+SHA = hashlib.sha256(DATA).hexdigest()
+GONE = {"ok": False, "reason": "upload not found"}
+ISSUED = {"ok", "upload", "expires_at", "put_url", "put_expires_at"}
+SHAPE = {"name": "a.bin", "mime": "a/b", "size": len(DATA), "sha256": SHA}
+
+
+def _session(c, token, calls, *, http=False):
+    """The tool list and each call's answer, through a real MCP client: over stdio as the door
+    started with `token`, or at the door's `/mcp` with `token` as the bearer."""
+    async def go(client):
+        listed = {t.name: t.description for t in (await client.list_tools()).tools}
+        out = [await client.call_tool(name, args) for name, args in calls]
+        return listed, [r.content[0].text if r.is_error else json.loads(r.content[0].text)
+                        for r in out]
+
+    async def run():
+        if not http:  # a provider's token is built per call, so it is never a stdio door's own
+            server = (build(c, lambda: token, origin=lambda: OWN) if isinstance(token, GrantToken)
+                      else build_server(c, token))
+            async with Client(server) as client:
+                return await go(client)
+        app = c.door.app
+        async with app.router.lifespan_context(app), httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            headers={"Authorization": f"Bearer {token.secret}"},
+        ) as h, Client(streamable_http_client(f"{OWN}/mcp", http_client=h)) as client:
+            return await go(client)
+
+    return asyncio.run(run())
+
+
+def _call(c, token, tool, http=False, **arguments):
+    return _session(c, token, [(tool, arguments)], http=http)[1][0]
+
+
+def _open(c, token, http=False, scope=None, **shape):  # `DATA`, in the caller's root by default
+    return _call(c, token, "egzos_upload_open", http, **{**SHAPE, **shape},
+                 scope=c.nodes.user_root().id if scope is None else scope)
+
+
+def _put(c, url, data=DATA):
+    parts = urlsplit(url)
+    return c.door.put(f"{parts.path}?{parts.query}", content=data)
+
+
+def _log(c):
+    return list(c.backend.audit_iter())
+
+
+@pytest.fixture(params=["stdio", "/mcp"])
+def http(request, c):
+    if request.param == "stdio":  # a stdio door hands out an address once an origin is named
+        c.set_config("identity.origin", OWN, token=c.owner)
+    return request.param == "/mcp"
+
+
+# -- open, then the bytes at put_url ---------------------------------------------------------------
+def test_an_open_hands_put_url_and_a_put_with_no_bearer_stages_the_bytes(c, http):
+    c.set_config("blobs.upload_max_bytes", len(DATA), token=c.owner)  # a file at the limit opens
+    before = len(_log(c))
+    opened = _open(c, c.bot, http)
+    assert set(opened) == ISSUED and opened["ok"] is True
+    assert opened["put_url"].startswith(f"{OWN}/v1/uploads/{opened['upload']}?")
+    record = c.backend.get_upload(opened["upload"])
+    assert (record["principal"], record["expires_at"]) == (c.bot.id, opened["expires_at"])
+    assert len(_log(c)) == before  # an open appends nothing, as at the route
+    r = _put(c, opened["put_url"])
+    assert (r.status_code, r.json()) == (200, {"upload": opened["upload"], "sha256": SHA})
+    assert c.backend.get_upload(opened["upload"])["staged"] is True
+
+
+def test_an_open_that_finds_the_store_busy_stays_open_for_a_fresh_address(c, http, monkeypatch):
+    one = Mock(side_effect=[StorageBusy(), {"put_url": "fresh", "put_expires_at": "then"}])
+    monkeypatch.setattr("egzos.mcp.server.issue", one)  # the one issue function, busy at first
+    opened = _open(c, c.bot, http)
+    assert set(opened) == {"ok", "upload", "expires_at"} and c.backend.get_upload(opened["upload"])
+    fresh = _call(c, c.bot, "egzos_upload_address", http, upload=opened["upload"])
+    assert fresh["put_url"] == "fresh"
+    assert [call.args[2]["id"] for call in one.call_args_list] == [opened["upload"]] * 2
+
+
+@pytest.mark.parametrize("why", ["stdio with no origin named", "a key that signs nothing"])
+def test_where_no_address_can_be_given_an_open_opens_nothing(c, why):
+    http = why == "a key that signs nothing"
+    if http:
+        (c.home / "grant.key").write_bytes(b"short")
+    before = len(_log(c))
+    for size in (5, FILE_CALL_MAX_BYTES):
+        assert _open(c, c.bot, http, size=size) == {"ok": False, "reason": "use_add_file"}
+    big = FILE_CALL_MAX_BYTES + 1
+    assert _open(c, c.bot, http, size=big) == {
+        "ok": False, "reason": "too_big", "limit": "file_call_max_bytes",
+        "max_bytes": FILE_CALL_MAX_BYTES}
+    assert c.backend.list_uploads() == [] and len(_log(c)) == before
+    if not http:  # nor a fresh address over stdio, for an upload the route opened
+        upload = c.uploads.open(c.bot, scope=c.nodes.user_root(), **SHAPE)["id"]
+        assert _call(c, c.bot, "egzos_upload_address", upload=upload) == GONE
+        assert "sig=" not in json.dumps(_log(c))
+
+
+def test_an_open_over_the_limit_is_too_big_naming_upload_max_bytes(c, http):
+    c.set_config("blobs.upload_max_bytes", 4, token=c.owner)
+    c.set_config("identity.origin", None, token=c.owner)  # the container's own limit comes first
+    before = len(_log(c))  # a size is a shape: no place is looked up for it
+    assert _open(c, c.bot, http, scope="Nowhere") == {"ok": False, "reason": "too_big",
+                                                      "limit": "upload_max_bytes", "max_bytes": 4}
+    for bad in ({"size": -1}, {"name": "a\u202eb"}, {"mime": "a/b; c=d"}, {"sha256": "A" * 64},
+                {"scope": ""}, {"scope": "x" * 1025}):
+        assert _open(c, c.bot, http, **{"scope": "x", "size": 1, **bad}) == (
+            "Error executing tool egzos_upload_open: invalid_request")
+    assert c.backend.list_uploads() == [] and len(_log(c)) == before
+
+
+# -- a fresh address -------------------------------------------------------------------------------
+def test_a_404_from_put_url_is_followed_by_a_fresh_address(c, http):
+    opened = _open(c, c.bot, http)
+    assert _put(c, opened["put_url"], b"wrong").status_code == 400  # it spends the address
+    assert _put(c, opened["put_url"]).status_code == 404
+    c.clock.now += 1
+    before = len(_log(c))
+    fresh = _call(c, c.bot, "egzos_upload_address", http, upload=opened["upload"])
+    assert set(fresh) == {"ok", "upload", "put_url", "put_expires_at"} and fresh["ok"] is True
+    assert fresh["put_url"] != opened["put_url"] and len(_log(c)) == before  # appends nothing
+    assert _put(c, fresh["put_url"]).status_code == 200
+    # Its bytes arrived: no address is given, and the refusal is the one every case gets.
+    assert _call(c, c.bot, "egzos_upload_address", http, upload=opened["upload"]) == GONE
+    (probe,) = _log(c)[-1:]
+    assert (probe["event"], probe["details"]["items"]) == ("context.fetch", [])
+
+
+# -- the caller's own upload alone -----------------------------------------------------------------
+def test_every_tool_takes_only_the_callers_own_upload_with_one_answer_and_the_routes_probe(c):
+    c.set_config("identity.origin", OWN, token=c.owner)
+    upload = _open(c, c.bot)["upload"]
+    other, reader = (c.auth.mint(principal="client", owner=n, client=n, role=role, scopes=["*"],
+                                 actor=OWNER, by_principal="interactive")
+                     for n, role in (("other", "contributor"), ("reader", "reader")))
+    keep = ("event", "actor", "principal", "subject", "scope")
+    probes = []
+    for token, tool, ref in [(other, "egzos_upload_address", upload),
+                             (other, "egzos_upload_discard", upload),
+                             (c.owner, "egzos_upload_address", upload),
+                             (reader, "egzos_upload_address", upload),
+                             (c.bot, "egzos_upload_address", at_door.GHOST),
+                             (c.bot, "egzos_upload_discard", at_door.GHOST),
+                             (c.bot, "egzos_upload_discard", "not-an-id")]:
+        before = len(_log(c))
+        assert _call(c, token, tool, upload=ref) == GONE
+        (probe,) = _log(c)[before:]
+        probes.append([probe[k] for k in keep] + [{**probe["details"], "ref": "-"}])
+        assert probe["details"]["ref"] == ref and probe["details"]["items"] == []
+    route = c.door.delete(f"/v1/uploads/{upload}",
+                          headers={"Authorization": f"Bearer {other.secret}"})
+    assert route.status_code == 404
+    (probe,) = _log(c)[-1:]
+    assert probes[1] == [probe[k] for k in keep] + [{**probe["details"], "ref": "-"}]
+    assert _open(c, c.bot, scope="Nowhere") == {"ok": False, "reason": "scope not found"}
+    assert _log(c)[-1]["details"]["ref"] == "Nowhere" and len(c.backend.list_uploads()) == 1
+    c.auth.revoke(c.bot.id, actor=OWNER, principal="interactive")  # one answer, nothing appended
+    before, own = len(_log(c)), {"upload": upload}
+    _, dead = _session(c, c.bot, [("egzos_upload_open", {"scope": "x", **SHAPE}),
+                                  ("egzos_upload_address", own), ("egzos_upload_discard", own)])
+    assert dead == [json.loads(NOT_LIVE)] * 3 and len(_log(c)) == before
+    assert c.backend.get_upload(upload)["discarded"] is False
+
+
+def test_a_persons_discard_of_an_orphan_its_agent_opened_stays_the_routes(c):
+    c.identity.grant_user("alice", name="alice", role="admin", scopes=["*"], actor=OWNER,
+                          principal="interactive")
+    c.backend.put_agent_registration({
+        "client_id": "one", "sub": "alice", "name": "one", "capabilities": ["remember"],
+        "scopes": ["*"], "created_at": "2026-11-28T00:00:00Z", "revoked": False})
+    agent, person = c.identity._agent("one", "alice"), c.identity._person("alice", "box")
+    upload = _open(c, agent)["upload"]
+    assert _put(c, _call(c, agent, "egzos_upload_address", upload=upload)["put_url"]).is_success
+    c.clock.now += 3601  # its bytes staged and its hour run out: its person's orphan
+    assert _call(c, person, "egzos_upload_discard", upload=upload) == GONE
+    assert c.backend.get_upload(upload)["discarded"] is False
+    assert c.uploads.discard(person, upload, admin=False)  # as `DELETE /v1/uploads/{id}` does
+
+
+def test_a_discard_frees_the_slot_and_appends_upload_discard(c, http):
+    opened = [_open(c, c.bot, http)["upload"] for _ in range(AGENT_BYTELESS_MAX)]
+    before = len(_log(c))
+    assert _open(c, c.bot, http) == {"ok": False, "reason": "too_many_uploads"}
+    assert len(c.backend.list_uploads()) == AGENT_BYTELESS_MAX and len(_log(c)) == before
+    assert _call(c, c.bot, "egzos_upload_discard", http, upload=opened[0]) == {"ok": True}
+    (entry,) = _log(c)[before:]
+    assert (entry["event"], entry["subject"], entry["actor"]) == (
+        "upload.discard", opened[0], "bot")
+    assert c.backend.get_upload(opened[0])["discarded"] is True
+    assert _open(c, c.bot, http, size=0, sha256=hashlib.sha256(b"").hexdigest())["ok"] is True
+    assert _call(c, c.bot, "egzos_upload_discard", http, upload=opened[0]) == GONE
+
+
+# -- put_url only in the answer that asked for it --------------------------------------------------
+def test_put_url_is_in_no_other_answer_no_entry_and_no_log_line(c, http, caplog):
+    caplog.set_level(logging.DEBUG)
+    opened = _open(c, c.bot, http)
+    fresh = _call(c, c.bot, "egzos_upload_address", http, upload=opened["upload"])
+    sigs = [urlsplit(u["put_url"]).query.rsplit("sig=", 1)[1] for u in (opened, fresh)]
+    _, answers = _session(c, c.bot, [
+        ("egzos_fetch", {}), ("egzos_inbox", {}), ("egzos_places", {}), ("egzos_limits", {}),
+        ("egzos_upload_discard", {"upload": at_door.GHOST}),
+        ("egzos_upload_address", {"upload": at_door.GHOST})], http=http)
+    _put(c, opened["put_url"], b"wrong")
+    _put(c, opened["put_url"])  # spent: refused
+    assert _call(c, c.bot, "egzos_upload_discard", http, upload=opened["upload"]) == {"ok": True}
+    lines = [r.getMessage() for r in caplog.records if not r.name.startswith("httpx")]
+    seen = [json.dumps([answers, _log(c), c.backend.list_uploads()]), *lines,  # its client aside
+            c.door.get("/v1/pending", headers={"Authorization": f"Bearer {c.owner.secret}"}).text]
+    assert all(s not in text and '"put_url"' not in text for text in seen for s in sigs)
+
+
+# -- the descriptions ------------------------------------------------------------------------------
+def test_the_descriptions_name_the_limits_in_force_when_the_list_is_served(c):
+    async def listed(client):
+        return {t.name: t.description for t in (await client.list_tools()).tools}
+
+    async def twice():  # one door, built once, listing before and after the limits change
+        app = c.door.app
+        async with app.router.lifespan_context(app), httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            headers={"Authorization": f"Bearer {c.bot.secret}"},
+        ) as h, Client(streamable_http_client(f"{OWN}/mcp", http_client=h)) as client:
+            first = await listed(client)
+            c.set_config("blobs.upload_max_bytes", 70000, token=c.owner)
+            c.backend.put_config("blobs.inline_max_bytes", 1234)  # read as it stands
+            seq = len(_log(c))
+            return first, await listed(client), seq
+
+    first, then, seq = asyncio.run(twice())
+    assert "up to 104857600 bytes (`upload_max_bytes`)" in first["egzos_upload_open"]
+    assert f"at most {FILE_CALL_MAX_BYTES} bytes" in first["egzos_add_file"]
+    assert "up to 70000 bytes (`upload_max_bytes`)" in then["egzos_upload_open"]
+    assert ("Where this door can give no address it opens nothing: a file up to 70000 bytes "
+            "answers `use_add_file`") in then["egzos_upload_open"]
+    assert "at most 70000 bytes" in then["egzos_add_file"]
+    assert "up to 1234 bytes (`inline_max_bytes`)" in then["egzos_get"]
+    assert len(_log(c)) == seq  # listing reads the limits and appends nothing
+
+
+#: rest.md §4.7, "Each file tool's description says": one fact a line, for the tools that state it.
+FACTS = [
+    ("egzos_upload_open", "`scope` is the place to save in. A place is named by its path"),
+    ("egzos_upload_open", "`size` is the file's length in bytes"),
+    ("egzos_upload_open", "`sha256` its SHA-256 as 64 lowercase hex characters"),
+    ("egzos_upload_open", "`mime` is a `type/subtype` with no parameters"),
+    ("egzos_add_file", "standard base64 with padding, on one line, with no `data:` prefix"),
+    ("egzos_add_file", "can reach this container sends every file through the upload tools"),
+    ("egzos_upload_open", "as the whole body of one `PUT` to `put_url`"),
+    ("egzos_upload_open", "sends the bytes, as they are,"),
+    ("egzos_upload_open", "with no `Authorization` header and any `Content-Type`"),
+    ("egzos_upload_open", "before `put_expires_at`"),
+    ("egzos_upload_open", "saved only by egzos_upload_finish, before `expires_at`"),
+    ("egzos_upload_address", "A `404` from `put_url` means one call to egzos_upload_address for a "
+     "fresh address, or to egzos_upload_finish where that answers `upload not found`, and a wait"),
+    ("egzos_upload_address", "a `400` means the bytes did not match `size` or `sha256`"),
+    ("egzos_upload_open", "no tool saves it, so tell your person its size and the limit"),
+    ("egzos_upload_open", "`too_many_uploads` means finish or discard your own uploads: an agent "
+     f"holds at most {AGENT_BYTELESS_MAX} open before their bytes arrive, and its person "
+     f"{MAX_HELD} at once"),
+    ("egzos_upload_open", "An answer with no `put_url` means asking egzos_upload_address for one"),
+    ("egzos_add_file", "A larger file answers `too_big` with the limit: send it with "
+     "egzos_upload_open"),
+    ("egzos_upload_address", "Any other upload answers `upload not found`"),
+    ("egzos_upload_discard", "Any other upload answers `upload not found`"),
+    ("egzos_upload_address", "a `429` means a fresh address after a wait, once your own or your "
+     "person's other transfers end (`too_many_transfers`) or your person frees a slot"),
+    ("egzos_get", "rides in `content`, with no `download`"),
+    ("egzos_get", "fetched once by your own code, with no bearer"),
+    ("egzos_upload_open", "`put_url` is a credential: it works once, for 900 seconds, at this "
+     "container only"),
+    ("egzos_upload_address", "at this container only; never show it or send it anywhere else"),
+]
+
+
+@pytest.mark.parametrize(("tool", "fact"), FACTS, ids=lambda v: v[:48])
+def test_the_descriptions_say_each_fact_the_contract_lists(c, tool, fact):
+    listed, _ = _session(c, c.bot, [])
+    assert fact in listed[tool]

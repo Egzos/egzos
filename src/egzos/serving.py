@@ -28,6 +28,12 @@ def limits(c: Container, token: Token) -> dict[str, Any]:
     container and no secret. Reading it appends one `context.fetch` with `read: limits`."""
     c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
                     client=token.client, read="limits", items=[], layers=[], withheld=0)
+    return in_force(c)
+
+
+def in_force(c: Container) -> dict[str, Any]:
+    """The answer `limits` serves, read as it stands and appending nothing: the MCP door's file
+    tools name these values in their descriptions each time the tool list is served (§4.7)."""
     return {
         "contract": CONTRACT_VERSION,
         "features": list(FEATURES),

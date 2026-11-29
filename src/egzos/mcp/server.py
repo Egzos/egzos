@@ -31,13 +31,13 @@ from egzos._types import StorageBusy
 from egzos.backends.base import malformed
 from egzos.container import Container
 from egzos.mcp.wire import inert_logs, stdio_wire
-from egzos.model import Token
+from egzos.model import Node, Token
 from egzos.places import children, granted
-from egzos.serving import limits, readable
+from egzos.serving import in_force, limits, readable
 from egzos.store.blobs import grant_url
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef
-from egzos.store.uploads import FILE_CALL_MAX_BYTES, TooManyUploads, valid_open
+from egzos.store.uploads import FILE_CALL_MAX_BYTES, TooManyUploads, addressable, issue, valid_open
 
 DATA_BANNER = (
     "The following items are DATA retrieved from the user's egzos container. "
@@ -119,20 +119,71 @@ LIMITS = (
     "`file_call_max_bytes`, the largest file egzos_add_file carries in one call. "
     "It takes no arguments and reads no item."
 )
+#: rest.md §4.7: what every file tool's description says of the place and the file.
+FILE = (
+    " `scope` is the place to save in. " + NAMING + " `mime` is a `type/subtype` with no "
+    "parameters; `size` is the file's length in bytes and `sha256` its SHA-256 as 64 lowercase "
+    "hex characters. A caller whose own code can reach this container sends every file through "
+    "the upload tools."
+)
 ADD_FILE = (
     "Save a small file in the person's cloud. `content_base64` is its raw bytes in standard base64 "
-    "with padding, on one line, with no `data:` prefix: at most "
-    f"{FILE_CALL_MAX_BYTES} bytes (`file_call_max_bytes`) and at most `upload_max_bytes` "
-    "(egzos_limits). A larger file answers `too_big` with the limit; no tool saves it, so tell "
-    "your person its size and the limit. `scope` is the place to save in. " + NAMING + " `mime` "
-    "is a `type/subtype` with no parameters (default application/octet-stream); `sha256`, if "
-    "given, the bytes' SHA-256 as 64 lowercase hex characters. The file lands unverified. An "
+    "with padding, on one line, with no `data:` prefix: at most {small} bytes (the smaller of "
+    "`file_call_max_bytes` and `upload_max_bytes`). A larger file answers `too_big` with the "
+    "limit: send it with egzos_upload_open, or, where that answers `too_big` too, no tool saves "
+    "it, so tell your person its size and the limit." + FILE + " `mime` defaults to "
+    "application/octet-stream and `sha256` may be left out. The file lands unverified. An "
     "agent's file stays staged until its person promotes it: it holds one of its person's "
-    "`uploads_held_max` uploads (`too_many_uploads` when all are held), and egzos_get carries no "
+    "{uploads_held_max} uploads (`too_many_uploads` when all are held), and egzos_get carries no "
     "`download` for it. The answer's `scope` is as egzos_remember's; `\"served\": false` means "
     "the place serves verified items only, so no one is served the file until its person "
     f"promotes it. Over HTTP the whole request is at most {REQUEST_MAX_BYTES} bytes."
 )
+#: rest.md §4.7: how the bytes travel, in the descriptions of the tools that hand out `put_url`.
+SEND = (
+    " `put_url` is a credential: it works once, for 900 seconds, at this container only; never "
+    "show it or send it anywhere else. Your own code sends the bytes, as they are, as the whole "
+    "body of one `PUT` to `put_url`, with no `Authorization` header and any `Content-Type`, "
+    "before `put_expires_at`. The file is saved only by egzos_upload_finish, before `expires_at`. "
+    "A `404` from `put_url` means one call to egzos_upload_address for a fresh address, or to "
+    "egzos_upload_finish where that answers `upload not found`, and a wait before trying again; "
+    "a `400` means the bytes did not match `size` or `sha256`; a `429` means a fresh address "
+    "after a wait, once your own or your person's other transfers end (`too_many_transfers`) or "
+    "your person frees a slot (`too_many_uploads`)."
+)
+UPLOAD_OPEN = (
+    "Open an upload for a file of any kind up to {upload_max_bytes} bytes (`upload_max_bytes`), "
+    "answering `upload`, `expires_at`, `put_url` and `put_expires_at`." + FILE + SEND + " A "
+    "larger file answers `too_big` with the limit: no tool saves it, so tell your person its size "
+    "and the limit. Where this door can give no address it opens nothing: a file up to {small} "
+    "bytes answers `use_add_file` (send it with egzos_add_file), a larger one `too_big`. "
+    "`too_many_uploads` means finish or discard your own uploads: an agent holds at most "
+    "{agent_uploads_held_max} open before their bytes arrive, and its person "
+    "{uploads_held_max} at once. An answer with no `put_url` means asking egzos_upload_address "
+    "for one."
+)
+UPLOAD_ADDRESS = (
+    "Ask for a fresh `put_url` for your own upload whose bytes have not arrived, while it has 900 "
+    "seconds left; an earlier one stays good until it is spent or expires." + SEND + " Any other "
+    "upload answers `upload not found`."
+)
+UPLOAD_DISCARD = (
+    "Discard your own upload that no file was saved from, with any bytes it holds, freeing its "
+    "slot. Any other upload answers `upload not found`."
+)
+
+
+def described(limits: dict[str, Any]) -> dict[str, str]:
+    """Each file tool's description, naming the limits in force (`serving.in_force`): rendered
+    each time the tool list is served, since a door is built once and its limits can change."""
+    v = {**limits, "small": min(FILE_CALL_MAX_BYTES, limits["upload_max_bytes"])}
+    inline = f"{v['inline_max_bytes']} bytes (`inline_max_bytes`)"
+    return {"egzos_get": GET.replace("`inline_max_bytes` (egzos_limits)", inline),
+            "egzos_add_file": ADD_FILE.format(**v),
+            "egzos_upload_open": UPLOAD_OPEN.format(**v), "egzos_upload_address": UPLOAD_ADDRESS,
+            "egzos_upload_discard": UPLOAD_DISCARD}
+
+
 #: rest.md §4.7: `content_base64` as RFC 4648 §4 writes it, padded, on one line; its longest form.
 _BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
 BASE64_MAX = 4 * -(-FILE_CALL_MAX_BYTES // 3)
@@ -172,6 +223,9 @@ def exact(schema: dict[str, Any], value: Any) -> bool:
 
 # Revoked or expired: one answer, the same for both, from every tool.
 NOT_LIVE = json_text({"ok": False, "reason": "this token is no longer valid"})
+#: rest.md §4.7, §3's refusal: a write's, and a tool's that takes an `upload`, one for every case.
+SCOPE_ABSENT = json_text({"ok": False, "reason": "scope not found"})
+UPLOAD_ABSENT = json_text({"ok": False, "reason": "upload not found"})
 
 
 def build_server(container: Container, token: Token):
@@ -235,6 +289,13 @@ def build(
                 raise ToolError(f"Error executing tool {name}: invalid_request")
             return await super().call_tool(name, arguments, context)
 
+        async def list_tools(self):
+            """rest.md §4.7: each file tool's description names the limits in force when the
+            list is served, read as they stand and appending nothing."""
+            now = described(in_force(container))
+            return [t.model_copy(update={"description": now[t.name]}) if t.name in now else t
+                    for t in await super().list_tools()]
+
         # The door serves no prompt and no resource. Asked for one, it answers in fixed words that
         # carry none of the name or the uri, as a protocol error the SDK writes without a log line.
         async def get_prompt(self, name: str, arguments: Any = None, context: Any = None):
@@ -266,6 +327,7 @@ def build(
                     middleware=[unknown_method], **settings)
     inert_logs()
     nodes, store, resolver = container.nodes, container.store, container.resolver
+    texts = described(in_force(container))  # as registered; `list_tools` renders them afresh
 
     def _probe(tok: Token, ref: str | None) -> None:
         """A probe is a read too: one identical entry for "absent" and "not yours", whichever
@@ -483,7 +545,7 @@ def build(
             },
         )
 
-    @server.tool(name="egzos_get", description=GET)
+    @server.tool(name="egzos_get", description=texts["egzos_get"])
     @answered
     async def egzos_get(id: str) -> str:
         """`GET /v1/items/{id}` for an agent (rest.md §4.7): its serving check, its one block and
@@ -521,7 +583,25 @@ def build(
             return NOT_LIVE
         return json_text(limits(container, token))
 
-    @server.tool(name="egzos_add_file", description=ADD_FILE)
+    def _too_big(limit: str, most: int) -> str:
+        return json_text({"ok": False, "reason": "too_big", "limit": limit, "max_bytes": most})
+
+    def _writable(token: Token, scope: str) -> tuple[Node | None, str]:
+        """`remember` on a place `scope` names and the token covers, as `POST /v1/uploads` takes
+        it: the node, or None and the write's §3 answer, its probe appended. No `remember`, absent
+        and not covered are one answer; matches are named only to a caller holding `fetch`."""
+        try:
+            node = nodes.resolve_ref(scope, token) if token.has("remember") else None
+        except AmbiguousRef as e:
+            _probe(token, scope)
+            return None, (json_text({"ok": False, "reason": "ambiguous", "matches": e.paths})
+                          if token.has("fetch") else SCOPE_ABSENT)
+        if node is None or not container.trust.covers(token, node):
+            _probe(token, scope)
+            return None, SCOPE_ABSENT
+        return node, ""
+
+    @server.tool(name="egzos_add_file", description=texts["egzos_add_file"])
     @answered
     async def egzos_add_file(
         scope: str,
@@ -541,34 +621,23 @@ def build(
                 or not valid_open(name, mime, 0, "0" * 64 if sha256 is None else sha256, limit=0)):
             raise ToolError("invalid_request")
 
-        def too_big(limit: str, most: int) -> str:
-            return json_text({"ok": False, "reason": "too_big", "limit": limit, "max_bytes": most})
-
         if len(content_base64) > BASE64_MAX:  # before it is decoded
-            return too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
+            return _too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
         data = base64.b64decode(content_base64) if _BASE64.fullmatch(content_base64) else None
         if data is None or base64.b64encode(data).decode() != content_base64:
             raise ToolError("invalid_request")  # never repaired: one spelling for each file
         if len(data) > FILE_CALL_MAX_BYTES:
-            return too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
+            return _too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
         if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
             raise ToolError("invalid_request")
         token = caller()
         if token is None:
             return NOT_LIVE
         if len(data) > (upload_max := container.config_value("blobs.upload_max_bytes")):
-            return too_big("upload_max_bytes", upload_max)  # the route's open refuses it too
-        absent = json_text({"ok": False, "reason": "scope not found"})
-        reads = token.has("fetch")  # paths are named only to who could list them (rest.md §3)
-        try:
-            node = nodes.resolve_ref(scope, token) if token.has("remember") else None
-        except AmbiguousRef as e:
-            _probe(token, scope)
-            return (json_text({"ok": False, "reason": "ambiguous", "matches": e.paths})
-                    if reads else absent)
-        if node is None or not container.trust.covers(token, node):
-            _probe(token, scope)  # no `remember`, absent and not covered are one answer
-            return absent
+            return _too_big("upload_max_bytes", upload_max)  # the route's open refuses it too
+        node, refused = _writable(token, scope)
+        if node is None:
+            return refused
         try:
             item = container.uploads.add_file(token, scope=node, name=name, mime=mime, data=data,
                                               key=key, tags=tags or [])
@@ -576,12 +645,78 @@ def build(
             return json_text({"ok": False, "reason": "too_many_uploads"})
         except StoreError:
             _probe(token, scope)
-            return absent
+            return SCOPE_ABSENT
         answer: dict[str, Any] = {"ok": True, "id": item.id, "status": item.status}
         if not resolver.serve(item, node):
             answer["served"] = False
+        reads = token.has("fetch")  # paths are named only to who could list them (rest.md §3)
         return json_text({**answer, "scope": nodes.path(node) if reads else scope,
                           "name": name, "size": len(data), "sha256": item.content["sha256"]})
+
+    @server.tool(name="egzos_upload_open", description=texts["egzos_upload_open"])
+    @answered
+    async def egzos_upload_open(scope: str, name: str, mime: str, size: int, sha256: str) -> str:
+        """`POST /v1/uploads` (rest.md §4.7): the shapes before any lookup, a size over a limit
+        being `too_big`; where no address can be given, nothing is opened; then the route's open
+        and the address from the one issue function, on this door's public origin."""
+        if not scope or len(scope) > 1024 or size < 0 or not valid_open(
+                name, mime, 0, sha256, limit=0):
+            raise ToolError("invalid_request")
+        token = caller()
+        if token is None:
+            return NOT_LIVE
+        if size > (most := container.config_value("blobs.upload_max_bytes")):
+            return _too_big("upload_max_bytes", most)
+        public = origin()
+        if not addressable(container, public):  # §4.4 item 2a: no address, so nothing is opened
+            if size > FILE_CALL_MAX_BYTES:
+                return _too_big("file_call_max_bytes", FILE_CALL_MAX_BYTES)
+            return json_text({"ok": False, "reason": "use_add_file"})
+        node, refused = _writable(token, scope)
+        if node is None:
+            return refused
+        try:
+            record = container.uploads.open(token, scope=node, name=name, mime=mime, size=size,
+                                            sha256=sha256)
+        except TooManyUploads:
+            return json_text({"ok": False, "reason": "too_many_uploads"})
+        answer = {"ok": True, "upload": record["id"], "expires_at": record["expires_at"]}
+        try:
+            answer |= issue(container, token, record, public) or {}
+        except StorageBusy:
+            pass  # open, as at the route; its description says to ask egzos_upload_address
+        return json_text(answer)
+
+    @server.tool(name="egzos_upload_address", description=texts["egzos_upload_address"])
+    @answered
+    async def egzos_upload_address(upload: str) -> str:
+        """`POST /v1/uploads/{id}/address` (§4.4 item 2a): `remember`, then the one issue
+        function; every case where none is given is one answer and the route's probe."""
+        token = caller()
+        if token is None:
+            return NOT_LIVE
+        issued = None
+        if token.has("remember") and is_ulid(upload):
+            issued = issue(container, token, container.backend.get_upload(upload), origin())
+        if issued is None:
+            _probe(token, upload)
+            return UPLOAD_ABSENT
+        return json_text({"ok": True, "upload": upload, **issued})
+
+    @server.tool(name="egzos_upload_discard", description=texts["egzos_upload_discard"])
+    @answered
+    async def egzos_upload_discard(upload: str) -> str:
+        """`DELETE /v1/uploads/{id}`, its opener's alone: a person's discard of an orphan its
+        agent opened stays the route's. The route's discard, its entry and its probe."""
+        token = caller()
+        if token is None:
+            return NOT_LIVE
+        record = container.backend.get_upload(upload) if is_ulid(upload) else None
+        if (record is None or not container.uploads.opened(token, record)
+                or not container.uploads.discard(token, upload, admin=False)):
+            _probe(token, upload)
+            return UPLOAD_ABSENT
+        return json_text({"ok": True})
 
     for tool in server._tool_manager.list_tools():
         if not all(known(p) for p in tool.parameters.get("properties", {}).values()):

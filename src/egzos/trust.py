@@ -229,6 +229,10 @@ class TrustEngine:
         return self.backend.spend_grant(digest, grant["expires_at"])
 
     # -- the bytes' address (rest.md §4.4 item 2a) ------------------------------------------------
+    def signs(self) -> bool:
+        """Whether the container's key signs, so an address can be given at all (item 2a)."""
+        return self._key() is not None
+
     def address(self, record: UploadRecord, token: Token) -> UploadAddress | None:
         """A fresh single-use address for the bytes of `record`, or None: its opener's alone,
         while it is live with `UPLOAD_ADDRESS_LIFETIME_SECONDS` left, not discarded, its bytes not
