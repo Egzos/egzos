@@ -325,6 +325,11 @@ entry, as the running doors write it. Cursor pages are `[v1.1 · #137 7, 10]`.
 **A refusal appends a read.** A request naming a scope or item that §3 refuses appends one
 `context.fetch` with `items: []`, identical for every case. **a1p**, following the running MCP door
 (`_probe`: *"a probe is a read too"*). The case may be recorded in `details` (§3).
+Its `details.ref` is the id or reference the request gave, as given, only where that is text of 1
+to 1024 characters with no tab, no newline and no character the door writes as its escape
+(`_term.py`); any other is written as `(name not kept)`, so the entry stays bounded. No answer
+turns on which was written. **a1p**; running at this door's routes, the MCP door's tools, the
+address route and a grant's redemption (§6).
 
 **Attribution.** Every entry this door appends names its caller, never `none` (`events.md` §2). For a
 container `Token`: `actor` = its `owner`, `principal` its principal. For a provider token: as

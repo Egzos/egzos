@@ -18,6 +18,7 @@ import re
 from typing import Any
 
 from egzos._ids import is_ulid
+from egzos._term import traced
 from egzos._types import BLOB_GRANT_LIFETIME_SECONDS, BlobGrant
 from egzos.api.throttle import Throttle
 from egzos.container import Container
@@ -84,7 +85,7 @@ def redeem(
         if failed is not None:
             throttle.count_token(grant["token"], refused=False)
             c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
-                            client=token.client, ref=grant["item"], token=grant["token"],
+                            client=token.client, ref=traced(grant["item"]), token=grant["token"],
                             check=failed, items=[], layers=[], withheld=0)
             return None
         c.ledger.append("blob.pull", actor=token.owner, principal=token.principal,
