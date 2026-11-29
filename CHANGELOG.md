@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mark carries a lease that the door reading its body renews; the mark lapses at its cut-off or a
   minute after its door last renewed it.
 
+### Fixed
+
+- **A file of 0 bytes is saved on an object store** (`rest.md` §4.4 item 1; `storage.md` §4;
+  #473): where a service answers a HEAD of an empty object with no length, the object store asks
+  whether a key is there, and how long it is, by a read of at most one byte, and writes 0 bytes
+  where it would copy them; a file with bytes takes every step as before.
+
 ## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
 
 ### Added
