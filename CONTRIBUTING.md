@@ -10,29 +10,29 @@ A security weakness never goes in a public issue. Report it privately as describ
 
 ## Code changes
 
-The code is published under the PolyForm Strict License 1.0.0, which lets you read and use it for noncommercial purposes but grants no right to change it. For that reason, pull requests from outside the project cannot be accepted without a written agreement with the maintainer first. If you have a change in mind, open an issue that describes it, and the maintainer will answer there.
+The code is published under the PolyForm Strict License 1.0.0, which lets you use it for noncommercial purposes but grants no right to change it or to distribute it. For that reason, pull requests from outside the project cannot be accepted without a written agreement with the maintainer first. If you have a change in mind, open an issue that describes it, and the maintainer will answer there.
 
 ## How the project is built
 
-egzos is written with AI agents, under one maintainer. Every change must pass five automated checks before it can merge: the test suite, a check of which paths the change may touch, and three automated review checks. The maintainer merges.
+egzos is written with AI agents, under one maintainer. Every change to `main` goes through a pull request and must pass five automated checks: the test suite, a check of which paths the change may touch and how large it is, and three automated reviews.
 
 ## Running the tests
 
-You need Python 3.11 or newer. On macOS the system Python is older, so install a newer one first (for example with Homebrew or uv).
+You need Python 3.11 or newer; check with `python3 --version`. On macOS the system Python is older, so install a newer one first (for example with Homebrew or uv).
 
 ```
 git clone https://github.com/Egzos/egzos.git
 cd egzos
-python3.11 -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
 ruff check .
 pytest
 ```
 
-Any Python from 3.11 up works in place of `python3.11`. On macOS, some tests of the shell scripts under `.github/scripts` fail, because they need GNU `realpath`, which macOS does not ship; continuous integration runs on Linux, where they pass.
+On macOS, some tests of the shell scripts under `.github/scripts` fail, because they need GNU `realpath`, which macOS does not ship; continuous integration runs on Linux, where they pass.
 
-Continuous integration runs `ruff check .` and `pytest -q` on Linux under Python 3.12, then `pytest -q` again under Python 3.11. It also installs the `postgres` extra and runs the PostgreSQL cases against PostgreSQL 17. Those cases run only when `EGZOS_TEST_POSTGRES` names a database you can create schemas in, for example:
+Continuous integration runs `ruff check .` and `pytest -q` on Linux under Python 3.12, then `pytest -q` again under Python 3.11. Both runs install the `postgres` extra, and a PostgreSQL 17 database runs beside them for the PostgreSQL cases. Those cases run only when `EGZOS_TEST_POSTGRES` names a database you can create schemas in, for example:
 
 ```
 pip install -e ".[dev,postgres]"
@@ -41,7 +41,7 @@ EGZOS_TEST_POSTGRES=postgresql://postgres:password@localhost:5432/egzos pytest
 
 ## Conventions
 
-Every Python file starts with these two lines:
+Every Python file starts with these two lines (after the `#!` line, if it has one):
 
 ```
 # Copyright 2026 Ali Sasanian
