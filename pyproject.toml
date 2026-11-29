@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "egzoscore"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP-first, CLI-first personal context layer"
 readme = "README.md"
 license = { text = "LicenseRef-PolyForm-Strict-1.0.0" }
@@ -72,6 +72,19 @@ Security = "https://github.com/Egzos/egzos/security/policy"
 
 [project.scripts]
 egzoscore = "egzos.cli:main"
+
+# The source package holds what a build needs and the documents a reader of it expects, nothing else.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/egzos",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/CONTRIBUTING.md",
+    "/SECURITY.md",
+    "/TRADEMARKS.md",
+    "/LICENSE",
+    "/NOTICE",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/egzos"]

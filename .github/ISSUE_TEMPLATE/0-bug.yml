@@ -17,7 +17,7 @@ body:
         The egzoscore version. Run `uv tool list`, `pipx list` or `pip show egzoscore`,
         whichever matches how you installed it, and copy the version it shows.
         If you run from a clone, give the commit from `git rev-parse --short HEAD`.
-      placeholder: "egzoscore 0.2.0"
+      placeholder: "egzoscore 0.3.0"
     validations:
       required: true
   - type: input
