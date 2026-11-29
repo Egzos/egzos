@@ -69,14 +69,16 @@ def _container_token(c):
     return {"Authorization": f"Bearer {token.secret}"}
 
 
-def _case(name, c, door, sign, places):
-    """The removed item each case names, made through the door."""
+def _case(name, c, door, sign, places, older_agent_file):
+    """The removed item each case names, made through the door; an agent's file no one kept is
+    one written before agents' files were kept."""
     a, b, _ = places
     agent, alice = sign("helper"), sign()
     if name == "a person's own file":
         return _file(c, door, alice, a.id)
     if name == "an agent's file no one kept":
-        return _file(c, door, agent, a.id)
+        token = c.identity.verify(agent["Authorization"].removeprefix("Bearer "))
+        return older_agent_file(c.uploads, token, a, DATA).id
     if name == "a client container token's kept file":
         return _file(c, door, _container_token(c), a.id, keep=True)
     kept = _file(c, door, agent, a.id, keep=True)
@@ -112,8 +114,8 @@ NOT = ["a person's own file", "an agent's file no one kept", "a client container
 
 @pytest.mark.parametrize("name", AGENTS + NOT)
 def test_a_removed_file_is_an_agents_where_an_agent_kept_or_copied_it_and_no_person_promoted(
-        c, door, sign, places, name):
-    removed = _case(name, c, door, sign, places)
+        c, door, sign, places, name, older_agent_file):
+    removed = _case(name, c, door, sign, places, older_agent_file)
     if name != "an agent's kept file a person promoted":  # that one takes the confirm
         _remove(door, sign, removed)
     assert agent_file(c.backend, _naming(c)[removed], _naming(c)) is (name in AGENTS)

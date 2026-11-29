@@ -129,7 +129,8 @@ def _keep(uploads: Uploads, item_id: str) -> None:
 @pytest.mark.parametrize("who", ["a person", "an agent", "an agent, kept", "an agent, promoted"])
 @pytest.mark.parametrize("removed", [False, True])
 def test_a_copy_an_item_holds_by_the_short_block_stays(make_backend, blobs, fail_commit,
-                                                       monkeypatch, tmp_path, who, removed, ready):
+                                                       monkeypatch, tmp_path, who, removed, ready,
+                                                       older_agent_file):
     uploads = _uploads(make_backend, blobs)
     (tmp_path / "n.txt").write_bytes(DATA)
     release = uploads.release
@@ -137,9 +138,12 @@ def test_a_copy_an_item_holds_by_the_short_block_stays(make_backend, blobs, fail
     def name_it(sha):  # committed between the failed block and the short block
         uploads.release = release  # once
         release(sha)
-        item = _add(uploads, AGENT) if who != "a person" else uploads.store.add(
-            file=tmp_path / "n.txt", scope=PLACE, token=ALICE, actor=ALICE.owner,
-            principal="interactive")
+        if who == "an agent":  # written before agents' files were kept, so never kept
+            item = older_agent_file(uploads, AGENT, PLACE, DATA, name="n.txt")
+        else:
+            item = _add(uploads, AGENT) if who != "a person" else uploads.store.add(
+                file=tmp_path / "n.txt", scope=PLACE, token=ALICE, actor=ALICE.owner,
+                principal="interactive")
         if who == "an agent, kept":
             _keep(uploads, item.id)
         if who == "an agent, promoted":  # a person approved it
@@ -210,3 +214,13 @@ def test_an_agents_file_counts_among_its_persons_sixteen_and_its_own_four(make_b
     with pytest.raises(TooManyUploads):
         _add(uploads, ALICE, b"one more")  # its person holds 16, one call each
     assert _seq(uploads) == head + 4 + 2 * MAX_HELD
+
+
+def test_an_agents_staged_files_hold_its_persons_sixteen(make_backend, blobs, older_agent_file):
+    uploads = _uploads(make_backend, blobs)
+    for i in range(MAX_HELD):
+        older_agent_file(uploads, AGENT, PLACE, b"%d" % i)
+    head = _seq(uploads)
+    with pytest.raises(TooManyUploads):
+        _add(uploads, ALICE, b"one more")  # its person holds 16 until a person decides
+    assert _seq(uploads) == head

@@ -98,6 +98,11 @@ def _artifact(door, token, scope, data=DATA) -> str:
     return r.json()["item"]["id"]
 
 
+def _token(c, headers):
+    """The `Token` a provider sign-in's headers prove, as the door reads them."""
+    return c.identity.verify(headers["Authorization"].removeprefix("Bearer "))
+
+
 def _staged(c, data=DATA) -> bool:
     return (c.blobs.root / "staging" / hashlib.sha256(data).hexdigest()).exists()
 
@@ -107,9 +112,11 @@ def _rm(door, token, item_id, **body):
 
 
 # -- an unverified item goes at once ---------------------------------------------------------------
-def test_a_person_tombstones_an_agents_staged_artifact_and_its_slot_frees(c, door, notes, sign):
+def test_a_person_tombstones_an_agents_staged_artifact_and_its_slot_frees(c, door, notes, sign,
+                                                                         older_agent_file):
     alice, a1 = sign("alice"), sign("alice", "a1")
-    items = [_artifact(door, a1, notes.id, data=b"%d" % n) for n in range(MAX_HELD)]
+    items = [older_agent_file(c.uploads, _token(c, a1), notes, b"%d" % n).id
+             for n in range(MAX_HELD)]
     uid = _open(door, a1, notes.id, DATA).json()["upload"]  # holds no slot with no bytes
     r = door.put(f"/v1/uploads/{uid}", headers=_auth(a1), content=DATA)
     assert r.status_code == 429  # alice's sixteen, a1's in them
@@ -125,9 +132,9 @@ def test_a_person_tombstones_an_agents_staged_artifact_and_its_slot_frees(c, doo
     assert r.status_code == 200  # the 17th's bytes, 429 before
 
 
-def test_staged_bytes_another_upload_holds_stay(c, door, notes):
+def test_staged_bytes_another_upload_holds_stay(c, door, notes, older_agent_file):
     agent = _agent(c)
-    first, second = [_artifact(door, agent, notes.id) for _ in range(2)]
+    first, second = [older_agent_file(c.uploads, agent, notes, DATA).id for _ in range(2)]
     assert _rm(door, c.owner, first).status_code == 200
     assert "staged_deleted" not in _events(c, "item.tombstone")[-1]["details"]
     assert _staged(c)  # the second item still holds them
@@ -136,21 +143,22 @@ def test_staged_bytes_another_upload_holds_stay(c, door, notes):
     assert not _staged(c)
 
 
-def test_a_copy_keeps_the_staged_bytes_it_shares_until_its_own_tombstone(c, door, notes):
+def test_a_copy_keeps_the_staged_bytes_it_shares_until_its_own_tombstone(c, door, notes,
+                                                                         older_agent_file):
     agent = _agent(c)
 
     def copy(item_id):  # a copy names its source's address (trust._do_copy)
         r = door.post(f"/v1/items/{item_id}/copy", headers=_auth(agent), json={"to": notes.id})
         return r.json()["item"]["id"]
 
-    item = _artifact(door, agent, notes.id)
+    item = older_agent_file(c.uploads, agent, notes, DATA).id
     first, second = copy(item), copy(item)
     for gone in (item, first):
         assert _rm(door, c.owner, gone).status_code == 200
         assert "staged_deleted" not in _events(c, "item.tombstone")[-1]["details"] and _staged(c)
     c.trust.promote(c.store.get(second), token=c.owner, actor=OWNER)
     assert c.blobs.get(SHA) == DATA and _events(c, "blob.put")[-1]["subject"] == SHA
-    other = _artifact(door, agent, notes.id, data=b"other")
+    other = older_agent_file(c.uploads, agent, notes, b"other").id
     last = copy(other)
     assert _rm(door, c.owner, other).status_code == 200 and _staged(c, b"other")
     assert _rm(door, c.owner, last).status_code == 200 and not _staged(c, b"other")
@@ -158,28 +166,28 @@ def test_a_copy_keeps_the_staged_bytes_it_shares_until_its_own_tombstone(c, door
         b"other").hexdigest()
 
 
-def test_staged_deleted_records_only_bytes_deleted_in_fact(c, door, notes):
+def test_staged_deleted_records_only_bytes_deleted_in_fact(c, door, notes, older_agent_file):
     """Staging is shared by address: while another upload or staged item holds the bytes, neither
     a tombstone nor another item's promotion deletes them (storage.md §3.6, §4), and the entry
     claims no deletion; the last holder's tombstone deletes them and says so (a1r on #303). Two
     uploads of one file beside a promoted third, a promoted copy, and a person writing the same
     bytes."""
     agent = _agent(c)
-    one, two, three = (_artifact(door, agent, notes.id) for _ in range(3))
+    one, two, three = (older_agent_file(c.uploads, agent, notes, DATA).id for _ in range(3))
     c.trust.promote(c.store.get(one), token=c.owner, actor=OWNER)
     assert _staged(c) and _rm(door, c.owner, two).status_code == 200 and _staged(c)
     assert "staged_deleted" not in _events(c, "item.tombstone")[-1]["details"]
     assert _rm(door, c.owner, three).status_code == 200 and not _staged(c)
     assert _events(c, "item.tombstone")[-1]["details"]["staged_deleted"] == SHA
     data = b"copied"
-    source = _artifact(door, agent, notes.id, data=data)
+    source = older_agent_file(c.uploads, agent, notes, data).id
     r = door.post(f"/v1/items/{source}/copy", headers=_auth(agent), json={"to": notes.id})
     c.trust.promote(c.store.get(r.json()["item"]["id"]), token=c.owner, actor=OWNER)
     assert _staged(c, data) and _rm(door, c.owner, source).status_code == 200  # the source's
     tombstoned = _events(c, "item.tombstone")[-1]["details"]
     assert not _staged(c, data) and tombstoned["staged_deleted"] == hashlib.sha256(data).hexdigest()
     data = b"written twice"
-    theirs = _artifact(door, agent, notes.id, data=data)
+    theirs = older_agent_file(c.uploads, agent, notes, data).id
     _artifact(door, c.owner, notes.id, data=data)  # a person's write promotes the bytes at once
     assert _staged(c, data) and _rm(door, c.owner, theirs).status_code == 200  # theirs held them
     tombstoned = _events(c, "item.tombstone")[-1]["details"]
@@ -187,9 +195,9 @@ def test_staged_deleted_records_only_bytes_deleted_in_fact(c, door, notes):
     assert c.blobs.get(SHA) == DATA and c.blobs.get(hashlib.sha256(data).hexdigest()) == data
 
 
-def test_promoted_bytes_are_never_deleted(c, door, notes):
+def test_promoted_bytes_are_never_deleted(c, door, notes, older_agent_file):
     mine = _artifact(door, c.owner, notes.id)  # a person's: promoted at once, still unverified
-    theirs = _artifact(door, _agent(c), notes.id)  # the same bytes, staged apart (storage.md §4)
+    theirs = older_agent_file(c.uploads, _agent(c), notes, DATA).id  # staged apart (storage.md §4)
     assert _rm(door, c.owner, theirs).status_code == 200
     assert _events(c, "item.tombstone")[-1]["details"]["staged_deleted"] == SHA
     assert not _staged(c) and c.blobs.get(SHA) == DATA  # only the staged copy went
@@ -256,8 +264,8 @@ def test_a_promoted_artifact_a_move_lowered_holds_no_slot_and_releases_nothing(c
     assert "staged_deleted" not in _events(c, "item.tombstone")[-1]["details"]
 
 
-def test_a_failure_rolls_the_whole_act_back(c, door, notes, monkeypatch):
-    item = _artifact(door, _agent(c), notes.id)
+def test_a_failure_rolls_the_whole_act_back(c, door, notes, monkeypatch, older_agent_file):
+    item = older_agent_file(c.uploads, _agent(c), notes, DATA).id
     note = c.store.add(body="curated", scope=notes, token=c.owner, **KW)
     c.trust.promote(note, token=c.owner, actor=OWNER)
     first = _rm(door, c.owner, note.id).json()
@@ -300,8 +308,8 @@ def test_a_refused_proof_gets_a_fresh_first_leg(c, door, notes):
 
 
 # -- refusals ------------------------------------------------------------------------------------
-def test_an_agent_never_tombstones(c, door, notes, sign):
-    item = _artifact(door, sign("alice", "a1"), notes.id)
+def test_an_agent_never_tombstones(c, door, notes, sign, older_agent_file):
+    item = older_agent_file(c.uploads, _token(c, sign("alice", "a1")), notes, DATA).id
     absent = _rm(door, c.owner, "01ABSENTABSENTABSENTABSENT")
     for agent in (sign("alice", "a1"), _agent(c, role="admin")):
         r = _rm(door, agent, item, confirm={"challenge": "x", "proof": "button"})

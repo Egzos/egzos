@@ -732,11 +732,11 @@ def test_the_open_time_sweep_takes_an_address_transfers_copy_a_minute_past_its_c
     assert c.uploads.sweep() == 1 and c.blobs._own_names() == []
 
 
-def test_an_agents_address_is_refused_at_its_admission_while_its_person_holds_sixteen(c):
+def test_an_agents_address_is_refused_at_its_admission_while_its_person_holds_sixteen(
+        c, older_agent_file):
     address = _address(c)
     for n in range(16):
-        c.uploads.add_file(c.bot, scope=c.nodes.user_root(), name="f", mime="a/b",
-                           data=b"%d" % n, key=None, tags=[])
+        older_agent_file(c.uploads, c.bot, c.nodes.user_root(), b"%d" % n, name="f", mime="a/b")
     r = _put(c, address)
     assert (r.status_code, r.content, _reason(c), _bucket(c)) == (
         429, b'{"error":"too_many_uploads"}', "too_many_uploads", 0)

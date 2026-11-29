@@ -152,6 +152,14 @@ def test_an_agents_artifact_stays_staged_until_a_person_promotes_it(c, door, not
     assert "inline" not in item.content
     assert c.blobs.get(sha) is None and _staged(c, sha)
     assert not [e for e in _events(c, "blob.put") if e["subject"] == sha]
+
+
+def test_a_person_promotes_an_agents_staged_artifact_with_one_blob_put(c, notes, older_agent_file):
+    item = older_agent_file(c.uploads, _agent(c), notes, DATA, name="note.txt")
+    sha = hashlib.sha256(DATA).hexdigest()
+    assert "inline" not in item.content
+    assert c.blobs.get(sha) is None and _staged(c, sha)
+    assert not [e for e in _events(c, "blob.put") if e["subject"] == sha]
     c.trust.promote(item, token=c.owner, actor=OWNER)
     assert c.blobs.get(sha) == DATA
     assert _events(c, "blob.put")[-1]["subject"] == sha
@@ -215,12 +223,10 @@ def test_each_container_token_holds_its_own_sixteen(c, door, notes, sign):
     assert _open(door, c.owner, notes.id).status_code == 200
 
 
-def test_an_agents_staged_artifacts_hold_their_slots_until_a_person_decides(c, door, notes):
+def test_an_agents_staged_artifacts_hold_their_slots_until_a_person_decides(c, door, notes,
+                                                                            older_agent_file):
     agent = _agent(c)
-    items = []
-    for n in range(MAX_HELD):
-        uid = _upload(door, agent, notes.id, data=b"%d" % n)
-        items.append(_item(door, agent, uid).json()["item"]["id"])
+    items = [older_agent_file(c.uploads, agent, notes, b"%d" % n).id for n in range(MAX_HELD)]
     c.clock.now += UPLOAD_TTL_SECONDS * 2
     uid = _open(door, agent, notes.id).json()["upload"]  # with no bytes, it holds no slot
     r = door.put(f"/v1/uploads/{uid}", headers=_auth(agent), content=DATA)
@@ -427,9 +433,10 @@ def test_a_discard_keeps_bytes_another_upload_still_holds(c, door, notes):
     assert door.delete(f"/v1/uploads/{second}", headers=_auth(agent)).content == NOT_FOUND
 
 
-def test_a_staged_artifact_past_the_retention_is_asked_about_apart(c, door, notes):
+def test_a_staged_artifact_past_the_retention_is_asked_about_apart(c, door, notes,
+                                                                   older_agent_file):
     agent = _agent(c)
-    item = _item(door, agent, _upload(door, agent, notes.id)).json()["item"]["id"]
+    item = older_agent_file(c.uploads, agent, notes, DATA).id
     text = c.store.add(body="plain", scope=notes, token=agent, actor=OWNER, principal="client")
     body = door.get("/v1/pending", headers=_auth(c.owner)).json()
     assert item in [i["id"] for i in body["items"]] and body["staged"] == []

@@ -406,6 +406,16 @@ def test_an_agents_finished_file_is_staged_unverified_and_holds_a_slot_of_its_pe
     assert c.backend.get_upload(late["upload"])["item"] is None
 
 
+def test_an_agents_staged_file_is_listed_without_its_bytes_and_holds_a_slot(c, http,
+                                                                            older_agent_file):
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")  # a place that serves unverified items
+    item = older_agent_file(c.uploads, c.bot, music, DATA, name="a.bin", mime="a/b")
+    assert c.uploads.holds(c.backend.upload_of(item.id))  # until a person decides on it
+    got = _call(c, c.bot, "egzos_get", http, id=item.id)
+    assert len(got["items"]) == 1 and "download" not in got  # listed, its bytes not handed out
+
+
 def test_finish_refuses_every_upload_not_the_callers_to_save_with_one_answer_and_the_probe(c, http):
     root = c.nodes.user_root()
     music = c.nodes.create("project", "Music", root, token=c.owner, actor=OWNER,
