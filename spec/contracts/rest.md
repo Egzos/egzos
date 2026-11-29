@@ -1168,10 +1168,14 @@ storage (v0.7 §S).
    The read is held while the mark is, and freed when the mark is cleared or lapses. A mark lapses
    at a time written with it: on item 2a's route its cut-off; on this route 1800 seconds after its
    admission, when the transfer is cut off as item 2a's is, staging nothing, with `upload.put`
-   (`outcome: refused`, `details.reason: stalled`). A lapsed mark is no read, and no transfer runs
-   under it, whether or not the process that set it still runs. A limit the door sets on every
-   body at once is applied only after these, and admits more than one person's reads, so no one
-   opener or person fills it.
+   (`outcome: refused`, `details.reason: stalled`). A door that sets a mark also writes with it a
+   lease at most 60 seconds ahead, which it moves forward every 15 seconds while the transfer is
+   its own, never past the cut-off; a mark lapses at its cut-off or at its lease, whichever comes
+   first, and a mark written with no lease lapses at its cut-off. A door that cannot move a lease
+   forward stops reading that body before the lease lapses, and the transfer is cut off as above. A
+   lapsed mark is no read, and no transfer runs under it, whether or not the process that set it
+   still runs. A limit the door sets on every body at once is applied only after these, and admits
+   more than one person's reads, so no one opener or person fills it.
 2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its issue at item 1's open and at
    `POST /v1/uploads/{id}/address`, its redemption with no bearer, its checks, the transfer and
    what follows them, and its issue by the tools, `egzos_upload_open` and `egzos_upload_address`,

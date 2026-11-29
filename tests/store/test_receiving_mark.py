@@ -348,7 +348,10 @@ def test_a_transfer_at_the_door_frees_its_read_at_every_end(home, end, monkeypat
             await asyncio.sleep(0.01)
         if end == "cut-off, discarded":
             assert c.uploads.discard(c.owner, uid, admin=False)
-        c.uploads.clock.now += TRANSFER_CUTOFF_SECONDS * end.startswith("cut-off")
+        cut = c.uploads.clock.now + TRANSFER_CUTOFF_SECONDS * end.startswith("cut-off")
+        while c.uploads.clock.now < cut:  # its lease renewed every 15 seconds, as the closer does
+            c.uploads.clock.now = min(c.uploads.clock.now + 15, cut)
+            c.uploads.renew()
         return await asyncio.wait_for(first, 5)  # a hang is a failure
 
     status = asyncio.run(run())[0]

@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A body a route may go without is read under the door's one bound** (`rest.md` §3; #405): at
   most 256 KiB, as every other JSON body at the REST door; one declared longer answers
   `invalid_request` before a byte is read.
+- **A receiving mark carries a lease** (`rest.md` §4.4 item 2; #405): a transfer's receiving
+  mark carries a lease that the door reading its body renews; the mark lapses at its cut-off or a
+  minute after its door last renewed it.
 
 ## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
 

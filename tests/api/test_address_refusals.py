@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 
 from egzos import binding
 from egzos._types import StorageBusy
-from egzos.api.app import Door, _staged, create_app
+from egzos.api.app import CLOSE_EVERY_SECONDS, Door, _staged, create_app
 from egzos.api.throttle import GLOBAL, PER_TOKEN, RATE, WINDOW_SECONDS, Throttle
 from egzos.binding import DATABASE_URL
 from egzos.container import OWNER, Container
@@ -104,6 +104,14 @@ def _signed(c, **fields) -> dict:
 
 def _path(address: dict) -> str:
     return urlsplit(put_url("http://x", address))._replace(scheme="", netloc="").geturl()
+
+
+def _later(c, seconds: float) -> None:
+    """The clock moved `seconds` on, the door's leases renewed on the way as its closer does."""
+    end = c.clock.now + seconds
+    while c.clock.now < end:
+        c.clock.now = min(c.clock.now + CLOSE_EVERY_SECONDS, end)
+        c.uploads.renew()
 
 
 def _put(c, address: dict, **kw):
@@ -595,7 +603,7 @@ def test_an_address_transfer_is_cut_off_900_seconds_past_its_expiry_not_1800_pas
         task = asyncio.ensure_future(_sent(c, address, body))
         while body.calls < 2:
             await asyncio.sleep(0.01)
-        c.clock.now = cut_off - 0.5
+        _later(c, cut_off - 0.5 - c.clock.now)
         await asyncio.sleep(0.1)
         assert not task.done()
         c.clock.now = cut_off
@@ -616,9 +624,9 @@ def test_an_upload_whose_hour_passes_during_its_address_transfer_still_answers_i
     async def receive():
         calls.append(1)
         if len(calls) == 2:
-            c.clock.now += 1000  # its hour passes
+            _later(c, 1000)  # its hour passes
             if end == "cut off":
-                c.clock.now += 800
+                _later(c, 800)
                 await asyncio.Event().wait()
         return [PART, {"type": "http.request", "body": b"lo"}][len(calls) - 1]
     status, _ = asyncio.run(asyncio.wait_for(_sent(c, address, receive), 5))
@@ -778,7 +786,7 @@ def test_bytes_an_address_delivers_after_its_uploads_hour_count_its_persons_sixt
     async def receive():
         calls.append(1)
         if len(calls) == 2 and case != "in its hour":
-            c.clock.now = T0 + 3610  # its hour has passed with no bytes: it holds no slot
+            _later(c, T0 + 3610 - c.clock.now)  # its hour has passed with no bytes: no slot
             if opened:  # so the person may open one more
                 c.uploads.open(owner, scope=root, name="g", mime="a/b", size=1, sha256="0" * 64)
         return [PART, {"type": "http.request", "body": b"lo"}][len(calls) - 1]
