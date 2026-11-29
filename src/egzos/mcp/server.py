@@ -167,6 +167,16 @@ UPLOAD_ADDRESS = (
     "seconds left; an earlier one stays good until it is spent or expires." + SEND + " Any other "
     "upload answers `upload not found`."
 )
+UPLOAD_FINISH = (
+    "Save the file of your own upload whose bytes have arrived at `put_url`, before `expires_at`, "
+    "as `POST /v1/items` writes an artifact. `scope`, where given, is the upload's place, named "
+    "as for egzos_remember; `key` and `tags` as egzos_remember takes them. After a `PUT` whose "
+    "answer did not arrive, call this first: it saves the file where the bytes arrived and the "
+    "upload is still live. The file lands unverified. An agent's file stays staged until its "
+    "person promotes it: it holds one of its person's {uploads_held_max} uploads, and egzos_get "
+    "carries no `download` for it. The answer's `scope` is as egzos_remember's. Any other "
+    "upload, one whose bytes have not arrived and one already saved answer `upload not found`."
+)
 UPLOAD_DISCARD = (
     "Discard your own upload that no file was saved from, with any bytes it holds, freeing its "
     "slot. Any other upload answers `upload not found`."
@@ -181,6 +191,7 @@ def described(limits: dict[str, Any]) -> dict[str, str]:
     return {"egzos_get": GET.replace("`inline_max_bytes` (egzos_limits)", inline),
             "egzos_add_file": ADD_FILE.format(**v),
             "egzos_upload_open": UPLOAD_OPEN.format(**v), "egzos_upload_address": UPLOAD_ADDRESS,
+            "egzos_upload_finish": UPLOAD_FINISH.format(**v),
             "egzos_upload_discard": UPLOAD_DISCARD}
 
 
@@ -586,19 +597,24 @@ def build(
     def _too_big(limit: str, most: int) -> str:
         return json_text({"ok": False, "reason": "too_big", "limit": limit, "max_bytes": most})
 
-    def _writable(token: Token, scope: str) -> tuple[Node | None, str]:
+    def _writable(token: Token, scope: str, absent: str = SCOPE_ABSENT) -> tuple[Node | None, str]:
         """`remember` on a place `scope` names and the token covers, as `POST /v1/uploads` takes
-        it: the node, or None and the write's §3 answer, its probe appended. No `remember`, absent
-        and not covered are one answer; matches are named only to a caller holding `fetch`."""
+        it: the node, or None and `absent`, the tool's §3 answer, with the probe the route
+        appends. No `remember`, absent and not covered are one answer; matches are named only to
+        a caller holding `fetch`, and to any other an ambiguous place is an absent one."""
+        if not token.has("remember"):  # the route's first check, whose probe names nothing
+            _probe(token, None)
+            return None, absent
         try:
-            node = nodes.resolve_ref(scope, token) if token.has("remember") else None
+            node = nodes.resolve_ref(scope, token)
         except AmbiguousRef as e:
-            _probe(token, scope)
-            return None, (json_text({"ok": False, "reason": "ambiguous", "matches": e.paths})
-                          if token.has("fetch") else SCOPE_ABSENT)
+            if token.has("fetch"):
+                _probe(token, None)  # as the route's answer naming the matches appends it
+                return None, json_text({"ok": False, "reason": "ambiguous", "matches": e.paths})
+            node = None
         if node is None or not container.trust.covers(token, node):
             _probe(token, scope)
-            return None, SCOPE_ABSENT
+            return None, absent
         return node, ""
 
     @server.tool(name="egzos_add_file", description=texts["egzos_add_file"])
@@ -702,6 +718,47 @@ def build(
             _probe(token, upload)
             return UPLOAD_ABSENT
         return json_text({"ok": True, "upload": upload, **issued})
+
+    @server.tool(name="egzos_upload_finish", description=texts["egzos_upload_finish"])
+    @answered
+    async def egzos_upload_finish(upload: str, scope: str | None = None, key: str | None = None,
+                                  tags: list[str] | None = None) -> str:
+        """`POST /v1/items` with `kind: artifact` (§4.4 item 3): the route's shapes before any
+        lookup, then its one item write, `Uploads.item`, for the caller's own live upload whose
+        bytes are staged; a `scope` that differs from the upload's is refused there. A person's
+        file is promoted in that write; an agent's stays staged and holds a slot of its person's
+        16. Every refusal is `upload not found` with the route's probe, but a `scope` that names
+        more than one place, which answers as the route does."""
+        if (not upload or len(upload) > 64 or (scope is not None and not 0 < len(scope) <= 1024)
+                or (key is not None and not 0 < len(key) <= 255) or not all(tags or [])):
+            raise ToolError("invalid_request")
+        token = caller()
+        if token is None:
+            return NOT_LIVE
+        if not token.has("remember"):  # the route's first check, whose probe names nothing
+            _probe(token, None)
+            return UPLOAD_ABSENT
+        node = None
+        if scope is not None:
+            node, refused = _writable(token, scope, UPLOAD_ABSENT)
+            if node is None:
+                return refused
+        written = None
+        if is_ulid(upload):
+            try:
+                written = container.uploads.item(token, upload, scope=node, key=key,
+                                                 tags=tags or [])
+            except StoreError:
+                written = None
+        if written is None:
+            _probe(token, upload)
+            return UPLOAD_ABSENT
+        stored = written.content
+        place = nodes.path(nodes.backend.get_node(written.scope))
+        return json_text({"ok": True, "id": written.id, "status": written.status,
+                          "scope": place if token.has("fetch") else scope,
+                          "name": stored["filename"], "size": stored["size"],
+                          "sha256": stored["sha256"]})
 
     @server.tool(name="egzos_upload_discard", description=texts["egzos_upload_discard"])
     @answered

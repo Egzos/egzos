@@ -149,7 +149,8 @@ def test_the_tool_list_has_no_human_only_act_no_place_maker_and_no_url_argument(
     tools = {t.name: t.input_schema.get("properties", {}) for t in asyncio.run(go())}
     assert set(tools) == {"egzos_fetch", "egzos_remember", "egzos_inbox", "egzos_places",
                           "egzos_limits", "egzos_get", "egzos_add_file", "egzos_upload_open",
-                          "egzos_upload_address", "egzos_upload_discard"}  # each held by name
+                          "egzos_upload_address", "egzos_upload_finish",
+                          "egzos_upload_discard"}  # each held by name
     arguments = {a for properties in tools.values() for a in properties}
     assert arguments == {"scope", "query", "kinds", "text", "kind", "key", "tags", "under", "id",
                          "name", "mime", "content_base64", "sha256", "size", "upload"}

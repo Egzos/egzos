@@ -99,7 +99,8 @@ TYPED = {"egzos_fetch": {"scope": "s?", "query": "s?", "kinds": "a?"},
          "egzos_add_file": {"scope": "s", "name": "s", "content_base64": "s", "mime": "s?",
                             "sha256": "s?", "key": "s?", "tags": "a?"},
          "egzos_upload_open": {"scope": "s", "name": "s", "mime": "s", "size": "i", "sha256": "s"},
-         "egzos_upload_address": {"upload": "s"}, "egzos_upload_discard": {"upload": "s"}}
+         "egzos_upload_address": {"upload": "s"}, "egzos_upload_discard": {"upload": "s"},
+         "egzos_upload_finish": {"upload": "s", "scope": "s?", "key": "s?", "tags": "a?"}}
 #: What each tool requires beside the argument a case sets, so the case turns on that alone.
 NEEDS = {"egzos_remember": {"text": "x"},
          "egzos_add_file": {"scope": "Music", "name": "f", "content_base64": "eA=="},

@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The MCP door's upload tools** (`rest.md` §4.7; #405): `egzos_upload_open` answers `put_url`
   on the door's public origin, or, where none can be given, opens nothing; `egzos_upload_address`
   and `egzos_upload_discard` take only the caller's own upload. The file tools' descriptions name
-  the limits in force when the list is served. `egzos_upload_finish` is not served yet.
+  the limits in force when the list is served. `egzos_upload_finish` saves the file once its bytes
+  arrived at `put_url`; an agent's file stays staged until its person decides on it. Each upload
+  tool appends what its route appends, nothing more.
 - **An upload's address delivers its bytes at the door** (`rest.md` §2 items 5
   and 7, §3, §4.4 item 2a; #405): a `PUT /v1/uploads/{id}` with no `Authorization` header and any
   of the address's parameters is read as an address, with no bearer, and checks 1 to 6 run before
