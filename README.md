@@ -133,6 +133,6 @@ Report a vulnerability privately at https://github.com/Egzos/egzos/security/advi
 
 The core is licensed under the [PolyForm Strict License 1.0.0](https://github.com/Egzos/egzos/blob/main/LICENSE).
 
-In short: you may use egzos for any noncommercial purpose (personal use, research, hobby projects, noncommercial organizations), but not distribute it, change it or build on it, and not use it commercially without a separate licence from the copyright holder. For a commercial licence, [open an issue](https://github.com/Egzos/egzos/issues). Versions up to and including 0.1.0 were released under Apache-2.0.
+In short: you may use egzos for any noncommercial purpose (personal use, research, hobby projects, noncommercial organizations), but not distribute it, change it or build on it, and not use it commercially without a separate licence from the copyright holder. For a commercial licence, [open an issue](https://github.com/Egzos/egzos/issues/new/choose). Versions up to and including 0.1.0 were released under Apache-2.0.
 
 The egzos name and marks are not part of any licence grant; see [TRADEMARKS.md](https://github.com/Egzos/egzos/blob/main/TRADEMARKS.md).
