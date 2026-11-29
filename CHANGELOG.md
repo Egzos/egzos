@@ -89,8 +89,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `deleted/` after the COMMIT, unless a removal since has kept it. Each record is taken in a short
   block of its own; a record that cannot be settled is never purged, and one that fails is left for
   the next pass, logged once a run by kind; a list that cannot be read ends the run, logged once. A
-  container says once an open that the place is not ready. The pass at least once a day, and the
-  copies no record names, are later work. On postgres, once the owner's schema step has run.
+  container says once an open that the place is not ready. The copies no record names are later
+  work. On postgres, once the owner's schema step has run.
+- **The pass for deleted bytes runs every 12 hours while a door runs** (`storage.md` §4; #405):
+  the REST door, with `/mcp`, and the lifeboat run the pass on their own event loop as a task of
+  its own, each time 12 hours have gone by on the wall clock, a machine's sleep counted, so a
+  container that stays up deletes removed agents' bytes 30 days on without a reopen.
+  It lets the door's other work run after each record's blocks, never inside one; one container
+  runs one pass at a time; a pass that fails is logged by kind and runs again at the next turn; the
+  door's end cancels it between records. A delete after a purge's COMMIT that does not take the
+  lock in time now ends the pass after its record, as the lock not taken does anywhere in it. Where the place is not ready it does nothing, said once
+  an open. The stdio door does not run it yet. On postgres, once the owner's schema step has run.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it

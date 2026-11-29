@@ -760,11 +760,19 @@ store's `promote` keeps its name).
   takes each record in a short block of its own, read again there, never the lock across the whole
   list; a record that cannot be settled is never due, so it is never purged, and one that fails is
   left for the next pass, which goes on to the next record, each kind of failure logged once a
-  run, never by address; a list of records that cannot be read ends the run, logged once by its
-  kind, and leaves its records to the next pass. **a1p**; running on sqlite, and on Postgres once
+  run, never by address; the lock not taken in time, in a record's block or in the delete after a
+  purge's COMMIT, ends the run, logged once, since every record after it would wait as long; a
+  list of records that cannot be read ends the run too, logged once by its kind; each leaves its
+  records to the next pass. **a1p**; running on sqlite, and on Postgres once
   the owner's schema step has run, for the pass at open: the settle, the purge with `blob.purge`,
-  and the delete after its COMMIT; not running for the pass at least once a day while the
-  container runs. The pass also
+  and the delete after its COMMIT; and for the pass at least once a day while the REST door
+  (`/mcp` with it) or the lifeboat runs: each time 12 hours have gone by on the wall clock, a
+  machine's sleep counted, on the door's own event loop, a task apart from the door's other work,
+  which it holds up for one record's blocks at most, never two passes at once in one container,
+  one that fails logged by its kind and run again at the next turn, and cancelled between records
+  when the door ends; where the place is not there it does nothing,
+  and `deleted_ready`'s one line says so once for an open (§3.8); not running while only the
+  stdio door runs. The pass also
   deletes, through the store's own internal listing (§5) and under the lock, a `deleted/<hash>` that
   no unpurged record names, after one more check: where something holds the address and `sha256/`
   lacks it, as a restore of the state without the store may leave, the copy is first copied back to
@@ -786,8 +794,9 @@ store's `promote` keeps its name).
   removal puts bytes there: by a person at the door, or with `egzos rm` and the owner `Token`; no
   `client` principal removes (`rest.md` §4). It holds what was removed of such files within 30 days.
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for who puts
-  bytes there, and for the 30 days at each open, which the pass at open ends; not running for the
-  30 days while a container runs without reopening, which the pass at least once a day ends.
+  bytes there, and for the 30 days at each open, which the pass at open ends, and while the REST
+  door or the lifeboat runs without reopening, which its pass every 12 hours ends; not running for
+  the 30 days while only the stdio door runs.
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.

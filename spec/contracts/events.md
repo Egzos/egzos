@@ -75,7 +75,13 @@ drift a reader resolves by guessing.
 | `upload.put` | an upload's bytes arrive: `outcome: staged`, or `refused` with `reason: length · hash · already`, `too_many_uploads` where an agent's bytes, or bytes an address delivers after its upload's hour, meet its person's 16, and `stalled · too_many_transfers`, on `rest.md` §4.4 item 2's route and on item 2a's, and `receiving` on item 2's alone | running |
 | `upload.discard` | an upload no item was written from is discarded, with its staged bytes unless another upload holds them: `bytes_deleted` (`rest.md` §4.4) | running |
 | `blob.delete` | an agent's kept file no person promoted is removed, in the tombstone's atomic step, and its bytes are in the place for deleted bytes with their record; the later deletion of its copy in the promoted store appends nothing, and the address may still resolve where a later write holds it. `subject` the `sha256`, `scope` the item's; `details`: `item`, `tombstone` (the `item.tombstone`'s `seq`), `purge_after` (UTC, 30 days after the removal; a later removal of the same address moves it) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run) | running |
-| `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT. `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open) | running |
+| `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT. `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open and while the REST door or the lifeboat runs) | running |
+
+`blob.delete` names the remover as `item.tombstone` does. `blob.purge` is no person's act, and
+`principal: none` is closed to six events (§2), so it carries the `actor` and `principal` of the
+`blob.delete` it finishes, which is no act of theirs at its `ts` (§2). Neither entry holds bytes,
+and the chain verifies the same once the bytes are gone (§3, §4 invariant 4): what it then says of
+the address is that it was stored, by whom it was removed, and when it was deleted.
 
 **Entering with their code** (`rest.md` §4.5, v0.7 §AK; **a1p**, not
 running). These join the table above, its count and `_types.py`'s `Event` together, on the day
@@ -88,11 +94,7 @@ name is:
 | `node.rename` | a person renames a place | the node · its parent · `type`, `from`, `name` |
 
 A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
-them. `blob.delete` names the remover as `item.tombstone` does. `blob.purge` has no caller, and
-`principal: none` is closed to six events (§2), so it carries the `actor` and `principal` of the
-`blob.delete` it finishes, which is no act of theirs at its `ts` (§2). Neither entry holds bytes,
-and the chain verifies the same once the bytes are gone (§3, §4 invariant 4): what it then says of
-the address is that it was stored, by whom it was removed, and when it was deleted.
+them.
 
 **`gate.pass.silent` is silent to the user, never to the log.** A zero-delta move is not an
 unaudited move; it is an audited move that does not interrupt anyone.

@@ -54,7 +54,7 @@ from egzos.api.blobs import PULL_HEADERS, redeem
 from egzos.api.throttle import Throttle, throttle_key
 from egzos.backends.base import malformed
 from egzos.confirm import CREDENTIAL_NAME_MAX, REMOVE_REASONS, person_of, terminal_of
-from egzos.container import Container
+from egzos.container import Container, passing
 from egzos.identity import (
     GrantToken,
     LastAdmin,
@@ -336,7 +336,7 @@ def create_app(
 
         task = asyncio.create_task(closer())
         try:
-            async with mcp.running():
+            async with mcp.running(), passing(c):  # the pass a task apart from the closer
                 yield
         finally:
             task.cancel()
