@@ -730,8 +730,9 @@ store's `promote` keeps its name).
   records, never by listing `sha256/`. No copy in the promoted store is deleted before its deleted
   copy is whole. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run,
   for the copy, the record and `blob.delete` inside the step, a failed copy's `StorageBusy`, and a
-  missing copy, read in the step a piece at a time, so bytes in the promoted store that do not hash to their
-  address are missing however the store would copy them, and for the delete after COMMIT, which
+  missing copy, read in the step a piece at a time, so bytes in the promoted store that do not
+  hash to their address are missing however the store would copy them, and for the delete after
+  COMMIT, which
   keeps the promoted copy where `deleted/<hash>` is not there, and for the pass at open, which
   settles a record not settled the same way. A delete
   after COMMIT that fails, its lock not taken in time, a lookup of what holds the address or the

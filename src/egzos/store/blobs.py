@@ -121,14 +121,14 @@ class BlobStore:
     def _intact(self, sha: str) -> bool:
         """What `get` answers about the promoted bytes at `sha`: whether they are there and hash
         to it, read a `PIECE` at a time and kept by no one, for a removal's step (storage.md §4).
-        False on any failure."""
+        A read that fails raises, as `get`'s does."""
         if not _is_digest(sha):
             return False  # never a path built from a value that is not a digest
-        try:
-            with open(self.root / "sha256" / sha, "rb") as f:
-                return _hashed(f) == sha
-        except Exception:
+        path = self.root / "sha256" / sha
+        if not path.exists():
             return False
+        with open(path, "rb") as f:
+            return _hashed(f) == sha
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]): an orphan's discard or a staged

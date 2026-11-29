@@ -12,6 +12,7 @@ import tracemalloc
 import pytest
 from test_deleted_move import DATA, ITEM, SHA, WHO, _events
 
+from egzos._types import StorageBusy
 from egzos.ledger import Ledger
 from egzos.store.blobs import PIECE
 from egzos.store.deleted import move, purge_after
@@ -83,3 +84,48 @@ def test_bytes_missing_or_not_hashing_at_the_step_move_nothing_and_append_nothin
     assert recorded is False and asked == [] and raw(blobs, f"deleted/{SHA}") is None
     assert backend.get_deleted(SHA) is None and _events(backend, "blob.delete") == []
     assert len(_events(backend, "item.tombstone")) == 1  # the removal itself proceeds
+
+
+def test_a_read_that_fails_at_the_step_fails_the_removal_as_busy_and_writes_nothing(
+        backend, blobs, raw, monkeypatch):
+    blobs.put(DATA)
+
+    def failing(_sha):
+        raise OSError("the read failed")
+
+    monkeypatch.setattr(blobs, "_intact", failing)
+    with pytest.raises(StorageBusy):
+        _remove(backend, blobs)
+    assert raw(blobs, f"deleted/{SHA}") is None and backend.get_deleted(SHA) is None
+    assert _events(backend, "blob.delete") == [] and _events(backend, "item.tombstone") == []
+
+
+def test_intact_raises_where_get_raises_on_bytes_that_are_there_and_cannot_be_read(
+        blobs, monkeypatch):
+    blobs.put(DATA)
+    if hasattr(blobs, "op"):  # an object store: its operator's reads fail, the key not missing
+
+        class Failing:
+            def __init__(self, op):
+                self._op = op
+
+            def __getattr__(self, name):
+                if name in ("open", "read"):  # the key is there (`exists`), and its read fails
+                    raise RuntimeError("the operator failed")
+                return getattr(self._op, name)
+
+        monkeypatch.setattr(blobs, "op", Failing(blobs.op))
+        error: type[Exception] = RuntimeError
+    else:  # the directory store: the file is there and its open fails
+        path = blobs.root / "sha256" / SHA
+        path.chmod(0)  # put back in the `finally` below
+        error = PermissionError
+    try:
+        with pytest.raises(error):
+            blobs.get(SHA)
+        with pytest.raises(error):
+            blobs._intact(SHA)
+    finally:
+        if not hasattr(blobs, "op"):
+            (blobs.root / "sha256" / SHA).chmod(0o600)
+
