@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A finish asked again answers the saved file again** (`rest.md` §4.7; #405):
+  `egzos_upload_finish`, asked again by its opener within the upload's hour, answers `ok` with
+  `again: true` and the file's `id`, `scope`, `name`, `size` and `sha256` as they were saved, from
+  the upload's record, writing nothing.
+
 ### Changed
 
 - **An approved agent's file is kept at once** (`rest.md` §4.4 item 3, §4.7, §6; `storage.md` §4;

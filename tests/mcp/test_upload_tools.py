@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import hashlib
 import json
 import logging
@@ -333,13 +334,15 @@ FACTS = [
     ("egzos_upload_discard", "Any other upload answers `upload not found`"),
     ("egzos_upload_finish", "After a `PUT` whose answer did not arrive, call this first: it saves "
      "the file where the bytes arrived and the upload is still live"),
-    ("egzos_upload_finish", "An agent's file is kept at once on this cloud: it holds none of its "
-     f"person's {MAX_HELD} uploads, counts toward `agent_kept_max_bytes`"),
+    ("egzos_upload_finish", "An agent's file is kept at once on this container: it holds none of "
+     f"its person's {MAX_HELD} uploads, counts toward `agent_kept_max_bytes`"),
     *[(t, "`\"served\": false` means the place serves verified items only, so the file is kept, "
        "waits for its person and is served back once its person promotes it") for t in (
         "egzos_add_file", "egzos_upload_finish")],
-    ("egzos_upload_finish", "one whose bytes have not arrived and one already saved answer "
-     "`upload not found`"),
+    ("egzos_upload_finish", "one whose bytes have not arrived and, after `expires_at`, one "
+     "already saved answer `upload not found`"),
+    ("egzos_upload_finish", "After a finish whose answer did not arrive, ask again within the "
+     "upload's hour"),
     ("egzos_upload_address", "a `429` means a fresh address after a wait, once your own or your "
      "person's other transfers end (`too_many_transfers`) or your person frees a slot"),
     ("egzos_get", "rides in `content`, with no `download`"),
@@ -364,11 +367,13 @@ def test_the_file_tools_say_whether_an_agents_file_is_kept_at_once_here_and_fini
     listed, _ = _session(c, c.bot, [], http=http)
     add, finish = listed["egzos_add_file"], listed["egzos_upload_finish"]
     for text in (add, finish):
-        assert ("An agent's file is kept at once on this cloud" in text) is kept
+        assert ("An agent's file is kept at once on this container" in text) is kept
         assert ("An agent's file stays staged until its person promotes it" in text) is not kept
     assert ("so no one is served the file until its person promotes it." in add) is not kept
     assert ("(`too_many_uploads` when all are held)" in add) is not kept
     assert ("served" in finish) is kept  # finish names `served` only where keep runs
+    assert ("as they were saved, with no `status` or `served`." in finish) is kept
+    assert ("as they were saved, with no `status`." in finish) is not kept
     opened = _open(c, c.bot, http)  # its person's root, which serves verified items only
     assert _put(c, opened["put_url"]).status_code == 200
     saved = _call(c, c.bot, "egzos_upload_finish", http, upload=opened["upload"])
@@ -377,6 +382,7 @@ def test_the_file_tools_say_whether_an_agents_file_is_kept_at_once_here_and_fini
 
 # -- finish ----------------------------------------------------------------------------------------
 FINISHED = {"ok", "id", "status", "scope", "name", "size", "sha256"}
+AGAIN = FINISHED - {"status"} | {"again"}
 
 
 
@@ -398,7 +404,8 @@ def test_a_file_sent_to_put_url_is_saved_by_finish_and_read_back_by_egzos_get_at
     parts = urlsplit(download["url"])
     r = c.door.get(f"{parts.path}?{parts.query}")  # once, with no bearer
     assert (r.status_code, r.content) == (200, DATA)
-    assert _call(c, person, "egzos_upload_finish", True, upload=opened["upload"]) == GONE
+    again = _call(c, person, "egzos_upload_finish", True, upload=opened["upload"])
+    assert again == {"ok": True, "again": True, **{k: saved[k] for k in AGAIN - {"ok", "again"}}}
     one, two, writer = alice[1:4]
     theirs = _open(c, one, True)
     assert _put(c, theirs["put_url"]).status_code == 200
@@ -470,8 +477,8 @@ def test_finish_refuses_every_upload_not_the_callers_to_save_with_one_answer_and
         assert _call(c, token, "egzos_upload_finish", http, upload=upload, **args) == GONE
     assert c.backend.get_upload(upload)["item"] is None  # nothing above wrote it
     assert _call(c, c.bot, "egzos_upload_finish", http, upload=upload, scope=root.id)["ok"]
-    before = len(_log(c))  # a second finish
-    assert _call(c, c.bot, "egzos_upload_finish", http, upload=upload) == GONE
+    before = len(_log(c))  # a second finish, asked again by its opener (below for the rest)
+    assert _call(c, c.bot, "egzos_upload_finish", http, upload=upload)["again"] is True
     assert [e["event"] for e in _log(c)[before:]] == ["context.fetch"]
     for bad in ({"upload": ""}, {"upload": "x" * 65}, {"key": ""}, {"key": "k" * 256},
                 {"tags": [""]}, {"scope": ""}, {"scope": "x" * 1025}):
@@ -491,6 +498,9 @@ def test_finish_answers_the_place_the_file_was_saved_in(c, alice):
     assert _put(c, own["put_url"]).status_code == 200
     saved = _call(c, writer, "egzos_upload_finish", True, upload=own["upload"], scope=music.id)
     assert saved["ok"] and saved["scope"] == music.id  # its own argument, to any other
+    asked = [_call(c, writer, "egzos_upload_finish", True, upload=own["upload"], **args)
+             for args in ({"scope": music.id}, {})]  # asked again: the same rule
+    assert [(a["again"], a["scope"]) for a in asked] == [(True, music.id), (True, None)]
 
 
 def test_a_finish_of_a_discarded_upload_answers_as_any_other(c, http):
@@ -633,6 +643,144 @@ def test_a_finish_where_the_callers_terms_no_longer_reach_writes_and_spends_noth
     c.backend.put_agent_registration(registration)  # its terms back: the upload was not spent
     assert _call(c, one, "egzos_upload_finish", True, upload=opened["upload"])["ok"]
 
+
+# -- finish asked again by its opener within the upload's hour (§4.7) -----------------------------
+def _held(c):  # the slots of the person's 16 held now
+    return sum(c.uploads.holds(r) for r in c.backend.list_uploads())
+
+
+def _again(first):  # the first answer, as a second ask answers it
+    return {**{k: first[k] for k in AGAIN - {"again"}}, "again": True}
+
+
+def test_a_finish_whose_answer_was_lost_is_asked_again_with_the_routes_one_entry(c, alice, http):
+    agent = alice[1] if http else c.bot  # a stdio door is started with a token of its own
+    mine, theirs = (_open(c, agent, http) for _ in range(2))
+    for u in (mine, theirs):
+        assert _put(c, u["put_url"]).status_code == 200
+    first = _call(c, agent, "egzos_upload_finish", http, upload=mine["upload"])
+    body = {"kind": "artifact", "upload": theirs["upload"]}
+    assert c.door.post("/v1/items", headers=_bearer(agent), json=body).status_code == 200
+    held, items, record = _held(c), len(c.backend.items_naming(SHA)), c.backend.get_upload(
+        mine["upload"])
+    before, puts = len(_log(c)), []
+    with pytest.MonkeyPatch.context() as only_here:  # the second ask writes no record
+        only_here.setattr(c.backend, "put_upload", puts.append)
+        again = _call(c, agent, "egzos_upload_finish", http, upload=mine["upload"])
+    middle = len(_log(c))
+    assert puts == []
+    routed = c.door.post("/v1/items", headers=_bearer(agent), json=body)
+    assert routed.status_code == 404  # the route answers an upload already written as before
+    assert again == _again(first)
+    at_tool = _entries(c, before, {"U": mine["upload"]})[: middle - before]
+    assert at_tool == _entries(c, middle, {"U": theirs["upload"]})
+    assert [(e["event"], e["details"]["ref"], e["details"]["items"]) for e in at_tool] == [
+        ("context.fetch", "U", [])]
+    assert (_held(c), len(c.backend.items_naming(SHA))) == (held, items)
+    assert c.backend.get_upload(mine["upload"]) == record  # the upload's record is unchanged
+
+
+@pytest.mark.parametrize("last", ["removes", "quarantines"])  # the one excludes the other
+def test_the_second_answer_is_the_same_after_the_person_promotes_moves_and_removes_or_quarantines(
+        c, http, last):
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")
+    opened = _open(c, c.bot, http)
+    assert _put(c, opened["put_url"]).status_code == 200
+    first = _call(c, c.bot, "egzos_upload_finish", http, upload=opened["upload"])
+    expected = _again(first)
+    assert expected["scope"] == c.nodes.path(c.nodes.user_root())  # a path, so a move would show
+    asks = [("egzos_upload_finish", {"upload": opened["upload"]})]
+    assert _session(c, c.bot, asks, http=http)[1] == [expected]
+    c.trust.promote(c.store.get(first["id"]), token=c.owner, actor=OWNER)
+    assert _session(c, c.bot, asks, http=http)[1] == [expected]
+    assert c.trust.move(c.store.get(first["id"]), music, token=c.owner, actor=OWNER)["moved"]
+    assert c.store.get(first["id"]).scope == music.id
+    assert _session(c, c.bot, asks, http=http)[1] == [expected]
+    if last == "removes":
+        assert c.uploads.tombstone(c.owner, first["id"]) is not None
+    else:
+        assert c.trust.quarantine(c.store.get(first["id"]), token=c.owner, actor=OWNER, reason="x")
+        assert c.store.get(first["id"]).status == "quarantined"
+    assert _session(c, c.bot, asks, http=http)[1] == [expected]
+    c.clock.now += 3601  # the upload's hour has run out: the second ask too is refused
+    before = len(_log(c))
+    assert _session(c, c.bot, asks, http=http)[1] == [GONE]
+    (probe,) = _log(c)[before:]
+    assert (probe["event"], probe["details"]["ref"]) == ("context.fetch", opened["upload"])
+
+
+def test_a_finish_asked_again_by_any_other_caller_or_case_answers_as_any_other(c, alice, http,
+                                                                             monkeypatch):
+    person, one, two, writer, reader = alice
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")
+    saved, never, dropped = (_open(c, one, http)["upload"] for _ in range(3))
+    assert _put(c, _call(c, one, "egzos_upload_address", http, upload=saved)["put_url"]).is_success
+    assert _call(c, one, "egzos_upload_finish", http, upload=saved)["ok"]
+    assert _call(c, one, "egzos_upload_discard", http, upload=dropped) == {"ok": True}
+
+    def refused(token, upload, ref, **args):
+        before = len(_log(c))
+        assert _call(c, token, "egzos_upload_finish", http, upload=upload, **args) == GONE
+        (probe,) = _log(c)[before:]
+        assert (probe["event"], probe["details"]["ref"], probe["details"]["items"]) == (
+            "context.fetch", ref, [])
+
+    for token in (two, writer, person, c.bot):  # another agent, another token, the person
+        refused(token, saved, saved)
+    mine = _open(c, c.bot, http)
+    assert _put(c, mine["put_url"]).is_success
+    assert _call(c, c.bot, "egzos_upload_finish", http, upload=mine["upload"])["ok"]
+    twin = c.auth.mint(principal="client", owner="bot", client="probe", role="contributor",
+                       scopes=["*"], actor=OWNER, by_principal="interactive")
+    refused(twin, mine["upload"], mine["upload"])  # the same owner and client, another token
+    refused(reader, saved, None)  # no `remember`: the route's probe names nothing
+    refused(one, saved, saved, scope=music.id)  # a place that is not the upload's
+    for upload in (never, dropped, at_door.GHOST):
+        refused(one, upload, upload)
+    registration = c.backend.get_agent_registration("one", "alice")
+    c.backend.put_agent_registration({**registration, "scopes": [music.id]})
+    refused(c.identity._agent("one", "alice"), saved, saved)  # its terms no longer reach there
+    c.backend.put_agent_registration(registration)
+    assert _call(c, one, "egzos_upload_finish", http, upload=saved)["again"] is True
+    place, get_node = c.backend.get_upload(saved)["scope"], c.backend.get_node
+    monkeypatch.setattr(c.backend, "get_node", lambda i: None if i == place else get_node(i))
+    refused(one, saved, saved)  # its place is gone
+    monkeypatch.setattr(c.backend, "get_node", get_node)
+    c.clock.now += 3601
+    refused(one, saved, saved)
+
+
+
+def test_a_written_upload_marked_discarded_is_not_asked_again(c):
+    opened = _open(c, c.bot, True)
+    assert _put(c, opened["put_url"]).status_code == 200
+    assert _call(c, c.bot, "egzos_upload_finish", True, upload=opened["upload"])["ok"]
+    c.backend.put_upload({**c.backend.get_upload(opened["upload"]), "discarded": True})
+    assert _call(c, c.bot, "egzos_upload_finish", True, upload=opened["upload"]) == GONE
+
+
+def test_written_takes_remember_as_item_does(c):
+    opened = _open(c, c.bot, True)
+    assert _put(c, opened["put_url"]).status_code == 200
+    assert _call(c, c.bot, "egzos_upload_finish", True, upload=opened["upload"])["ok"]
+    bare = dataclasses.replace(c.bot, capabilities=[x for x in c.bot.capabilities
+                                                    if x != "remember"])
+    assert c.uploads.written(c.bot, opened["upload"], scope=None) is not None
+    assert c.uploads.written(bare, opened["upload"], scope=None) is None
+
+
+def test_the_second_answer_echoes_a_scope_given_as_a_path_to_a_caller_without_fetch(c, alice):
+    writer = alice[3]
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")
+    own = _open(c, writer, True, scope=music.id)
+    assert _put(c, own["put_url"]).status_code == 200
+    path = c.nodes.path(music)
+    first = _call(c, writer, "egzos_upload_finish", True, upload=own["upload"], scope=path)
+    again = _call(c, writer, "egzos_upload_finish", True, upload=own["upload"], scope=path)
+    assert (first["scope"], again["scope"], again["again"]) == (path, path, True)
 
 # -- the bound on an agent's kept bytes (rest.md §4.4 item 1) --------------------------------------
 def _route_open(c, token, size):
