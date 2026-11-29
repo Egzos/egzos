@@ -123,6 +123,14 @@ def test_the_lifeboat_pulls_no_bytes_of_an_artifact_its_upload_record_holds_stag
     assert older not in pulls and kept in pulls  # as the grant reads the record
 
 
+def test_before_the_step_the_download_refuses_nothing_by_an_uploads_record(
+        c, sign, places, older_agent_file):
+    before_the_step(c)
+    token = c.identity.verify(sign("helper")["Authorization"].removeprefix("Bearer "))
+    older = older_agent_file(c.uploads, token, places[0], DATA, name="k.png")
+    assert c.trust._staged(older) and not c.store.staged(older)  # the save's gate, read here too
+
+
 def test_before_the_step_no_read_of_an_artifact_asks_for_its_upload_record(
         c, door, sign, places, monkeypatch):
     before_the_step(c)
