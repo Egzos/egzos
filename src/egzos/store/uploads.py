@@ -122,6 +122,12 @@ def valid_open(name: Any, mime: Any, size: Any, sha256: Any, *, limit: int) -> b
     )
 
 
+def addressable(c: Container, origin: str | None) -> bool:
+    """§4.4 item 2a: whether an address can be given at all, with no upload in view: a public
+    origin is named and the container's key signs. `egzos_upload_open` asks before it opens."""
+    return bool(origin) and c.trust.signs()
+
+
 def issue(c: Container, token: Token, record: UploadRecord | None, origin: str | None
           ) -> dict[str, str] | None:
     """§4.4 item 2a: a fresh address for the bytes of `record`, as `put_url` on `origin`, the
@@ -130,7 +136,7 @@ def issue(c: Container, token: Token, record: UploadRecord | None, origin: str |
     not live with 900 seconds left, its bytes arrived, `remember` lost on its scope, or a key that
     signs nothing). The open's answer and `POST /v1/uploads/{id}/address` both ask here, and only
     for the caller's own answer. It keeps no state and logs nothing."""
-    if record is None or not origin or not Uploads.opened(token, record):
+    if record is None or not addressable(c, origin) or not Uploads.opened(token, record):
         return None
     address = c.trust.address(record, token)
     if address is None:

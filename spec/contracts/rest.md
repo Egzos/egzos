@@ -1074,7 +1074,7 @@ storage (v0.7 §S).
    `size` is the file's length in bytes, `sha256` the SHA-256 of exactly those bytes as 64
    lowercase hex characters, and `mime` carries no parameters (v0.7 §AL; **a1p**, the wording).
    **A file's name holds no control, line-separator or bidi-control character** (v0.7 §AL;
-   **a1p**; running at an upload's open and in `egzos_add_file`, not running in the other MCP tools): no character of category
+   **a1p**; running at an upload's open, in `egzos_add_file` and in `egzos_upload_open`): no character of category
    Cc, Zl or Zp and none with the Bidi_Control
    property, on every surface that sets an artifact's `content.filename`: an upload's open, the
    MCP tools, and an item's rename (§4.5, **a1p**, not running), each answering a name that breaks
@@ -1163,7 +1163,8 @@ storage (v0.7 §S).
    opener or person fills it.
 2a. **The bytes' address** (v0.7 §AL; **a1p**; running: its issue at item 1's open and at
    `POST /v1/uploads/{id}/address`, its redemption with no bearer, its checks, the transfer and
-   what follows them; not running: its issue by the tools, §4.7).
+   what follows them, and its issue by the tools, `egzos_upload_open` and `egzos_upload_address`,
+   §4.7).
    `put_url` is the URL `<public
    origin>/v1/uploads/<id>?opener=<Token.id>&size=<n>&sha256=<hex>&expires_at=<UTC
    ISO-8601>&sig=<sig>`, to which the caller sends a `PUT`, each value percent-encoded, the origin
@@ -1179,7 +1180,7 @@ storage (v0.7 §S).
    the two routes that issue one).
    Where the container names no `identity.origin` and the request came over stdio, or
    §6's key signs nothing, no address is given: `egzos_upload_open` answers as §4.7 says for that
-   case; `POST /v1/uploads` opens the upload and answers without `put_url` and `put_expires_at`,
+   case, opening nothing (running); `POST /v1/uploads` opens the upload and answers without `put_url` and `put_expires_at`,
    as §6 says (running); and `POST /v1/uploads/{id}/address` is §3's refusal (running).
    - **It is bound** to the upload, to its opener (the `Token.id` that opened it), to the declared
      `size` and `sha256`, and to one use. It lives 900 seconds from its issue, a fixed contract
@@ -1537,32 +1538,44 @@ in §4–§4.6. The token that can call a tool can call its routes.
   does not name (**running** since #421), an argument not of its exact JSON type (an integer is
   never a string, a boolean or a float; **running**, for every tool the door serves), U+0000 or a
   string that is not well-formed Unicode (§3), and each shape §4.1 and §4.4 refuse with `400`, but
-  for a size over a limit (below; **running** in `egzos_add_file`). `busy`, `internal` as §3 says.
+  for a size over a limit (below; **running** in `egzos_add_file` and `egzos_upload_open`).
+  `busy`, `internal` as §3 says.
 - **Too big:** a file larger than the limit in force answers `{"ok": false, "reason": "too_big",
   "limit": <its §4.6 field>, "max_bytes": <its value>}`; the route's `400` for the same request
   stays as it is. The limit is `file_call_max_bytes` for `egzos_add_file`, where a caller that
   holds a `put_url` uses the upload tools instead; for an open, the smaller of `upload_max_bytes`
   and `agent_kept_max_bytes`, and then the caller tells its person. **running** for
-  `egzos_add_file`, whose limit in force is (**a1p**) the smaller of `file_call_max_bytes` and
+  `egzos_upload_open`, whose limit in force is `upload_max_bytes` until `agent_kept_max_bytes`
+  runs, and for `egzos_add_file`, whose limit in force is (**a1p**) the smaller of `file_call_max_bytes` and
   `upload_max_bytes`, naming the smaller, so it serves no file its route's open refuses.
 - **§3's refusal.** A read answers its empty result, as `egzos_fetch` does, so a refused read and an
   empty one are one answer. A write answers `{"ok": false, "reason": "scope not found"}`, and a tool
   that takes an `upload` answers `{"ok": false, "reason": "upload not found"}`, each one answer for
   every case §3 lists, a missing capability included. Either appends §4's probe, a `context.fetch`
   with `items: []`. `egzos_remember`'s running texts for a missing `remember` and an unknown `kind`
-  stand as they run until #155 brings them into line with §3. **running**, a write's, in `egzos_add_file`.
+  stand as they run until #155 brings them into line with §3. **running**, a write's, in
+  `egzos_add_file` and `egzos_upload_open`, and `upload not found` in `egzos_upload_address` and
+  `egzos_upload_discard`.
 - **Ambiguous:** a read carries `"ambiguous": [<path>]` beside its empty result, as `egzos_fetch`
   does; a write answers `{"ok": false, "reason": "ambiguous", "matches": [<path>]}`; only to a
-  principal holding `fetch`, and to any other §3's refusal (§3); **running**, a write's, in `egzos_add_file`.
+  principal holding `fetch`, and to any other §3's refusal (§3); **running**, a write's, in
+  `egzos_add_file` and `egzos_upload_open`.
 - **A fact about the caller's own:** where a route answers `429`, the tool answers `{"ok": false,
   "reason": <the route's error word>}`: `too_many_uploads`, `too_many_bytes` (§4.4).
-  **running** for `egzos_add_file`'s `too_many_uploads`.
+  **running** for `egzos_add_file`'s and `egzos_upload_open`'s `too_many_uploads`.
 
 **Every string an item, a file or a node holds is untrusted data.** `egzos_fetch` and `egzos_get`
 open with the data banner (**running**), `egzos_inbox` with its titles banner (**running**), and
 `egzos_places` carries none, its names keys of each `<node>` (**running**). An item's body or
 `inline` text sits inside the response's fence; titles, tags, file names, types and place names
 are keys of the block beside it (**running** in `egzos_fetch` and `egzos_get`).
+Every tool's answer, and every answer the door writes at the protocol's level, is JSON text in
+which every character of general category Cc, Cf, Zl or Zp, every lone surrogate, and every
+character with Unicode's Default_Ignorable_Code_Point property is written as its JSON escape (a
+character beyond the Basic Multilingual Plane as its UTF-16 pair), except four kept as
+themselves: U+200C and U+200D, which Persian and other Arabic-script text, Indic scripts and
+emoji sequences need, and U+FE0E and U+FE0F, the text and emoji presentation selectors; the text
+reads back to exactly the same values (**a1p**, **running**).
 
 | tool | arguments | result | mirrors | events |
 |---|---|---|---|---|
@@ -1578,7 +1591,8 @@ are keys of the block beside it (**running** in `egzos_fetch` and `egzos_get`).
 | `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?` | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `item.add`, `blob.put`; `context.fetch` on a refusal |
 | `egzos_upload_discard` | `upload` | `{"ok": true}` | `DELETE /v1/uploads/{id}` | `upload.discard`; `context.fetch` on a refusal |
 
-The first seven are **running**. Where a file is saved in a place that serves verified items only
+The first seven are **running**, and `egzos_upload_open`, `egzos_upload_address` and
+`egzos_upload_discard`; `egzos_upload_finish` is not. Where a file is saved in a place that serves verified items only
 (§4.4 item 3), `egzos_add_file`'s and `egzos_upload_finish`'s answers carry `"served": false`
 beside `status` (**running** for `egzos_add_file`).
 **Each file tool's description says**, in the code's words, with the limits in force when the tool
@@ -1598,7 +1612,11 @@ its person frees a slot (`too_many_uploads`); `too_many_bytes` means its person 
 removing or promoting its files; `egzos_get` returns a text file up to
 `inline_max_bytes` in `content`, with no `download`, and a `download.url` is fetched once by the
 caller's own code with no bearer; a file answered `"served": false` is kept, waits for its person
-and is served back once its person promotes it.
+and is served back once its person promotes it. The tools that hand out `put_url` also say that it
+is good once, for 900 seconds, at this container only, and is never shown or sent anywhere else:
+their answer is the one place it reaches a model's context. **running**, every fact but
+`too_many_bytes`'s and `"served": false`'s, each in the descriptions of the served tools it
+concerns, rendered from the limits as they stand each time the list is served (**a1p**).
 
 - **`<block>`** is `egzos_fetch`'s running item block, `{"id", "kind", "key", "layer", "trust",
   "shadowed_by", "auto_title", "tags", "content"}`, `content` the fenced body or `inline` text, and
@@ -1659,7 +1677,7 @@ and is served back once its person promotes it.
   principal holding `fetch`, the caller's own argument otherwise (§4.1 item 8). A caller whose own
   code can reach the container's public origin sends every file through the upload tools.
   **running**, `egzos_add_file` as these four steps and this paragraph have it, but for what waits
-  on other code: the slot a file holds once item 3's keep runs, and the upload tools.
+  on other code: the slot a file holds once item 3's keep runs, and `egzos_upload_finish`.
 - **`egzos_upload_open`, `egzos_upload_finish` and `egzos_upload_discard`** are §4.4's open, item
   and discard for a file of any kind up to `blobs.upload_max_bytes`, under the routes' checks and
   answers, each taking only the caller's own upload. **`egzos_upload_address`** asks for a fresh
@@ -1670,7 +1688,8 @@ and is served back once its person promotes it.
   `file_call_max_bytes`, so the caller tells its person. After a transfer whose answer did not
   arrive, the caller calls `egzos_upload_finish` first: it succeeds where the bytes arrived and the
   upload is still live; an upload that ran out meanwhile is an orphan its person sees (§4.4).
-  `finish`'s `scope` is answered as `egzos_add_file`'s is.
+  `finish`'s `scope` is answered as `egzos_add_file`'s is. **running**, but for
+  `egzos_upload_finish`; a person's discard of an orphan its agent opened stays the route's.
 
 **What stays out:**
 

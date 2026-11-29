@@ -97,13 +97,19 @@ TYPED = {"egzos_fetch": {"scope": "s?", "query": "s?", "kinds": "a?"},
          "egzos_places": {"under": "s?"}, "egzos_inbox": {}, "egzos_limits": {},
          "egzos_get": {"id": "s"},
          "egzos_add_file": {"scope": "s", "name": "s", "content_base64": "s", "mime": "s?",
-                            "sha256": "s?", "key": "s?", "tags": "a?"}}
+                            "sha256": "s?", "key": "s?", "tags": "a?"},
+         "egzos_upload_open": {"scope": "s", "name": "s", "mime": "s", "size": "i", "sha256": "s"},
+         "egzos_upload_address": {"upload": "s"}, "egzos_upload_discard": {"upload": "s"}}
 #: What each tool requires beside the argument a case sets, so the case turns on that alone.
 NEEDS = {"egzos_remember": {"text": "x"},
-         "egzos_add_file": {"scope": "Music", "name": "f", "content_base64": "eA=="}}
+         "egzos_add_file": {"scope": "Music", "name": "f", "content_base64": "eA=="},
+         "egzos_upload_open": {"scope": "Music", "name": "f", "mime": "a/b", "size": 1,
+                               "sha256": "0" * 64}}
 
 
 def _wrong(form):
+    if form == "i":
+        return ["5", 5.0, True, {"x": 1}, None, [5]]
     values = [5, 5.0, True, {"x": 1}] + ([] if form.endswith("?") else [None])
     if form.startswith("a"):
         return [*values, "x", *([v] for v in (5, 5.0, True, None, ["x"], {"x": 1}))]
