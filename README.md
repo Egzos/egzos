@@ -77,14 +77,11 @@ egzoscore connect --apply                         # or registers it for you
 
 `connect` mints a client token for Claude Code, its default client, with the role contributor unless you pass `--role` (a contributor may read and write new items, nothing more), and prints the `claude mcp add` line that registers `egzoscore serve --mcp` as an MCP server. The server refuses to run on your owner token, so an agent never holds yours. Any other MCP client that can start a local command works the same way: `egzoscore token create --client my-agent --role contributor` prints a token, and `egzoscore serve --mcp` reads it from `EGZOS_TOKEN`.
 
-The agent then has these tools. Version 0.2.0, the current release, serves three:
+The agent then has eleven tools (version 0.2.0 served the first three only):
 
 - `egzos_fetch` reads your context for a place: the chain of places above it and the items the token may see.
 - `egzos_remember` writes a new item. It lands unverified, in the inbox or a place you name, until you promote it.
 - `egzos_inbox` lists what was captured and not yet placed or promoted.
-
-On the main branch, in the next release, eight more:
-
 - Read: `egzos_places` lists the places the agent may use, `egzos_get` reads one item by its id, and `egzos_limits` reports the limits in force.
 - Write: `egzos_add_file` saves a file of up to 128 KiB carried in the call.
 - Large files: `egzos_upload_open`, `egzos_upload_address`, `egzos_upload_finish` and `egzos_upload_discard` move a file of up to 100 MiB through a one-time upload address. They work only when the container names a public address (`identity.origin`); a fresh local container names none, so through `egzoscore connect` the agent saves files with `egzos_add_file`, up to 128 KiB.
@@ -119,7 +116,7 @@ The command line for your egzos cloud (an egzos container hosted for you) is a s
 
 ## Status
 
-egzos is early software. The latest release is [0.2.0 on PyPI](https://pypi.org/project/egzoscore/). The main branch is ahead of the release; the [changelog](https://github.com/Egzos/egzos/blob/main/CHANGELOG.md) lists what is new there. Not built yet: export and import of a container, sync between places, and semantic search (search today matches the text you type anywhere in an item, not its meaning).
+egzos is early software. The latest release is on [PyPI](https://pypi.org/project/egzoscore/), and the [changelog](https://github.com/Egzos/egzos/blob/main/CHANGELOG.md) says what each release holds and what the main branch has added since. Not built yet: export and import of a container, sync between places, and semantic search (search today matches the text you type anywhere in an item, not its meaning).
 
 ## How it is built
 

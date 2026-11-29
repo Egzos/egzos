@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
+
 ### Added
 
 - **An agent's kept bytes are bounded** (`rest.md` §4.4 item 1, §4.6, §4.7; `container.md` §8;
