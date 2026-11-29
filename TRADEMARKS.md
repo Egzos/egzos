@@ -35,4 +35,4 @@ egzos publishes its core so that what it does can be read and checked. It is als
 
 ## Contact
 
-Questions and permission requests go to Ali Sasanian through the repository's issue tracker with the label `governance`.
+Questions and permission requests go to Ali Sasanian through the repository's issue tracker.
