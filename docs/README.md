@@ -1,22 +1,8 @@
 # docs/
 
-`docs/` holds governance and build documentation for this repository.
+What this folder holds today:
 
-## Layout
+- `assets/` holds the pictures shown by this repository's [README](https://github.com/Egzos/egzos#readme) and by the README of the egzos command line.
+- `build/` holds the project's internal decision records and build plan, kept for the record; they describe how the project is run, not how to use egzos.
 
-```
-docs/
-  build/    — build governance: the decisions log and build plan that drive the Phase 0.0 scaffold
-```
-
-## docs/build/
-
-Build governance documents. See `docs/build/README.md` for the index.
-
-## User documentation
-
-User-facing documentation (install guide, CLI reference, MCP integration guide, `.xmb` format
-reference) arrives with the v0.1 release. It will live under `docs/` once the walking skeleton
-(Phase 0.1) lands and the contracts are frozen (Phase 0.3).
-
-`TODO(a1p)`: add a docs/ layout and toolchain choice when Phase 2 opens.
+User documentation lives in the README for now.

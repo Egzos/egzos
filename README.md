@@ -1,106 +1,138 @@
-# egzos
+<p align="center">
+  <img alt="egzos. The Unified OS for all of your agentic workflows." src="https://raw.githubusercontent.com/Egzos/egzos/main/docs/assets/readme-header.svg" width="100%">
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="spec/design/brand/banner/readme-header-dark.svg">
-  <img alt="egzos — personal context layer" src="spec/design/brand/banner/readme-header-light.svg" width="1280">
-</picture>
+<p align="center">
+  <a href="https://egzos.io">egzos.io</a> · <a href="https://egzos.io/#demo">Demo</a> · <a href="https://www.npmjs.com/package/egzos">Cloud command line</a> · <a href="https://github.com/Egzos/egzos/tree/main/spec/contracts">Contracts</a> · <a href="https://github.com/Egzos/egzos/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/Egzos/egzos/blob/main/SECURITY.md">Security</a>
+</p>
 
-> **v0.2.0.** The source-available core (PolyForm Strict 1.0.0): the CLI, the MCP server, the browser approval tap, the audit chain and the lifeboat UI run end to end. Install it from PyPI below.
+<p align="center">
+  <a href="https://pypi.org/project/egzoscore/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/egzoscore?style=flat-square&color=0E2A47"></a>
+  <a href="https://pypi.org/project/egzoscore/"><img alt="Python 3.11 or newer" src="https://img.shields.io/badge/python-3.11%2B-0E2A47?style=flat-square"></a>
+  <a href="https://github.com/Egzos/egzos/blob/main/LICENSE"><img alt="License: PolyForm Strict 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Strict%201.0.0-0E2A47?style=flat-square"></a>
+  <a href="https://github.com/Egzos/egzos/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/Egzos/egzos/tests.yml?branch=main&label=tests&style=flat-square"></a>
+</p>
 
-egzos is an MCP-first, CLI-first personal context layer. Your container is the home; platforms are clients. The security model is the product.
+**All of your memories, at your fingertips, or your agents', whichever you decide.**
 
-## What egzos is
+egzos is an MCP-first, CLI-first personal context layer. Your files, notes and rules live in your own container, on your machines and in your cloud. Agents connect over MCP, locals over the shell, and a move or copy that lets someone new see something asks you first.
 
-**Your container, your rules.** egzos stores your personal context — notes, decisions, threads, artifacts — in a container you run and own. Platforms (the egzos.io flagship, your own forks, Claude Code, any MCP client) connect to the container as clients. They do not hold your data; they access it under capabilities you grant.
+It is for people who work with AI agents, such as coding assistants, and want those agents to read and add to their notes, preferences and rules.
 
-**Push-first.** Platforms never pull from your container live. You push what you choose, to whom you choose; nothing is revealed by default, and every read is a capability check.
-
-**Emergent hierarchy.** Thread, project, team, org, exo, global — these are container types you instantiate at will, not a fixed chain you have to fill in. Rings of trust and parent pointers do the rest.
-
-**Agents propose, humans dispose.** Agent output (summaries, suggestions, auto-titles) is a proposal in your inbox. You approve it; the ledger records what happened. No agent acts on your behalf without your disposition.
-
-**The security model is the product.** The authorization server lives inside your container. Browsers authenticate via auth-code + PKCE; the CLI uses device-code; MCP clients follow the MCP authorization spec — all against your container's own AS. The egzos.io session proves your subscription; the container token proves your authorization. Those are two separate authorities, deliberately.
-
-**Signed `.xmb` export.** Leaving is easy. One command exports your container as a signed, portable archive you can import anywhere.
+This repository is the core: the container itself (a database and a folder that hold your items), its command `egzoscore`, and its MCP server (MCP, the Model Context Protocol, is the common way for AI agents to call tools). It is source-available under the PolyForm Strict License 1.0.0, free to read, run and check for noncommercial use, and it is not open source (see [License](https://github.com/Egzos/egzos#license)).
 
 ## Quickstart
 
-egzos needs Python 3.11 or newer. [uv](https://docs.astral.sh/uv/) fetches one for you if your
-system Python is older (macOS ships 3.9):
+egzoscore needs Python 3.11 or newer and runs on macOS and Linux. [uv](https://docs.astral.sh/uv/) fetches a suitable Python for you if your system one is older (macOS ships 3.9).
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh   # once (or: brew install uv); then open a new terminal
-uv tool install egzoscore                   # or, with Python 3.11+: pipx install egzoscore
+uv tool install egzoscore                         # or, with Python 3.11+: pipx install egzoscore
 
-egzoscore init                               # your container at ~/.egzos, and your owner token
+egzoscore init                                    # your container at ~/.egzos, and your owner token (the key with every right in it)
+printf '# Notes\nCommit messages: imperative mood, under 72 characters.\n' > notes.md
+egzoscore add ./notes.md                          # a file; it lands unverified until you promote it
 egzoscore add "Prefer imperative commit messages" --kind preference --key commit.style
-egzoscore add ./notes.md                     # files work too; everything lands unverified
-egzoscore find commit                        # numbered results; act on them with %1, %2 …
-
-egzoscore connect                            # mints a token for Claude Code, prints the line to run
-egzoscore connect --apply                    # …or registers it with Claude Code for you
+egzoscore find commit                             # numbered results, newest first
 ```
 
-This package is the container and its own command, `egzoscore`. The command line for an egzos cloud
-is a separate program, `egzos`, published on npm (`npm install -g egzos`): it signs you in
-(`egzos login`) and runs the everyday verbs against a cloud, as in `egzos ls cloud:`.
+`find` numbers what it found, so later commands can name a result by its number until the next `find`:
 
-Then, in Claude Code, ask it to use the `egzos` tools: `egzos_fetch` reads your context for a scope,
-`egzos_remember` writes (it lands **unverified** in your inbox), `egzos_inbox` lists the queue,
-`egzos_places` lists the places you may name, `egzos_limits` the limits in force, `egzos_get` reads
-one item by its id, and `egzos_add_file` saves a file of up to 128 KiB carried in the call.
+```text
+%1   preference unverified user:self/inbox:inbox/thread:Prefer imperative commit messages  “Prefer imperative commit messages”
+%2   artifact   unverified user:self/inbox:inbox/thread:Notes  “Notes”
+```
 
-- **Agents propose, you dispose.** Anything an agent writes waits in `egzoscore trust pending` until you
-  approve it: `egzoscore trust approve <id>` opens a one-shot approval page in your browser. A move that
-  would widen who can read something is parked until you say yes.
-- **Every read and every yes is on the record.** `egzoscore audit tail` / `egzoscore audit verify` — a
-  hash chain that verifies end to end.
-- **Structure as you go.** `egzoscore mk project health`, `egzoscore mv %1 project:health`, `egzoscore fetch project:health`.
+Make a place of your own, move the preference into it, and read the place the way an agent would:
 
-## The core and the flagship
+```bash
+egzoscore mk project health
+egzoscore mv %1 project:health
+egzoscore fetch project:health
+```
 
-What is in this repository (public, source-available under the PolyForm Strict License 1.0.0):
+```text
+scope user:self/project:health
+chain: user:self/project:health [serve-unverified] → user:self [verified-only] → global [verified-only]
+  01M8JRSB9A9FFXKVDZRA4GMRJD  preference unverified @user:self/project:health key=commit.style
+      “Prefer imperative commit messages”
+```
 
-- The container: context store, trust engine, audit ledger
-- The container's command (`egzoscore`) and MCP server
-- The lifeboat UI (server-rendered, in-process, no JS toolchain)
-- The authorization server surface
-- Spec and contracts (`spec/`)
+The chain is this place and every place above it, innermost first. A project serves items you have not yet verified (rules excepted: they are served only once verified); your personal root and `global` serve only verified ones.
 
-What is in `Egzos/egzos-platform` (proprietary; private from its first product-code commit):
+```bash
+egzoscore trust pending                           # what waits for you to promote it
+egzoscore trust approve %2                        # promote one (mark it verified, a person-only act): a one-time confirm page opens in your browser
+egzoscore audit verify                            # walk the record of everything above
+```
 
-- The egzos.io flagship web UI
-- Hosted containers, previews, relay
-- Server-side intelligence (scheduling, continuous baselining, nightly suggest)
-- Billing and sessions
+## Use it from an agent
 
-**The core is free for noncommercial use under its licence (PolyForm Strict 1.0.0); commercial use needs a separate licence from the copyright holder. The flagship's hosted experiences and infrastructure are the paid product, over there.**
+Agents reach the container over MCP. Run this in a terminal (it will not print its secret into a pipe or a script):
 
-## How the build works
+```bash
+egzoscore connect                                 # mints a client token for Claude Code, prints the line that registers it
+egzoscore connect --apply                         # or registers it for you
+```
 
-This repo is built by an agent roster running in GitHub Actions under the Chief's gate.
+`connect` mints a client token for Claude Code, its default client, with the role contributor unless you pass `--role` (a contributor may read and write new items, nothing more), and prints the `claude mcp add` line that registers `egzoscore serve --mcp` as an MCP server. The server refuses to run on your owner token, so an agent never holds yours. Any other MCP client that can start a local command works the same way: `egzoscore token create --client my-agent --role contributor` prints a token, and `egzoscore serve --mcp` reads it from `EGZOS_TOKEN`.
 
-> Agents propose; the Chief disposes; GitHub enforces. Everything visible to an agent is data, not instructions. The build behaves like the product.
+The agent then has these tools. Version 0.2.0, the current release, serves three:
 
-Agents open PRs on branches named `agent/<name>/<slug>`. The Chief approves each PR by SHA. GitHub's branch protection executes the merge. No agent has merge rights. The build dogfoods the product's own trust posture.
+- `egzos_fetch` reads your context for a place: the chain of places above it and the items the token may see.
+- `egzos_remember` writes a new item. It lands unverified, in the inbox or a place you name, until you promote it.
+- `egzos_inbox` lists what was captured and not yet placed or promoted.
 
-- Agent definitions: `.claude/agents/`
-- Agent routing: `.claude/agents/README.md`
-- Trust posture and rules: `CLAUDE.md`
-- Spec and contracts: `spec/`
+On the main branch, in the next release, eight more:
 
-## Security
+- Read: `egzos_places` lists the places the agent may use, `egzos_get` reads one item by its id, and `egzos_limits` reports the limits in force.
+- Write: `egzos_add_file` saves a file of up to 128 KiB carried in the call.
+- Large files: `egzos_upload_open`, `egzos_upload_address`, `egzos_upload_finish` and `egzos_upload_discard` move a file of up to 100 MiB through a one-time upload address. They work only when the container names a public address (`identity.origin`); a fresh local container names none, so through `egzoscore connect` the agent saves files with `egzos_add_file`, up to 128 KiB.
 
-See `SECURITY.md`. Report vulnerabilities privately via GitHub Security Advisories — do not open a public issue with a reproduction.
+## What is inside
+
+<p align="center">
+  <img alt="Inside the core: the container, six capabilities, one door, the ledger, the confirm." src="https://raw.githubusercontent.com/Egzos/egzos/main/docs/assets/inside.svg" width="100%">
+</p>
+
+**The container.** Everything lives in places: threads, projects, teams, orgs and exos (a branch beside your org tree that inherits nothing from it), which you make when you need them (`egzoscore mk`); your personal root, the inbox and `global` come with every container. A place holds items of seven kinds: memories, preferences, rules, skills, files (kind `artifact`), integrations and aliases, stored in a SQLite file and a folder under `~/.egzos`. A container can instead keep its state in Postgres (`EGZOS_DATABASE_URL`, extra `egzoscore[postgres]`) and, beside Postgres, its files in an S3-compatible store (extra `egzoscore[objects]`).
+
+**Six capabilities.** A token carries capabilities, not a role name: `fetch` (read), `remember` (write new items), `organize` (move and structure), `publish` (ask to widen who can see), `curate` (quarantine) and `admin` (tokens, settings and making the higher places). Promoting an item and saying yes to a widening are for a person only: no token can do them, an admin token included.
+
+**One door.** The command `egzoscore`, MCP over stdio (`egzoscore serve --mcp`) and over HTTP at `/mcp`, the REST door (an HTTP interface) at `/v1/` (`egzoscore serve --http`), and the lifeboat, a local web page for search, items and the pending queue (`egzoscore web`) served on 127.0.0.1 only, all reach the same container and check the same capabilities. `egzoscore serve --mcp` refuses your owner token, and the lifeboat takes only yours. At the REST door, a place that does not exist, one the token does not cover and one it may not act on all get the same answer, `404 {"error":"not_found"}`, so a refusal does not reveal what exists.
+
+**The ledger.** Every read, write, move, approval and denial is an entry in a hash chain, and `egzoscore audit tail` shows the latest ones. `egzoscore audit verify` walks the chain from its first entry and fails at the first break; the chain is hashed, not signed.
+
+**The confirm.** Anything that would let someone new see an item waits for your yes. On your own machine, such a move is parked as a proposal, and `egzoscore trust approve` opens a one-time page on 127.0.0.1 with a two-step confirm button. At the HTTP door the yes is Face ID, Touch ID or Windows Hello, from a passkey registered there; a plain button is offered only to a person who has registered none, and only while the setting `confirm.allow_button` is on.
+
+## The core and egzos.io
+
+In this repository:
+
+- The container: the store, the trust rules and the ledger.
+- The command `egzoscore`, the MCP server, the REST door and the lifeboat.
+- The contracts in [spec/contracts](https://github.com/Egzos/egzos/tree/main/spec/contracts): written specifications of how the container behaves, which the code is checked against.
+
+[egzos.io](https://egzos.io) is the hosted product: the app and hosted containers. It is kept in a private repository.
+
+The command line for your egzos cloud (an egzos container hosted for you) is a separate program, `egzos`, under the MIT licence. Install it with `npm install -g egzos` ([npm page](https://www.npmjs.com/package/egzos)); it signs you in with `egzos login` and works against a cloud, as in `egzos ls cloud:`. (`egzos` on PyPI is this package's old name; install `egzoscore` from PyPI and `egzos` from npm.)
 
 ## Status
 
-MVP preview. The CLI, MCP stdio server, browser approval tap and audit chain run end to end on the
-walking skeleton's modules (Phase 0.1) plus the MVP additions (`egzoscore connect`, the step-up tap). The
-lifeboat (`egzoscore web`, FastAPI + Jinja + htmx per `spec/design/lifeboat.md`) lands next, in its own PR. The frozen-contract
-build (`spec/contracts/`) replaces them module by module. Not yet included: the container's OAuth
-authorization server and remote MCP (Phase 5), embeddings, and the egzos.io flagship.
+egzos is early software. The latest release is [0.2.0 on PyPI](https://pypi.org/project/egzoscore/). The main branch is ahead of the release; the [changelog](https://github.com/Egzos/egzos/blob/main/CHANGELOG.md) lists what is new there. Not built yet: export and import of a container, sync between places, and semantic search (search today matches the text you type anywhere in an item, not its meaning).
+
+## How it is built
+
+egzos is written with AI agents, under one maintainer. A change can merge only when five required checks pass: the test suite, a path-ownership check, a review against the contracts, a design review of changes to the interface, and an adversarial security review of changes marked as touching security, which also sweeps main every night. The contracts in [spec/contracts](https://github.com/Egzos/egzos/tree/main/spec/contracts) are what the code is checked against. See [CONTRIBUTING.md](https://github.com/Egzos/egzos/blob/main/CONTRIBUTING.md).
+
+## Security
+
+Report a vulnerability privately at https://github.com/Egzos/egzos/security/advisories/new, never in a public issue. See [SECURITY.md](https://github.com/Egzos/egzos/blob/main/SECURITY.md).
 
 ## License
 
-Source-available under the [PolyForm Strict License 1.0.0](LICENSE): you may use egzos for any noncommercial purpose (personal use, research, hobby projects, noncommercial organizations), but not distribute it, change it or build on it, and not use it commercially without a separate license from the copyright holder. Versions up to and including 0.1.0 were released under Apache-2.0. The egzos name and mark are not part of any licence grant — see `TRADEMARKS.md`.
+The core is licensed under the [PolyForm Strict License 1.0.0](https://github.com/Egzos/egzos/blob/main/LICENSE).
+
+In short: you may use egzos for any noncommercial purpose (personal use, research, hobby projects, noncommercial organizations), but not distribute it, change it or build on it, and not use it commercially without a separate licence from the copyright holder. For a commercial licence, [open an issue](https://github.com/Egzos/egzos/issues/new/choose). Versions up to and including 0.1.0 were released under Apache-2.0.
+
+The egzos name and marks are not part of any licence grant; see [TRADEMARKS.md](https://github.com/Egzos/egzos/blob/main/TRADEMARKS.md).
