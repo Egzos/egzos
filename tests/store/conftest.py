@@ -8,9 +8,11 @@ when `EGZOS_TEST_POSTGRES` names a database as a role that may create roles: eac
 schema, applied as that owner, and a role of its own holding only the container's grants, as which
 every backend connects. An object store is one when `EGZOS_TEST_S3` is set beside the six
 `EGZOS_BLOBS_S3_*` variables (storage.md §3.7), built as the binding builds it, each test under a
-prefix of its own, emptied after it. The six are taken out of the environment when this module is
-imported, at collection and so before any test runs, so that no test's container is named a store
-it did not ask for; a run that collects nothing under `tests/store/` keeps them. The probes are
+prefix of its own, emptied after it. `opendal-unsized` stands for an object service whose answer
+to a HEAD of an empty object carries no length (#473), where no object store is named. The six
+are taken out of the environment when this module is imported, at collection and so before any
+test runs, so that no test's container is named a store it did not ask for; a run that collects
+nothing under `tests/store/` keeps them. The probes are
 test-only and join no Protocol: `refuses` tries an update or a delete of an audit entry (events.md
 §4 item 1), `staged` and `raw` read what no `BlobStore` reader may (storage.md §4), `plant` leaves
 bytes at a key as a fault would, `killed` runs a write in a process killed before its rename, and
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import json
 import os
 import secrets
@@ -149,8 +152,58 @@ def _objects_in_memory(_: Path) -> ObjectBlobStore:
 
 
 def _object_staged(store: ObjectBlobStore, sha: str) -> bytes | None:
-    key = f"staging/{sha}"
-    return store.op.read(key) if store.op.exists(key) else None
+    return _object_raw(store, f"staging/{sha}")  # a read, which every service answers for 0 bytes
+
+
+class _Unsized:
+    """An operator that answers as an object service whose answer to a HEAD of an empty object
+    carries no length (#473): its `stat` and `exists` of an object of 0 bytes raise the library's
+    `Unexpected` error, and so does its `copy` of one, copying nothing, while a read answers the 0
+    bytes and a write succeeds. Its copy is whole at every instant, as a service's is: through
+    `whole`, a directory that renames, to a name no listing reaches, then renamed into place. Set
+    on a store once it is built, so `ObjectBlobStore`'s check of its operator stays as every
+    caller meets it."""
+
+    def __init__(self, op: Any, whole: Any) -> None:
+        self._op, self._whole = op, whole
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._op, name)
+
+    def stat(self, key: str) -> Any:
+        import opendal
+
+        meta = self._op.stat(key)
+        if meta.content_length == 0 and not meta.is_dir:
+            raise opendal.exceptions.Unexpected("the answer carries no content length")
+        return meta
+
+    def exists(self, key: str) -> bool:
+        import opendal
+
+        try:
+            self.stat(key)
+        except opendal.exceptions.NotFound:
+            return False
+        return True
+
+    def copy(self, src: str, dst: str) -> None:
+        self.stat(src)  # the service asks its length first
+        tmp = f"copying/{os.urandom(8).hex()}"
+        self._whole.copy(src, tmp)
+        self._whole.rename(tmp, dst)
+
+
+def _unsized_open(where: Path) -> ObjectBlobStore:
+    """A directory standing for such a service, which has neither a rename nor, as the binding's
+    store, a create-only write: each step takes the way it takes there."""
+    from opendal.layers import CapabilityOverrideLayer
+
+    whole = fs_operator(where / "objects")
+    store = ObjectBlobStore(whole.layer(CapabilityOverrideLayer("rename=false")).layer(
+        CapabilityOverrideLayer("write_with_if_not_exists=false")))
+    store.op = _Unsized(store.op, whole)
+    return store
 
 
 _REOPEN = """from pathlib import Path
@@ -177,6 +230,13 @@ BLOB_STORES: dict[str, BlobStoreKind] = {
     "opendal-memory": BlobStoreKind(open=_objects_in_memory, staged=_object_staged,
                                     raw=_object_raw,
                                     plant=lambda store, key, data: store.op.write(key, data)),
+    "opendal-unsized": BlobStoreKind(
+        open=_unsized_open, staged=_object_staged, raw=_object_raw,
+        plant=lambda store, key, data: store.op.write(key, data), receive_bound=32 << 20,
+        reopen="import os\nfrom pathlib import Path\nfrom typing import Any\n"
+        "from egzos.store.objects import ObjectBlobStore, fs_operator\n"
+        + inspect.getsource(_Unsized) + inspect.getsource(_unsized_open)
+        + "store = _unsized_open(Path(sys.argv[1]))"),
 }
 
 if S3:

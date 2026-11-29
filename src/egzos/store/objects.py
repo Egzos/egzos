@@ -25,9 +25,15 @@ What each method relies on is read from `capability()`, never assumed:
   is whole at its name only once closed, and one that is not kept is closed, then deleted. On a
   directory, an `fs_operator` writes to a temporary name on the root's own filesystem and renames
   it into place, so no blob is ever seen part-written.
-- `put` dedups by a create-only write where the service reports one, else asks `exists` first;
-  an operator layered with `CapabilityOverrideLayer("write_with_if_not_exists=false")` takes the
-  second way. `discard` asks `exists` first: `delete` is silent on a missing key.
+- `put` dedups by a create-only write where the service reports one, else asks whether the key
+  is there first; an operator layered with
+  `CapabilityOverrideLayer("write_with_if_not_exists=false")` takes the second way. `discard`
+  asks whether the key is there first: `delete` is silent on a missing key.
+- Whether a key is there, and how long it is, are asked in one way (`_length`): the operator's
+  `stat`, and, only where a service answers a HEAD of an empty object with no length (#473), a
+  read of at most one byte, so a file of 0 bytes takes every step a longer one takes. Such a
+  service refuses a copy of an empty object too, so 0 bytes are written where they would be
+  copied (`_copy`).
 - `get` re-hashes what it read, so a store can lose bytes but never substitute them; `promote`
   does not yet (§4, a1p), as that would read every staged object before moving it.
 
@@ -93,6 +99,8 @@ class ObjectBlobStore:
         self.op = op
         self._missing = opendal.exceptions.NotFound
         self._taken = opendal.exceptions.ConditionNotMatch
+        self._unanswered = opendal.exceptions.Unexpected
+        self._unmet = opendal.exceptions.RangeNotSatisfied
         can = op.capability()
         self.create_only = bool(can.write_with_if_not_exists)
         moves = "copy+delete" if can.copy else "read+write+delete"
@@ -106,7 +114,7 @@ class ObjectBlobStore:
         if self.create_only:
             with contextlib.suppress(self._taken):  # already there: dedup by construction
                 self.op.write(key, data, if_not_exists=True)
-        elif not self.op.exists(key):
+        elif self._length(key) is None:
             self.op.write(key, data)
         return sha
 
@@ -126,16 +134,16 @@ class ObjectBlobStore:
         _check_own(name)
         _check(sha)
         src, dst = f"staging/{name}", f"staging/{sha}"
-        if not self.op.exists(src):
+        size = self._length(src)
+        if size is None:
             raise FileNotFoundError("nothing is staged under that name")
-        if self.op.exists(dst) and (
-                self.op.stat(dst).content_length == self.op.stat(src).content_length):
+        if self._length(dst) == size:
             self.op.delete(src)
         elif self.settles_by == "rename":
             self.op.rename(src, dst)
         else:
             if self.settles_by == "copy+delete":
-                self.op.copy(src, dst)
+                self._copy(src, dst, size)
             else:
                 self.op.write(dst, self.op.read(src))
             self.op.delete(src)
@@ -151,14 +159,14 @@ class ObjectBlobStore:
             except self._missing:
                 return False
             self.op.write(dst, data)
-        elif not self.op.exists(src):
+        elif (size := self._length(src)) is None:
             return False
         elif self.promotes_by == "copy+rename+delete":
             tmp = f"staging/{ulid()}"  # the sweep's, if a crash leaves it (§4)
-            self.op.copy(src, tmp)
+            self._copy(src, tmp, size)
             self.op.rename(tmp, dst)
         else:
-            self.op.copy(src, dst)
+            self._copy(src, dst, size)
         self.defer(sha)  # after the COMMIT, a re-check, then the delete
         return True
 
@@ -172,7 +180,29 @@ class ObjectBlobStore:
         return data if self.digest(data) == sha else None  # lost, never substituted (§4)
 
     def exists(self, sha: str) -> bool:
-        return _is_digest(sha) and self.op.exists(f"sha256/{sha}")
+        return _is_digest(sha) and self._length(f"sha256/{sha}") is not None
+
+    def _length(self, key: str) -> int | None:
+        """How many bytes are at `key`, None where it is not there: what every step asks of a key.
+        The operator's `stat`; where that raises its `Unexpected` error, as a service whose answer
+        to a HEAD of an empty object carries no length raises it (#473), and only then, a read of
+        at most one byte: none, or a range from 0 the key cannot meet, is a key there with 0
+        bytes; a key not there is not there; a key with bytes raises the stat's own error."""
+        try:
+            return self.op.stat(key).content_length
+        except self._missing:
+            return None
+        except self._unanswered:
+            try:
+                if self.op.read(key, offset=0, size=1) == b"":
+                    return 0
+            except self._missing:
+                return None
+            except self._unmet:
+                return 0
+            except Exception:  # noqa: BLE001 — the stat's error is the one raised
+                pass
+            raise
 
     @contextlib.contextmanager
     def _pieces(self, sha: str) -> Iterator[Callable[[], bytes] | None]:
@@ -197,11 +227,19 @@ class ObjectBlobStore:
         with f:
             yield lambda: first.pop() if first else f.read(PIECE)
 
+    def _copy(self, src: str, dst: str, size: int) -> None:
+        """The service's copy of `src`, of `size` bytes, to `dst`; 0 bytes are written, not copied,
+        as a service that answers a HEAD of an empty object with no length refuses that copy."""
+        if size == 0:
+            self.op.write(dst, b"")
+        else:
+            self.op.copy(src, dst)
+
     def _gone(self, key: str, error: Exception) -> bool:
         """Whether a read of `key` failed as one of a key that is not there: as the operator says
         it, or as a file does, the reader's own error, where the key is in fact not there."""
         return isinstance(error, self._missing) or (
-            isinstance(error, OSError) and not self.op.exists(key))
+            isinstance(error, OSError) and self._length(key) is None)
 
     def _intact(self, sha: str) -> bool:
         """The directory store's `_intact`, through `_pieces`. A key that is not there is False,
@@ -230,7 +268,7 @@ class ObjectBlobStore:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]); True if there were any. The
         delete waits for the act's COMMIT (`defer`)."""
         _check(sha)
-        if not self.op.exists(f"staging/{sha}"):
+        if self._length(f"staging/{sha}") is None:
             return False
         self.defer(sha)
         return True
@@ -246,15 +284,16 @@ class ObjectBlobStore:
                 return False
             self.op.write(dst, data)
             return True
-        if not self.op.exists(src):
+        size = self._length(src)
+        if size is None:
             return False
         try:
             if self.promotes_by == "copy+rename+delete":
                 tmp = f"staging/{ulid()}"  # the sweep's, if a crash leaves it (§4)
-                self.op.copy(src, tmp)
+                self._copy(src, tmp, size)
                 self.op.rename(tmp, dst)
             else:
-                self.op.copy(src, dst)
+                self._copy(src, dst, size)
         except self._missing:
             return False
         return True
@@ -263,7 +302,7 @@ class ObjectBlobStore:
         """The directory store's `purge`: `deleted/<sha>` deleted now, True if there was a copy."""
         _check(sha)
         key = f"deleted/{sha}"
-        if not self.op.exists(key):  # `delete` is silent on a missing key
+        if self._length(key) is None:  # `delete` is silent on a missing key
             return False
         self.op.delete(key)
         return True
@@ -271,7 +310,7 @@ class ObjectBlobStore:
     def _deleted_has(self, sha: str) -> bool:
         """The directory store's `_deleted_has`: whether `deleted/<sha>` holds a copy."""
         _check(sha)
-        return self.op.exists(f"deleted/{sha}")
+        return self._length(f"deleted/{sha}") is not None
 
     def _deleted_names(self) -> list[str]:
         """Every address in `deleted/`, for the place's pass alone: the store's own listing."""
@@ -297,7 +336,7 @@ class ObjectBlobStore:
         """Delete the bytes staged at `sha` now, True if there were any: what `defer` runs."""
         _check(sha)
         key = f"staging/{sha}"
-        if not self.op.exists(key):
+        if self._length(key) is None:
             return False
         self.op.delete(key)
         return True

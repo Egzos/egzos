@@ -43,7 +43,7 @@ def test_put_object_over_an_existing_key_overwrites(s3_root):
     assert op.read("key") == b"two"
 
 
-def test_put_asks_exists_and_never_sends_a_create_only_write(s3_root):
+def test_put_asks_first_and_never_sends_a_create_only_write(s3_root):
     store = object_store(s3_root)
     assert not store.create_only and not store.op.capability().write_with_if_not_exists
     asked, op = [], store.op
@@ -57,7 +57,7 @@ def test_put_asks_exists_and_never_sends_a_create_only_write(s3_root):
     sha = store.put(b"bytes")
     store.put(b"bytes")  # already there: asked, never written again
     store.op = op
-    assert asked == ["exists", "write", "exists"] and store.get(sha) == b"bytes"
+    assert asked == ["stat", "write", "stat"] and store.get(sha) == b"bytes"
 
 
 def test_the_region_signs_and_path_style_addressing_reaches_the_prefix(s3_root, monkeypatch):

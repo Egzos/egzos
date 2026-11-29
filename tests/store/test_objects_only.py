@@ -123,7 +123,7 @@ def test_get_answers_none_for_bytes_that_do_not_hash_to_their_address(root, make
                                                   ("write_with_if_not_exists", False)])
 def test_put_dedups_with_or_without_a_create_only_write(root, off, create_only):
     """Supabase's S3 lists no If-None-Match, so its operator is to report no create-only write,
-    and `put` then asks `exists` first."""
+    and `put` then asks whether the key is there first."""
     op = fs_operator(root)
     blobs = ObjectBlobStore(op if off is None else _without(op, off))
     assert blobs.create_only is create_only
@@ -188,6 +188,11 @@ class _Reader:
     def exists(self, _key: str) -> bool:
         return self._there
 
+    def stat(self, key: str) -> object:
+        if not self._there:
+            raise opendal.exceptions.NotFound("gone")
+        return self._op.stat(key)
+
     def __getattr__(self, name: str) -> object:
         return getattr(self._op, name)
 
@@ -211,3 +216,83 @@ def test_intact_answers_a_key_that_is_gone_as_missing_and_raises_on_a_read_that_
     else:
         with pytest.raises(answer):
             store._intact(SHA)
+
+
+class _Unanswered:
+    """An operator whose `stat` of every key fails the way named, as a service's answer to a HEAD
+    of an empty object can (#473), and whose reads are counted."""
+
+    def __init__(self, op: opendal.Operator, error: Exception) -> None:
+        self._op, self._error, self.reads = op, error, []
+
+    def stat(self, _key: str) -> object:
+        raise self._error
+
+    def exists(self, key: str) -> bool:
+        return bool(self.stat(key))
+
+    def read(self, *args: object, **kwargs: object) -> bytes:
+        self.reads.append(kwargs)
+        return self._op.read(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._op, name)
+
+
+@pytest.mark.parametrize("data", [b"", None], ids=["empty", "not there"])
+def test_a_stat_without_a_length_is_answered_by_a_read_of_at_most_one_byte(root, data):
+    store = ObjectBlobStore(fs_operator(root))
+    if data is not None:
+        store.put(data)
+    store.op = _Unanswered(store.op, opendal.exceptions.Unexpected("no content length"))
+    assert store.exists(hashlib.sha256(b"").hexdigest()) is (data is not None)
+    assert store.op.reads == [{"offset": 0, "size": 1}]
+
+
+def test_a_stat_without_a_length_of_a_key_with_bytes_raises_its_own_error(root):
+    store, error = ObjectBlobStore(fs_operator(root)), opendal.exceptions.Unexpected("no length")
+    store.put(DATA)
+    store.op = _Unanswered(store.op, error)
+    with pytest.raises(opendal.exceptions.Unexpected) as raised:
+        store.exists(SHA)
+    assert raised.value is error
+
+
+def test_any_other_stat_error_is_raised_as_it_was_and_nothing_is_read(root):
+    store, error = ObjectBlobStore(fs_operator(root)), opendal.exceptions.PermissionDenied("no")
+    store.put(b"")
+    store.op = _Unanswered(store.op, error)
+    with pytest.raises(opendal.exceptions.PermissionDenied) as raised:
+        store.exists(hashlib.sha256(b"").hexdigest())
+    assert raised.value is error and store.op.reads == []
+
+
+class _Answering(_Unanswered):
+    """An `_Unanswered` operator whose one-byte read answers as named: bytes returned, or an
+    error raised."""
+
+    def __init__(self, op: opendal.Operator, error: Exception, answer: bytes | Exception) -> None:
+        super().__init__(op, error)
+        self._answer = answer
+
+    def read(self, *args: object, **kwargs: object) -> bytes:
+        self.reads.append(kwargs)
+        if isinstance(self._answer, Exception):
+            raise self._answer
+        return self._answer
+
+
+def test_a_stat_without_a_length_whose_read_answers_no_bytes_is_a_key_of_0_bytes(root):
+    store = ObjectBlobStore(fs_operator(root))
+    store.op = _Answering(store.op, opendal.exceptions.Unexpected("no length"), b"")
+    assert store._length(f"sha256/{hashlib.sha256(b'').hexdigest()}") == 0
+    assert store.op.reads == [{"offset": 0, "size": 1}]
+
+
+def test_a_stat_without_a_length_whose_read_fails_otherwise_raises_the_stats_error(root):
+    store, error = ObjectBlobStore(fs_operator(root)), opendal.exceptions.Unexpected("no length")
+    store.put(b"")
+    store.op = _Answering(store.op, error, opendal.exceptions.PermissionDenied("no"))
+    with pytest.raises(opendal.exceptions.Unexpected) as raised:
+        store.exists(hashlib.sha256(b"").hexdigest())
+    assert raised.value is error and store.op.reads == [{"offset": 0, "size": 1}]

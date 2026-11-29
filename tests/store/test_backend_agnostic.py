@@ -5,7 +5,7 @@ so a second backend runs every module unchanged: none imports `sqlite3`, OpenDAL
 or `Container`, names a `.db` file, or touches a backend's `db` or `path` or a blob store's `root`
 or `op`. Every module is in by default but two older ones, which build a `Store` and a `Container`
 over sqlite above this seam, those that test one backend, one store or a schema alone, which reach
-past the harness on purpose, two that open the door's `Container` on the harness's backend, and
+past the harness on purpose, three that open the door's `Container` on the harness's backend, and
 this one, which names what it forbids and holds the harness to its own promise."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import pytest
 HERE = Path(__file__).parent
 OUTSIDE = frozenset({"test_items.py", "test_uploads.py", "test_postgres_only.py",
                      "test_objects_only.py", "test_s3_only.py", "test_receiving_mark.py",
-                     "test_mark_lease.py",
+                     "test_mark_lease.py", "test_empty_at_the_door.py",
                      "test_postgres_schema_step.py", "test_sqlite_schema.py",
                      "test_deleted_ready.py", "test_agent_bound.py",
                      Path(__file__).name})
