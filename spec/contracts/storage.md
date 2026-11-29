@@ -383,7 +383,7 @@ atomic()                                         -> context manager   # every wr
   append outside a block reads the head before it holds the lock.
 
 **A block's `BlobStore` calls run inside it, and its deletes after its COMMIT.** `put`, `stage`,
-`settle` and `promote`'s copy run inside the block, `stage_as` before it (`rest.md` §4.4 item 2a). The staged copy a `promote` leaves behind, and the bytes a
+`settle` and `promote`'s copy run inside the block, a transfer's own copy is written before it, a piece at a time (or whole, by `stage_as`; `rest.md` §4.4 item 2a). The staged copy a `promote` leaves behind, and the bytes a
 `discard` removes, are deleted only once the outermost block has committed, each in a short block
 of its own that first re-checks that no live upload or staged item still holds the address, so a
 stage of the same bytes committed in between keeps them. A blob write is not a
@@ -404,9 +404,9 @@ the backend's work after the COMMIT, which re-checks in a block of its own, and 
 every open. The same sweep deletes a transfer's
 own copy that no transfer can record any more (`rest.md` §4.4 item 2a): running on both
 routes. A transfer holds the lock only to record its bytes and move them to their address: they
-are read, hashed and written before it. **a1p**; running on both routes, where the body is
-still read whole into memory, once. `TODO(a1p)`, #283, before a container serves more than one
-person: a body read in parts.
+are read, hashed and written before it, a piece at a time, under the transfer's own name, so the
+door holds a few pieces of a body at once, whatever its size, and an object store's writer a few
+of its larger parts. **a1p**; running on both routes.
 
 ## 3.7 · What every substrate keeps, and how it is named
 
@@ -576,7 +576,8 @@ bytes. `put` is idempotent — an identical write of existing content is a no-op
 address. **running.** A third, `deleted/<hash>`, holds deleted bytes (below; running for the
 location, which both stores keep, and for the move on sqlite, and on Postgres once the owner's
 schema step has run). Under `staging/` a transfer's copy sits under a name of its own, a ULID,
-which no address takes (`stage_as`), until `settle` moves it to its address whole, by a rename
+which no address takes, written there a piece at a time (or whole, by `stage_as`) and at no
+address until `settle` moves it to its address whole, by a rename
 where the store has one, or drops it where bytes are staged there already; bytes of another size
 there are no copy of these, and the move replaces them. **a1p** (v0.7 §AL); running on `rest.md`
 §4.4 item 2.

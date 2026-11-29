@@ -1136,8 +1136,9 @@ storage (v0.7 §S).
    **The answer also carries the bytes' address**: `{"upload", "expires_at", "put_url",
    "put_expires_at"}`, item 2a's (**a1p**; running).
 2. **Bytes.** `PUT /v1/uploads/{id}` with the raw bytes. The id is bound to the principal that opened
-   it and expires after one hour; the container reads at most `size` bytes, checks length and sha256, and
-   **stages** them (`BlobStore.stage`) — never `put`, so staging never answers whether the content
+   it and expires after one hour; the container reads at most `size` bytes, writing them under the
+   transfer's own name as they arrive, checks length and sha256, and **stages** them
+   (`BlobStore.settle`, as it records them) — never `put`, so staging never answers whether the content
    already exists. Each `PUT` on a live id of the caller's own appends **`upload.put`** (`subject` the
    upload, `scope`, `size`, `sha256`, `outcome: staged` or `refused` with `details.reason`: `length`,
    `hash`, `already`, and `too_many_uploads` as item 1 says). A `PUT` naming an unknown, expired

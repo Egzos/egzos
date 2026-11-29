@@ -9,10 +9,14 @@ process is. The door is driven through its ASGI app, with a `receive` and a cloc
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
+import random
+import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
 
 import jwt
 import pytest
@@ -28,12 +32,14 @@ from egzos.binding import HomeBinding
 from egzos.container import OWNER, Container
 from egzos.identity import Jwks, principal_id
 from egzos.model import Node, Token
+from egzos.store.blobs import put_url
 from egzos.store.uploads import (
     MAX_HELD,
     SWEEP_GRACE_SECONDS,
     TRANSFER_CUTOFF_SECONDS,
     UPLOAD_TTL_SECONDS,
     Admission,
+    Receiving,
 )
 
 DATA = b"a body read once admitted"
@@ -334,12 +340,12 @@ def test_a_transfer_at_the_door_frees_its_read_at_every_end(home, end, monkeypat
             "too long": Body({"type": "http.request", "body": DATA + b"x", "more_body": True}),
             "cut-off, discarded": Body(part)}[end]
     monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
-    named, stage_as = [], c.blobs.stage_as  # its copy is written under its mark's name
+    named, receive = [], c.blobs._receive  # its copy is written under its mark's name
 
-    def write(name, data):
+    def write(name, size):
         named.append((name, _marks(c)[0]["by"]))
-        return stage_as(name, data) if end != "a failed write" else 1 / 0
-    monkeypatch.setattr(c.blobs, "stage_as", write)
+        return receive(name, size) if end != "a failed write" else 1 / 0
+    monkeypatch.setattr(c.blobs, "_receive", write)
 
     async def run():
         uid = c.uploads.open(c.owner, scope=root, **SHAPE)["id"]
@@ -390,11 +396,11 @@ def test_a_bodys_hashing_and_writing_wait_behind_no_other_part_of_the_program(ho
 
 def test_bodies_are_hashed_and_written_on_two_workers_of_each_run_of_the_door(home, monkeypatch):
     c, made, ran = home(), [], []
-    pool, stage = door.ThreadPoolExecutor, c.uploads.stage
+    pool, take = door.ThreadPoolExecutor, Receiving.take
     monkeypatch.setattr(door, "ThreadPoolExecutor", lambda n, **k: made.append(
         (n, p := pool(n, **k))) or p)
-    monkeypatch.setattr(c.uploads, "stage", lambda *a: ran.append(
-        threading.current_thread().name) or stage(*a))
+    monkeypatch.setattr(Receiving, "take", lambda self, piece: ran.append(
+        threading.current_thread().name) or take(self, piece))
     app, bearer = create_app(c), {"Authorization": f"Bearer {c.owner.secret}"}
     for _ in range(2):  # the same door, run twice in one program
         uid = c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
@@ -416,9 +422,9 @@ def test_bodies_are_hashed_and_written_on_two_workers_of_each_run_of_the_door(ho
 def test_a_door_that_stops_while_a_body_stages_frees_its_read_first(home, monkeypatch):
     c, writing, go = home(), threading.Event(), threading.Event()
     uid = c.uploads.open(c.owner, scope=c.nodes.user_root(), **SHAPE)["id"]
-    stage_as, app = c.blobs.stage_as, create_app(c)
-    monkeypatch.setattr(c.blobs, "stage_as", lambda name, data: (
-        writing.set(), go.wait(5), stage_as(name, data))[-1])
+    receive, app = c.blobs._receive, create_app(c)
+    monkeypatch.setattr(c.blobs, "_receive", lambda name, size: _Watched(receive(name, size), (
+        lambda what, n: (writing.set(), go.wait(5)) if what == "write" else None)))
 
     async def run():
         told, said = asyncio.Queue(), asyncio.Queue()
@@ -501,3 +507,175 @@ def test_a_receive_cut_off_leaves_no_receive_running(monkeypatch):
         await asyncio.sleep(0)
         return [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
     assert asyncio.run(run()) == []
+
+
+# -- a body taken a piece at a time, at every end, on every store -------------------------------
+BIG = random.Random(3).randbytes(3 * (1 << 20) + 5)  # three pieces and five bytes
+TURNED = BIG[1:] + BIG[:1]  # as many bytes, another sha256
+CHUNK = 1 << 16
+INVALID, NOT_FOUND = b'{"error":"invalid_request"}', b'{"error":"not_found"}'
+
+
+@pytest.fixture
+def served(make_backend, blobs, tmp_path, clock, monkeypatch):
+    """The door's container on this test's backend and blob store, its uploads on `clock`."""
+    monkeypatch.setattr(HomeBinding, "open", lambda self: (make_backend(), blobs))
+    c = Container(tmp_path)
+    c.owner, c.uploads.clock = c.init(), clock
+    c.agent = c.auth.mint(principal="client", owner="bot", client="probe", role="contributor",
+                          scopes=["*"], actor=OWNER, by_principal="interactive")
+    yield c
+    c.close()
+    shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+def _parts(data: bytes, more: bool = False) -> list[dict]:
+    return [{"type": "http.request", "body": data[at:at + CHUNK], "more_body":
+             more or at + CHUNK < len(data)} for at in range(0, len(data), CHUNK)] or [
+        {"type": "http.request", "body": b""}]
+
+
+class _Watched:
+    """A copy's writer that tells `act` of each write, before and after, its close and drop."""
+
+    def __init__(self, copy, act):
+        self.copy, self.act, self.writes = copy, act, 0
+
+    def write(self, piece):
+        self.writes += 1
+        self.act("write", self.writes)
+        self.copy.write(piece)
+        self.act("written", self.writes)
+
+    def close(self):
+        self.act("close", 0)
+        kept = self.copy.close()
+        self.act("closed", 0)
+        return kept
+
+    def drop(self):
+        self.act("drop", 0)
+        self.copy.drop()
+        self.act("dropped", 0)
+
+
+ENDS = ["match", "hash", "gone after 2 MiB", "declared over size", "longer than declared",
+        "discarded", "cut-off", "lease lapsed", "cancelled mid-piece", "take raises",
+        "done raises", "0 bytes", "cancelled between pieces", "cancelled at done",
+        "cancelled at a stalled end's drop"]
+
+
+@pytest.mark.parametrize("end", ENDS)
+@pytest.mark.parametrize("who", ["person", "agent"])
+@pytest.mark.parametrize("route", ["bearer", "address"])
+def test_a_body_taken_a_piece_at_a_time_leaves_a_copy_at_a_match_alone(served, route, who, end,
+                                                                        monkeypatch):
+    c, writing, go, lapsed = served, threading.Event(), threading.Event(), []
+    token, data = (c.owner if who == "person" else c.agent), b"" if end == "0 bytes" else BIG
+    shape = {**SHAPE, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    uid = c.uploads.open(token, scope=c.nodes.user_root(), **shape)["id"]
+    monkeypatch.setattr("egzos.api.app.RECEIVE_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(c.uploads, "leased", lambda name: not lapsed)
+    sent = {"hash": TURNED, "longer than declared": BIG + b"x"}.get(end, data)
+    stall = end in ("discarded", "cut-off", "lease lapsed", "cancelled between pieces",
+                    "cancelled at a stalled end's drop")
+    hold = {"cancelled mid-piece": ("write", 2), "cancelled at done": ("close", 0),
+            "cancelled at a stalled end's drop": ("drop", 0)}.get(end)
+    body = Body(*_parts(sent[:2 << 20], True)) if stall else Body(*_parts(sent[:2 << 20]) + [
+        {"type": "http.disconnect"}]) if end == "gone after 2 MiB" else Body(*_parts(sent))
+    named, receive, seen, on, parts = [], c.blobs._receive, [], [], len(body.messages)
+
+    def act(what, n):
+        seen.append((what, n))
+        if what == "drop":  # a stage worker's, never the loop's: it waits on the copy's lock
+            on.append(threading.current_thread().name)
+        if (what, n) == hold:
+            writing.set()
+            go.wait(5)
+        if (end, what, n) in (("take raises", "write", 2), ("done raises", "close", 0)):
+            raise ZeroDivisionError
+    monkeypatch.setattr(c.blobs, "_receive", lambda name, size: named.append(
+        (name, _marks(c)[0]["by"])) or _Watched(receive(name, size), act))
+    unmark = c.uploads.unmark
+    monkeypatch.setattr(c.uploads, "unmark", lambda *a: seen.append(("unmark", 0)) or unmark(*a))
+    if route == "bearer":
+        path, query = f"/v1/uploads/{uid}", b""
+        headers = [(b"authorization", f"Bearer {token.secret}".encode())]
+    else:
+        url = urlsplit(put_url("http://x", c.trust.address(c.backend.get_upload(uid), token)))
+        path, query, headers = url.path, url.query.encode(), []
+    length = len(data) + (end == "declared over size")
+    scope = {"type": "http", "method": "PUT", "path": path, "query_string": query,
+             "headers": [*headers, (b"content-length", str(length).encode())]}
+    app, out = create_app(c), []
+
+    async def send(message):
+        out.append(message)
+
+    async def run():
+        task = asyncio.ensure_future(app(scope, body, send))
+        while stall and body.calls <= parts and not task.done():
+            await asyncio.sleep(0.01)  # every part read and taken, and the next awaited
+        began = time.monotonic()
+        if end == "discarded":
+            assert c.uploads.discard(token, uid, admin=False)
+        elif end == "lease lapsed":
+            lapsed.append(1)
+        elif end in ("cut-off", "cancelled at a stalled end's drop"):
+            c.uploads.clock.now = c.backend.get_upload(uid)["receiving"]["until"]
+        if end.startswith("cancelled"):
+            assert hold is None or await asyncio.to_thread(writing.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            if hold:  # never deleted under its write or close, its read freed only after
+                assert _marks(c) and (("drop", 0) in seen) == (hold == ("drop", 0))
+            go.set()
+        with contextlib.suppress(ZeroDivisionError, asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        assert end != "discarded" or time.monotonic() - began < 1  # within a second
+        for _ in range(500):  # a cancelled transfer's copy and read are freed once dropped
+            if c.blobs._own_names() or _marks(c):
+                await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    status = (out[0]["status"], b"".join(m.get("body", b"") for m in out[1:])) if out else None
+    put = [e["details"] for e in c.ledger.tail(5) if e["event"] == "upload.put"]
+    stored = (200, b'{"upload":"%s","sha256":"%s"}' % (uid.encode(), shape["sha256"].encode()))
+    assert (status if end not in ("take raises", "done raises") else status[0],
+            put[-1].get("reason", put[-1]["outcome"]) if put else None) == {
+        "match": (stored, "staged"), "0 bytes": (stored, "staged"),
+        "hash": ((400, INVALID), "hash"), "gone after 2 MiB": ((400, INVALID), "length"),
+        "declared over size": ((400, INVALID), "length"),
+        "longer than declared": ((400, INVALID), "length"), "discarded": ((404, NOT_FOUND), None),
+        "cut-off": ((400, INVALID), "stalled"), "lease lapsed": ((400, INVALID), "stalled"),
+        "cancelled mid-piece": (None, None), "cancelled between pieces": (None, None),
+        "cancelled at done": (None, None), "cancelled at a stalled end's drop": (None, None),
+        "take raises": (500, None),
+        "done raises": (500, None)}[end]
+    assert all(a == b for a, b in named) and len(named) == (end != "declared over size")
+    assert all(name.startswith("stage") for name in on) and len(on) == (end not in (
+        "match", "0 bytes", "declared over size"))
+    if hold and hold != ("drop", 0):
+        assert seen.index(("written", 2) if hold[0] == "write" else ("closed", 0)) < seen.index(
+            ("drop", 0))
+    if end.startswith("cancelled"):
+        assert seen.index(("dropped", 0)) < seen.index(("unmark", 0))
+    assert body.calls == 0 if end == "declared over size" else body.calls > 0
+    assert _marks(c) == [] and c.blobs._own_names() == [] and not c.uploads.dropped
+    assert c.blobs._staged_names() == ([shape["sha256"]] if status == stored else [])
+    monkeypatch.undo()
+    small = c.uploads.open(token, scope=c.nodes.user_root(), **SHAPE)["id"]
+    r = TestClient(create_app(c)).put(f"/v1/uploads/{small}", content=DATA,
+                                      headers={"Authorization": f"Bearer {token.secret}"})
+    assert r.status_code == 200  # the read is free again at once
+    if put and put[-1].get("reason") != "stalled":  # the same entry and record as bytes whole
+        twin = c.uploads.open(token, scope=c.nodes.user_root(), **shape)["id"]
+        whole = sent if put[-1].get("reason") != "length" else None
+        c.uploads.put(token, twin, whole)
+        again = [e["details"] for e in c.ledger.tail(5) if e["event"] == "upload.put"][-1]
+        assert {**put[-1], "subject": 0} == {**again, "subject": 0}
+        assert [{k: v for k, v in c.backend.get_upload(u).items() if k not in (
+            "id", "opened_at", "expires_at")} for u in (uid, twin)] == [{**{
+                k: v for k, v in c.backend.get_upload(twin).items() if k not in (
+                    "id", "opened_at", "expires_at")}}] * 2

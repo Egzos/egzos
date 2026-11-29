@@ -24,12 +24,13 @@ from fastapi.testclient import TestClient
 
 from egzos import binding
 from egzos._types import StorageBusy
-from egzos.api.app import CLOSE_EVERY_SECONDS, Door, _staged, create_app
+from egzos.api.app import CLOSE_EVERY_SECONDS, Door, create_app
 from egzos.api.throttle import GLOBAL, PER_TOKEN, RATE, WINDOW_SECONDS, Throttle
 from egzos.binding import DATABASE_URL
 from egzos.container import OWNER, Container
 from egzos.identity import GrantToken, principal_id
 from egzos.store.blobs import ADDRESS_QUERY, put_url
+from egzos.store.uploads import Receiving
 from egzos.trust import TrustEngine, _utc, grant_expiry
 
 POSTGRES = os.environ.get("EGZOS_TEST_POSTGRES")
@@ -638,7 +639,7 @@ def test_an_upload_whose_hour_passes_during_its_address_transfer_still_answers_i
 BUSY = {"check 4's spend": None, "the entry after a refusal at check 3": "count_token",
         "the entry after a refusal at check 4": "count_token", "check 5": "spend_address",
         "the entry after a refusal at check 6": "count_token", "its admission": "remembers",
-        "its last step": "stage"}
+        "its last step": "done"}
 
 
 @pytest.mark.parametrize("place", BUSY)
@@ -655,7 +656,7 @@ def test_an_address_that_waits_past_the_bounded_wait_answers_busy_and_appends_no
         c.clock.now += 900
     if place.endswith("check 6"):
         monkeypatch.setattr(c.trust, "named", lambda token_id: replace(c.bot, scopes=[GHOST]))
-    owner = {"count_token": c.throttle, "stage": c.uploads}.get(BUSY[place], c.trust)
+    owner = {"count_token": c.throttle, "done": Receiving}.get(BUSY[place], c.trust)
     if BUSY[place] is None:
         held.enter_context(other.backend.atomic())
     else:
@@ -827,12 +828,12 @@ def test_a_discard_ends_a_running_transfers_read_which_stages_nothing(c, route, 
             await asyncio.Event().wait()
         return [PART, {"type": "http.request", "body": b"l", "more_body": True}][len(calls) - 1]
 
-    async def staged(*args):
+    def staged(self):
         discard()
-        return await _staged(*args)
-    body = receive
+        return done(self)
+    body, done = receive, Receiving.done
     if when == "it stages":
-        monkeypatch.setattr("egzos.api.app._staged", staged)
+        monkeypatch.setattr(Receiving, "done", staged)
         body = Body(PART, {"type": "http.request", "body": b"lo"})
 
     async def run():
