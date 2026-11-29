@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from egzos._ids import is_ulid
+from egzos._term import traced
 from egzos._types import UPLOAD_ADDRESS_LIFETIME_SECONDS, UploadAddress
 from egzos.api.blobs import _SIG, _TOKEN
 from egzos.api.throttle import Throttle
@@ -97,5 +98,5 @@ def refused(c: Container, throttle: Throttle, opener: str, upload_id: str, faile
     throttle.count_token(opener, refused=False)
     with attributed(token):
         c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
-                        client=token.client, ref=upload_id, token=opener, check=failed,
+                        client=token.client, ref=traced(upload_id), token=opener, check=failed,
                         items=[], layers=[], withheld=0)

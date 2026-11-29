@@ -172,3 +172,42 @@ def test_settle_moves_a_transfers_copy_the_way_the_service_can(root, off, by):
     blobs.stage_as(name, DATA)
     blobs.settle(name, SHA)
     assert blobs._own_names() == [] and blobs.op.read(f"staging/{SHA}") == DATA
+
+
+class _Reader:
+    """An operator whose reads of one key fail the way named, the key there or not."""
+
+    def __init__(self, op: opendal.Operator, error: Exception, there: bool) -> None:
+        self._op, self._error, self._there = op, error, there
+
+    def open(self, *_a: object, **_k: object) -> object:
+        raise self._error
+
+    read = open
+
+    def exists(self, _key: str) -> bool:
+        return self._there
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._op, name)
+
+
+@pytest.mark.parametrize(("error", "there", "answer"), [
+    (opendal.exceptions.NotFound("gone"), False, False),
+    (OSError("no such key"), False, False),  # the reader's own word for a key that is gone
+    (OSError("the read failed"), True, OSError),
+    (RuntimeError("the operator failed"), True, RuntimeError),
+], ids=["not found", "gone as a file is", "a read that fails", "an operator that fails"])
+def test_intact_answers_a_key_that_is_gone_as_missing_and_raises_on_a_read_that_fails(
+        root, error, there, answer):
+    store = ObjectBlobStore(fs_operator(root))
+    store.put(DATA)
+    assert store._intact(SHA) is True
+    store.op = _Reader(store.op, error, there)
+    if answer is False:
+        assert store._intact(SHA) is False
+        if isinstance(error, opendal.exceptions.NotFound):
+            assert store.get(SHA) is None  # as `get` answers the same reader
+    else:
+        with pytest.raises(answer):
+            store._intact(SHA)

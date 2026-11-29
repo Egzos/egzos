@@ -40,7 +40,7 @@ drift a reader resolves by guessing.
 | `node.create` | a container node is created (`auto: true` for pure-capture threads) | running |
 | `item.add` | an item is written — always at `status: unverified` | running |
 | `blob.put` | blob bytes are stored | running |
-| `context.fetch` | context is read — **reads are audited, not just writes** | running |
+| `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
 | `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch | running |
 | `item.move` | an item's scope changes | running |
 | `gate.pass.silent` | a move with **zero** audience delta, carrying `audience_delta: none` | running |
