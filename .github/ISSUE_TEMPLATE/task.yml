@@ -1,5 +1,5 @@
 name: "Maintainers: Task"
-description: A concrete unit of work assigned to one agent queue.
+description: A concrete unit of work.
 title: ""
 labels: []
 body:
@@ -15,29 +15,5 @@ body:
     attributes:
       label: Acceptance criteria
       description: How will you know this is done? List checkable conditions.
-    validations:
-      required: true
-  - type: dropdown
-    id: owner-agent
-    attributes:
-      label: Owner agent
-      description: Which agent will work this task?
-      options:
-        - a1p-planner
-        - a3-store
-        - a3-trust
-        - a3-ledger
-        - a3-doorman
-        - a5-dinghy
-        - a6-adversary
-        - haiku-mechanic
-    validations:
-      required: true
-  - type: input
-    id: phase
-    attributes:
-      label: Phase
-      description: "e.g. 0.2, 1.1, 2.3"
-      placeholder: "0.0"
     validations:
       required: true

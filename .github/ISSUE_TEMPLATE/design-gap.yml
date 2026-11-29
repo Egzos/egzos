@@ -1,8 +1,7 @@
 name: "Maintainers: Design gap"
-description: A UX or design question that needs A2's answer before work can continue.
+description: A design question that must be answered before work can continue.
 title: "design: "
-labels:
-  - design-gap
+labels: []
 body:
   - type: input
     id: screen-flow
