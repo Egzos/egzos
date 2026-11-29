@@ -586,6 +586,22 @@ class Uploads:
             self.backend.put_upload({**record, "item": written.id, "promoted": keep})
         return written
 
+    def written(self, token: Token, upload_id: str, *,
+                scope: Node | None) -> tuple[UploadRecord, Node] | None:
+        """The caller's own live upload whose item was written, and the place it was opened for,
+        under the checks `item` took: `remember`, `scope` where given being that place, and the
+        token covering it. None for every other case, a place that is gone included. Reads the
+        record alone, never the item, so nothing done to the file since changes the answer."""
+        record = self.live(token, upload_id)
+        if (record is None or record["item"] is None or not token.has("remember")
+                or (scope is not None and scope.id != record["scope"])):
+            return None
+        node = self.backend.get_node(record["scope"])
+        covers = self.store.covers
+        if node is None or covers is None or not covers(token, node):
+            return None
+        return record, node
+
     # -- open, bytes and item as one step (rest.md §4.7's `egzos_add_file`) ------------------------
     def add_file(self, token: Token, *, scope: Node, name: str, mime: str, data: bytes,
                  key: str | None, tags: list[str], kept_max: int | None = None) -> ContextItem:

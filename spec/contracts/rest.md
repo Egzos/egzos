@@ -1715,7 +1715,13 @@ concerns, rendered from the limits as they stand each time the list is served (*
   `finish`'s `scope` is answered as `egzos_add_file`'s is. **running**; until item 3's keep
   runs, an agent's finished file stays staged, holding a slot of its person's 16 until a person
   decides on it (§4.4 items 1 and 3); a person's discard of an orphan its agent opened stays the
-  route's.
+  route's. Where `POST /v1/items` refuses an upload already written, `egzos_upload_finish` asked
+  again by its opener for its own live upload whose item was written, under the first finish's
+  checks, answers `{"ok": true, "again": true, "id", "scope", "name", "size", "sha256"}` from the
+  upload's record alone (its recorded place, named by the first answer's rule), with no `status`
+  and no `served`, which say how the file stood when it was saved, writing nothing and appending
+  the probe the route appends; its description says to ask again within the upload's hour after
+  a finish whose answer did not arrive, and what the answer leaves out (**a1p**; **running**).
 
 **What stays out:**
 

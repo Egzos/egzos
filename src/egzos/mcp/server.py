@@ -155,7 +155,7 @@ ADD_FILE = (
 #: rest.md §4.4 item 3: what a file tool says of an agent's file where it is kept at once, read
 #: from the uploads' own gate (`Uploads.keeps`), and where it waits for its person, as before.
 KEPT_FILE = (
-    "is kept at once on this cloud: it holds none of its person's {uploads_held_max} "
+    "is kept at once on this container: it holds none of its person's {uploads_held_max} "
     "uploads{also}, counts toward `agent_kept_max_bytes` until its person promotes or removes "
     "it, and is served back as any unverified item is."
 )
@@ -200,8 +200,11 @@ UPLOAD_FINISH = (
     "as `POST /v1/items` writes an artifact. `scope`, where given, is the upload's place, named "
     "as for egzos_remember; `key` and `tags` as egzos_remember takes them. After a `PUT` whose "
     "answer did not arrive, call this first: it saves the file where the bytes arrived and the "
-    "upload is still live. The file lands unverified. An agent's file {agent_finish} Any other "
-    "upload, one whose bytes have not arrived and one already saved answer `upload not found`."
+    "upload is still live. The file lands unverified. An agent's file {agent_finish} After a "
+    "finish whose answer did not arrive, ask again within the upload's hour: for your own upload "
+    "already saved it answers `ok` with `again: true` and the file's `id`, `scope`, `name`, "
+    "`size` and `sha256` as they were saved, with no {again_none}. Any other upload, one whose "
+    "bytes have not arrived and, after `expires_at`, one already saved answer `upload not found`."
 )
 UPLOAD_DISCARD = (
     "Discard your own upload that no file was saved from, with any bytes it holds, freeing its "
@@ -225,6 +228,7 @@ def described(limits: dict[str, Any], kept: bool = False) -> dict[str, str]:
     agent = KEPT_FILE if kept else WAITS
     also = " (`too_many_uploads` when " + ("other uploads hold all)" if kept else "all are held)")
     v |= {"agent_add": agent.format(**v, also=also), "served": SERVED[kept]}
+    v["again_none"] = "`status` or `served`" if kept else "`status`"
     v["agent_finish"] = agent.format(**v, also="") + (
         " The answer's `scope` is as egzos_remember's; `\"served\": false` means the place serves "
         f"verified items only, {SERVED[True]}" if kept else
@@ -784,7 +788,9 @@ def build(
         """`POST /v1/items` with `kind: artifact` (§4.4 item 3): the route's shapes before any
         lookup, then its one item write, `Uploads.item`, for the caller's own live upload whose
         bytes are staged; a `scope` that differs from the upload's is refused there. The file
-        is kept in that write where `Uploads.keeps` holds, else an agent's stays staged. Every
+        is kept in that write where `Uploads.keeps` holds, else an agent's stays staged. Asked
+        again by its opener within the upload's hour, it answers the saved file again from the
+        upload's record (`Uploads.written`), with the probe the route appends for it. Every
         refusal is `upload not found` with the route's probe, but a `scope` that names more than
         one place, which answers as the route does."""
         if (not upload or len(upload) > 64 or (scope is not None and not 0 < len(scope) <= REF_MAX)
@@ -809,8 +815,16 @@ def build(
             except StoreError:
                 written = None
         if written is None:
-            _probe(token, upload)
-            return UPLOAD_ABSENT
+            again = container.uploads.written(token, upload, scope=node) if is_ulid(
+                upload) else None
+            _probe(token, upload)  # the route refuses an upload already written, with this probe
+            if again is None:
+                return UPLOAD_ABSENT
+            record, place = again
+            return json_text({"ok": True, "again": True, "id": record["item"],
+                              "scope": nodes.path(place) if token.has("fetch") else scope,
+                              "name": record["name"], "size": record["size"],
+                              "sha256": record["sha256"]})
         stored, at = written.content, nodes.backend.get_node(written.scope)
         answer: dict[str, Any] = {"ok": True, "id": written.id, "status": written.status}
         if container.uploads._place() and at is not None and not resolver.serve(written, at):
