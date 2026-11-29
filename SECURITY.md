@@ -17,7 +17,7 @@ A useful report says which version or commit you tested, what you did, what happ
 
 ## Supported versions
 
-Only the latest release is supported. Today that is 0.2.0, published on PyPI as `egzoscore`. Fixes are made on the `main` branch and ship in the next release; older releases get no fixes. If you install from PyPI, upgrade when a new release comes out.
+Only the latest release is supported: the newest version of `egzoscore` on [PyPI](https://pypi.org/project/egzoscore/). Fixes are made on the `main` branch and ship in the next release; older releases get no fixes. If you install from PyPI, upgrade when a new release comes out.
 
 ## Scope
 
