@@ -515,7 +515,8 @@ copy_entry(item_id)                              -> AuditEntry | None     # the 
   and `role`, the connection's own unless named, holding at least what the methods need (whether
   another role holds more is the step's to refuse). Postgres reads them under a pinned
   `search_path`. Any difference, or an error reading them, is False, and one log line names the
-  missing piece by kind, never a value. **a1p**; running.
+  missing piece by kind, never a value, once for an open while the piece is the same. **a1p**;
+  running.
 - **Where it is False, the container runs as before the place**: `items_naming` (§2), `upload_of`
   (§3.4), the record's four methods and `copy_entry` raise `NotIndexed` and read or write nothing.
   A backend keeps its latest check's answer, so objects added or removed later are read at its next
@@ -731,12 +732,13 @@ store's `promote` keeps its name).
   for the copy, the record and `blob.delete` inside the step, a failed copy's `StorageBusy`, and a
   missing copy, which `get` reads, so bytes in the promoted store that do not hash to their
   address are missing however the store would copy them, and for the delete after COMMIT, which
-  keeps the promoted copy where `deleted/<hash>` is not there; not running for the pass. A delete
+  keeps the promoted copy where `deleted/<hash>` is not there, and for the pass at open, which
+  settles a record not settled the same way. A delete
   after COMMIT that fails, its lock not taken in time, a lookup of what holds the address or the
   store's delete failing, is logged and leaves the record not settled, as a crash does, and never
   answers the removal, which has committed, nor stops the work queued after it (**a1p**; running
-  on sqlite, and on Postgres once the owner's schema step has run); until the pass lands such a
-  record's bytes sit in both places.
+  on sqlite, and on Postgres once the owner's schema step has run); until the next pass settles
+  such a record its bytes sit in both places.
 - **One record per address.** The same address removed again while its record is not purged copies
   nothing: only `purge_after` moves to 30 days from the latest removal, and the new `blob.delete`
   says so, and the record is no longer settled. Where the record is purged, the bytes are copied
@@ -747,14 +749,22 @@ store's `promote` keeps its name).
   stamps the chain's entries, read the same way when the record is written and when the pass
   compares it. The record is found by an index on that time, never by reading every record.
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for the
-  record's time, 30 days after its removal's `item.tombstone` `ts`; not running for the pass that
-  compares it.
+  record's time, 30 days after its removal's `item.tombstone` `ts`, and for the pass at open that
+  compares it, from the records due, by the index on that time.
 - **After 30 days it is deleted for good.** A pass of its own, unlike the staging sweep above, run
   at open and at least once a day while the container runs, under the lock, settles any record not
   settled, then marks each record past its `purge_after` purged, appends `blob.purge`, and after
   COMMIT deletes `deleted/<hash>` in a short block that holds the lock from its re-check that the
   record is still purged through the delete, so a removal in between keeps its copy. The bytes go no
-  earlier than `purge_after`, and may go later by the time the container did not run. The pass also
+  earlier than `purge_after`, and may go later by the time the container did not run. The pass
+  takes each record in a short block of its own, read again there, never the lock across the whole
+  list; a record that cannot be settled is never due, so it is never purged, and one that fails is
+  left for the next pass, which goes on to the next record, each kind of failure logged once a
+  run, never by address; a list of records that cannot be read ends the run, logged once by its
+  kind, and leaves its records to the next pass. **a1p**; running on sqlite, and on Postgres once
+  the owner's schema step has run, for the pass at open: the settle, the purge with `blob.purge`,
+  and the delete after its COMMIT; not running for the pass at least once a day while the
+  container runs. The pass also
   deletes, through the store's own internal listing (§5) and under the lock, a `deleted/<hash>` that
   no unpurged record names, after one more check: where something holds the address and `sha256/`
   lacks it, as a restore of the state without the store may leave, the copy is first copied back to
@@ -763,22 +773,28 @@ store's `promote` keeps its name).
   which `events.md` §2 closes to six events; it puts back, at the address a live holder's own
   entries already name, bytes checked against that address, whose `blob.put` the chain holds
   from when they first arrived, so it serves nothing that was not already the holder's.
-  The bytes go only from `deleted/`, never from `sha256/` or `staging/`.
+  The bytes go only from `deleted/`, never from `sha256/` or `staging/`. **a1p**; not running for
+  the copies no unpurged record names, nor for their repair.
 - **What the chain keeps.** Every entry naming the address stays, and `audit verify` passes
   unchanged: the chain hashes entries, never bytes (`events.md` §3, §4 invariant 4). Unless the same
   bytes were written again, the address then resolves nowhere, and `blob.purge` records why.
+  **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, but where the
+  copy in `deleted/` was lost before its record was settled: the promoted copy is then kept, as the
+  delete after COMMIT keeps it, and the address still resolves after `blob.purge`, which no pass
+  repairs yet.
 - **Bounds.** Bytes there count toward no agent's bound and no person's 16 (`rest.md` §4.4). Only a
   removal puts bytes there: by a person at the door, or with `egzos rm` and the owner `Token`; no
   `client` principal removes (`rest.md` §4). It holds what was removed of such files within 30 days.
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for who puts
-  bytes there; not running for the 30 days, which the pass ends.
+  bytes there, and for the 30 days at each open, which the pass at open ends; not running for the
+  30 days while a container runs without reopening, which the pass at least once a day ends.
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.
 
 The `BlobStore` methods for the move and the purge enter with this code (`set_aside`, `purge`,
-§4's block; **running** on both stores, `set_aside` called by the move and `purge` by nothing
-yet), and so do the record's, on the `ContainerState` substrate and never delegated (F3), as
+§4's block; **running** on both stores, `set_aside` called by the move and `purge` by the
+pass), and so do the record's, on the `ContainerState` substrate and never delegated (F3), as
 §3.4's are (§3.8; running for the record on sqlite, and on Postgres once the owner's schema step
 has run, which the move calls), with a lookup of every item that names an address, tombstoned
 ones included, answered from an index on every backend, never a scan; a delegated `ItemStore`

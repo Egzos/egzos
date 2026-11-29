@@ -287,6 +287,7 @@ Event = Literal[
     "upload.put",
     "upload.discard",
     "blob.delete",
+    "blob.purge",
 ]
 #: An append whose event name is not here MUST be rejected. `approval.stale` is a TOCTOU refusal,
 #: split from a human `approval.deny` (freeze item 39); `step_up` runs (the MVP tap, ahead of 2.2);
@@ -299,7 +300,8 @@ Event = Literal[
 #: per-window tally (rest.md §2, the Chief on #165 items 2 and 3), with no REST door in this tree.
 #: `config.set` runs since `egzoscore config set` and `egzoscore link` (contract v1.1);
 #: `identity.grant` and `identity.revoke` are `identity.md` §4's, running with the grants they
-#: record; `blob.delete` is storage.md §4's, running with the move to the place for deleted bytes.
+#: record; `blob.delete` is storage.md §4's, running with the move to the place for deleted bytes,
+#: and `blob.purge` with the pass that deletes them for good.
 #: events.md §1 says the same thing from the contract's side.
 EVENTS: tuple[Event, ...] = get_args(Event)
 

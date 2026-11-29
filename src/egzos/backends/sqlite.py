@@ -155,6 +155,7 @@ class SqliteBackend:
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
+        self._missing: str | None = None  # and the piece that answer found missing
 
     @contextmanager
     def atomic(self):
@@ -379,7 +380,7 @@ class SqliteBackend:
             missing = next((n for n, text in _WRITTEN.items() if found.get(n) != text), None)
         except sqlite3.Error:
             missing = "the store could not be read"
-        self._indexed = place_ready(missing)
+        self._indexed, self._missing = place_ready(missing, self._missing), missing
         return self._indexed
 
     # -- audit --------------------------------------------------------------------------

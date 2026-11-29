@@ -395,6 +395,7 @@ class PostgresBackend:
         self.db.execute(SQL("SET search_path TO {}").format(Identifier(schema)))
         self._schema = schema
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
+        self._missing: str | None = None  # and the piece that answer found missing
         quoted = Identifier(schema).as_string(self.db)
         self._reads = {name: query.format(s=quoted) for name, query in [
             ("ITEMS_NAMING", ITEMS_NAMING), ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
@@ -601,7 +602,7 @@ class PostgresBackend:
         except psycopg.Error:
             missing = "the database could not be read"
         if role is None:
-            self._indexed = place_ready(missing)
+            self._indexed, self._missing = place_ready(missing, self._missing), missing
             return self._indexed
         return place_ready(missing)
 

@@ -160,7 +160,7 @@ def test_without_the_place_or_from_a_client_a_removal_moves_nothing(
     assert c.store.get(kept) is not None and _kept_its_bytes(c)  # no client removes
     monkeypatch.setattr(type(c.backend), "deleted_ready", lambda self, role=None: False)
     opened = Container(c.home)
-    assert opened.uploads.place is None  # not read at open, which logs nothing of it
+    assert opened.uploads.place is None  # the open's pass reads it, a removal's reading not
     opened.close()
     c.uploads.place = None
     assert door.delete(f"/v1/items/{kept}", headers=sign()).status_code == 200

@@ -133,4 +133,6 @@ def test_a_removal_killed_after_its_commit_leaves_its_record_not_settled_and_bot
     assert done.returncode == -signal.SIGKILL
     assert c.store.get(kept) is None and len(_events(c, "blob.delete")) == 1
     assert c.backend.get_deleted(SHA)["settled"] is False
-    assert c.blobs.get(SHA) == DATA and c.blobs._deleted_has(SHA)  # the pass settles it later
+    assert c.blobs.get(SHA) == DATA and c.blobs._deleted_has(SHA)
+    Container(c.home).close()  # the next open's pass settles it
+    assert c.backend.get_deleted(SHA)["settled"] is True and c.blobs.get(SHA) is None

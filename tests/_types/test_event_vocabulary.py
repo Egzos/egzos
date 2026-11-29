@@ -44,8 +44,9 @@ CONFIRM_EVENTS = ("gate.pass.confirmed", "item.copy", "identity.credential")
 # rest.md §4.4's upload (contract v1.1), entering with its code.
 UPLOAD_EVENTS = ("upload.put", "upload.discard")
 
-# storage.md §4's move to the place for deleted bytes (v0.7 §AN), entering with its code.
-DELETED_EVENTS = ("blob.delete",)
+# storage.md §4's move to the place for deleted bytes and its pass (v0.7 §AN), entering with
+# their code.
+DELETED_EVENTS = ("blob.delete", "blob.purge")
 
 # The nineteen names events.md §1 carried before this PR, unchanged and in place.
 PRIOR_EVENTS = (
@@ -76,7 +77,7 @@ def test_event_is_the_prior_nineteen_then_authz_owner_state_rest_identity_confir
         PRIOR_EVENTS + AUTHZ_EVENTS + OWNER_STATE_EVENTS + REST_EVENTS + IDENTITY_EVENTS
         + CONFIRM_EVENTS + UPLOAD_EVENTS + DELETED_EVENTS
     )
-    assert len(t.EVENTS) == len(set(t.EVENTS)) == 39
+    assert len(t.EVENTS) == len(set(t.EVENTS)) == 40
 
 
 def test_authz_family_is_exactly_the_nine():

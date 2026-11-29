@@ -6,21 +6,24 @@ the move and the pass, and the uploads' own `person_of` reads the opener the sam
 `agent_copy` is the one reading of "a copy an agent made", from the copy's own `item.copy` entry
 (`copy_entry`); `agent_file` walks a removed item's chain for (a) and (b), `held` answers (c), and
 `deletable` is what a decision that would delete bytes asks, every failure of it reading as held;
-`move` sets a removed file's bytes aside, with their record and `blob.delete`; and `settle`, after
+`move` sets a removed file's bytes aside, with their record and `blob.delete`; `settle`, after
 the COMMIT, deletes the promoted copy, asking `held` itself so that a failure leaves its record
-not settled, for the pass to ask again."""
+not settled, for the pass to ask again; and `run` is the pass at open, which settles what is not
+settled, then purges each record due with `blob.purge` and deletes its copy after the COMMIT."""
 
 from __future__ import annotations
 
 import calendar
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
 from egzos._types import DeletedRecord, StorageBusy
 from egzos.identity import owned_principal, principal_of
-from egzos.model import TS_FORMAT, ContextItem
+from egzos.ledger import attributed
+from egzos.model import TS_FORMAT, ContextItem, now_iso
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -70,6 +73,11 @@ def _lookup(read: Callable[[str], T], key: str) -> T:
         return read(key)
     except Exception as e:
         raise Unread(type(e).__name__) from None
+
+
+def _kind(e: BaseException) -> str:
+    """How a failure is logged: the kind of error alone, never a message, address or document."""
+    return e.args[0] if isinstance(e, Unread) else type(e).__name__
 
 
 def agent_file(backend: Any, item: ContextItem, naming: Mapping[str, ContextItem],
@@ -133,8 +141,7 @@ def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None) ->
             return False
         return not _holds(backend, naming, None if removing is None else removing.id, uploads)
     except Exception as e:
-        kind = e.args[0] if isinstance(e, Unread) else type(e).__name__
-        log.warning("bytes were kept: what holds their address could not be read (%s)", kind)
+        log.warning("bytes were kept: what holds their address could not be read (%s)", _kind(e))
         return False
 
 
@@ -176,6 +183,17 @@ def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
         raise StorageBusy("the bytes could not be set aside") from e
 
 
+def _settle(backend: Any, blobs: Any, sha: str) -> None:
+    with backend.atomic():
+        record = backend.get_deleted(sha)
+        if record is None or record["settled"] or record["purged"]:
+            return
+        gone = not held(backend, sha) and blobs._deleted_has(sha)
+        backend.put_deleted({**record, "settled": True})
+        if gone:
+            blobs._unpromote(sha)  # last: a failure rolls the mark back
+
+
 def settle(backend: Any, blobs: Any, sha: str) -> None:
     """After the COMMIT of a removal whose bytes `move` set aside (storage.md §4), in a short block
     that holds the lock from its re-check through the delete: the copy in the promoted store goes
@@ -185,14 +203,77 @@ def settle(backend: Any, blobs: Any, sha: str) -> None:
     delete, is logged by its kind and leaves the record not settled, for the pass: it never reaches
     the removal, which has committed, nor the work queued after this."""
     try:
+        _settle(backend, blobs, sha)
+    except Exception as e:
+        log.warning("a removal's bytes were not settled (%s); the pass settles them", _kind(e))
+
+
+def _purge(backend: Any, blobs: Any, ledger: Any, listed: Mapping[str, Any], now: str,
+           left: Counter[str]) -> None:
+    """One record `deleted_due` listed, in a block of its own: purged with `blob.purge` only where
+    the record read again under the lock is the one listed, and its own document says it is due;
+    else it is left, under the kind it was left for."""
+    sha = listed["sha256"]
+    with backend.atomic():
+        record = backend.get_deleted(sha)
+        if record != listed:  # a removal since the list moved it, or unsettled it
+            left["changed since it was listed"] += 1
+            return
+        if record["purged"] or not record["settled"] or record["purge_after"] > now:
+            left["not due by its own document"] += 1
+            return
+        with attributed(None):  # no request's stamp: the purge is no one's act at its own ts
+            ledger.append("blob.purge", actor=record["actor"], principal=record["principal"],
+                          subject=sha, scope=None, delete=record["delete"])
+        backend.put_deleted({**record, "purged": True})
+        backend.after_commit(lambda: _drop(backend, blobs, sha, left))
+
+
+def _drop(backend: Any, blobs: Any, sha: str, left: Counter[str]) -> None:
+    """After the purge's COMMIT, in a short block that holds the lock from its re-check that the
+    record is still purged through the delete, so a removal in between keeps its copy: the copy at
+    `deleted/<sha>` goes, and nothing else. One that fails leaves the copy under a purged record."""
+    try:
         with backend.atomic():
             record = backend.get_deleted(sha)
-            if record is None or record["settled"] or record["purged"]:
-                return
-            gone = not held(backend, sha) and blobs._deleted_has(sha)
-            backend.put_deleted({**record, "settled": True})
-            if gone:
-                blobs._unpromote(sha)  # last: a failure rolls the mark back
+            if record is not None and record["purged"]:
+                blobs.purge(sha)
     except Exception as e:
-        kind = e.args[0] if isinstance(e, Unread) else type(e).__name__
-        log.warning("a removal's bytes were not settled (%s); the pass settles them", kind)
+        left[f"purged, its copy not deleted ({_kind(e)})"] += 1
+
+
+def run(backend: Any, blobs: Any, ledger: Any, *, now: Callable[[], str] | None = None) -> None:
+    """The pass for deleted bytes (storage.md §4), at open: where the place is there, read again
+    now, each record not settled is settled as `settle` does, then each record due at `now` (the
+    chain's clock unless named) is marked purged with `blob.purge`, which carries the remover's
+    actor and principal from the record and the latest `blob.delete`'s `seq`, and its copy is
+    deleted after the COMMIT (`_drop`). The lists are read outside the lock, and each record is
+    taken in a short block of its own under it, read again there; a record that cannot be settled
+    is never due, so it is never purged. A record that fails is left for the next pass and the
+    pass goes on: the records left are logged once a run for each kind, never by address or
+    document. The lock not taken in time ends the run, logged once, since every other record
+    would wait as long; a list that cannot be read ends it too, raised to the open to log."""
+    if not backend.deleted_ready():  # its own one line says what is missing
+        return
+    left: Counter[str] = Counter()
+    try:
+        for record in backend.deleted_unsettled():
+            try:
+                _settle(backend, blobs, record["sha256"])
+            except StorageBusy:
+                raise
+            except Exception as e:
+                left[f"not settled ({_kind(e)})"] += 1
+        at = (now or now_iso)()
+        for listed in backend.deleted_due(at):
+            try:
+                _purge(backend, blobs, ledger, listed, at, left)
+            except StorageBusy:
+                raise
+            except Exception as e:
+                left[f"not purged ({_kind(e)})"] += 1
+    except StorageBusy:
+        log.warning("the pass for deleted bytes stopped: the lock was not taken in time")
+    finally:
+        for kind, n in sorted(left.items()):
+            log.warning("the pass for deleted bytes left %d records %s", n, kind)
