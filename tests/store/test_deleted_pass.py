@@ -191,6 +191,44 @@ def test_a_delete_after_the_purge_that_fails_leaves_the_copy_under_a_purged_reco
     assert backend.get_deleted(SHA[0])["purged"] is True and raw(blobs, f"deleted/{SHA[0]}")
 
 
+@pytest.mark.parametrize("due", [1, 2], ids=["the last record due", "a record before the last"])
+def test_a_delete_after_the_purge_that_waits_the_lock_out_ends_the_run_after_its_record(
+        due, backend, blobs, raw, monkeypatch, caplog):
+    for n in range(due):
+        _remove(backend, blobs, n)
+        settle(backend, blobs, SHA[n])
+
+    def busy(_sha):
+        raise StorageBusy("the lock was not taken in time")
+
+    monkeypatch.setattr(blobs, "purge", busy)
+    with caplog.at_level(logging.WARNING, logger="egzos.store.deleted"):
+        _pass(backend, blobs, purge_after(T1))
+    assert caplog.messages == [
+        "the pass for deleted bytes stopped: the lock was not taken in time",
+        "the pass for deleted bytes left 1 records purged, its copy not deleted (StorageBusy)"]
+    purged = [s for s in SHA[:due] if backend.get_deleted(s)["purged"]]
+    assert len(purged) == len(_purges(backend)) == 1 and raw(blobs, f"deleted/{purged[0]}")
+
+
+def test_the_pass_yields_after_each_records_blocks_and_closed_there_leaves_the_rest(
+        backend, blobs):
+    for n in range(3):
+        _remove(backend, blobs, n)
+    due = purge_after(T1)
+    steps = deleted.steps(backend, blobs, Ledger(backend), now=lambda: due)
+    for n in range(1, 4):  # each record settled in a block of its own, then a yield
+        next(steps)
+        assert backend._depth == 0
+        assert sum(backend.get_deleted(s)["settled"] for s in SHA) == n
+    next(steps)  # the first purge and the delete after its COMMIT, no block open
+    assert backend._depth == 0 and len(_purges(backend)) == 1
+    steps.close()  # as a door's end closes it, between records
+    assert sum(backend.get_deleted(s)["purged"] for s in SHA) == 1
+    _pass(backend, blobs, due)  # the next pass takes the rest
+    assert all(backend.get_deleted(s)["purged"] for s in SHA) and len(_purges(backend)) == 3
+
+
 def test_the_pass_reads_nothing_where_the_place_is_not_there(backend, blobs, monkeypatch):
     _remove(backend, blobs)
     monkeypatch.setattr(backend, "deleted_ready", lambda role=None: False)

@@ -62,7 +62,7 @@ def test_the_place_not_there_is_said_once_an_open_however_many_removals_read_it(
 
 
 def test_an_open_whose_pass_raises_still_opens_and_says_so(c, monkeypatch, caplog):
-    monkeypatch.setattr(deleted, "run", lambda *a, **k: [][0])  # raises IndexError
+    monkeypatch.setattr(deleted, "steps", lambda *a, **k: [][0])  # raises IndexError
     with caplog.at_level(logging.WARNING, logger="egzos.container"):
         Container(c.home).close()
     assert "the pass for deleted bytes did not run (IndexError)" in caplog.messages

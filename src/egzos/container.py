@@ -8,8 +8,13 @@ boundary (v0.4 §16): nothing else can serve what it can't.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import os
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +41,12 @@ from egzos.trust import GRANT_KEY_BYTES, GRANT_KEY_FILE, TrustEngine
 
 OWNER = "self"
 log = logging.getLogger(__name__)
+#: storage.md §4: while a door runs, the pass for deleted bytes runs this often, so at least daily.
+PASS_EVERY_SECONDS = 12 * 60 * 60
+#: and wakes this often to read the wall clock, which counts the time a machine sleeps.
+PASS_LOOKS_EVERY_SECONDS = 10 * 60
 
-__all__ = ["OWNER", "Container", "HomeBindingError", "default_home"]
+__all__ = ["OWNER", "Container", "HomeBindingError", "default_home", "passing"]
 
 
 def _step_up_window() -> int:
@@ -99,6 +108,7 @@ class Container:
             self.backend, self.ledger, self.config_value, window_seconds=_step_up_window,
             salt=self._salt,
         )
+        self._passing = threading.Lock()  # one pass for deleted bytes at a time here
         self._sweep()
         self._deleted()
 
@@ -112,13 +122,23 @@ class Container:
             log.warning("the open-time sweep did not run (%s)", type(e).__name__)
 
     def _deleted(self) -> None:
-        """storage.md §4: at open, after the sweep, the pass for deleted bytes (`deleted.run`),
-        under the lock a record at a time. One that cannot run, its lists unread, leaves its
-        records to the next pass."""
+        """storage.md §4: at open, after the sweep, the pass for deleted bytes, whole."""
+        for _ in self.passes():
+            pass
+
+    def passes(self) -> Iterator[None]:
+        """The pass for deleted bytes (`deleted.steps`), under the lock a record at a time, at open
+        and on a door's turn (`passing`). One container runs one pass at a time: a pass asked
+        while another runs here does nothing. One that cannot run, its lists unread, or that
+        raises, is logged by its kind and leaves its records to the next pass."""
+        if not self._passing.acquire(blocking=False):
+            return
         try:
-            deleted.run(self.backend, self.blobs, self.ledger)
+            yield from deleted.steps(self.backend, self.blobs, self.ledger)
         except Exception as e:
             log.warning("the pass for deleted bytes did not run (%s)", type(e).__name__)
+        finally:
+            self._passing.release()
 
     def _salt(self) -> str:
         """Per container and fixed for its life: the personal root's id. With no root there is
@@ -230,3 +250,37 @@ class Container:
                 "no token — run `egzoscore init`"
             )
         return token
+
+
+@contextlib.asynccontextmanager
+async def passing(c: Container, *, sleep: Callable[[float], Awaitable[Any]] | None = None,
+                  clock: Callable[[], float] | None = None) -> AsyncIterator[None]:
+    """storage.md §4: while a door runs, the pass for deleted bytes once `PASS_EVERY_SECONDS` have
+    gone by on the wall clock since the door began or its last pass, a machine's sleep counted, on
+    the door's own event loop and so on its one backend connection, as a task apart from any other
+    the door runs. It hands the loop back after each record's blocks, never inside one, so a pass
+    holds the door's other work up for one record at most; a pass that fails is logged and runs
+    again at the next turn. When the door ends the task is cancelled there, between records."""
+    nap, now = sleep or asyncio.sleep, clock or time.time
+
+    async def turns() -> None:
+        last = now()
+        while True:
+            await nap(min(PASS_LOOKS_EVERY_SECONDS, PASS_EVERY_SECONDS))
+            if 0 <= now() - last < PASS_EVERY_SECONDS:  # a clock set back past `last` runs it now
+                continue
+            last = now()
+            records = c.passes()
+            try:
+                for _ in records:
+                    await nap(0)
+            finally:
+                records.close()
+
+    task = asyncio.create_task(turns())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

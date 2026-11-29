@@ -59,7 +59,7 @@ from egzos.authz.presence import (
     window_seconds,
 )
 from egzos.authz.values import same as _same
-from egzos.container import OWNER, Container
+from egzos.container import OWNER, Container, passing
 from egzos.store.find import QueryError, find, shown
 from egzos.trust import TrustError
 from egzos.web.strings import S, around, number_free, t
@@ -434,7 +434,9 @@ def who_wrote(item) -> str:
 
 
 def create_app(boat: Lifeboat, origin: str) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    # storage.md §4: while the lifeboat runs, the pass for deleted bytes runs on its loop.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lambda _app: passing(boat.c))
     static = resources.files("egzos.web")
 
     @app.middleware("http")
