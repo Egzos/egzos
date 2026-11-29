@@ -30,7 +30,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh   # once (or: brew install uv); 
 uv tool install egzoscore                         # or, with Python 3.11+: pipx install egzoscore
 
 egzoscore init                                    # your container at ~/.egzos, and your owner token (the key with every right in it)
-egzoscore add ./notes.md                          # any file of yours; it lands unverified until you promote it
+printf '# Notes\nCommit messages: imperative mood, under 72 characters.\n' > notes.md
+egzoscore add ./notes.md                          # a file; it lands unverified until you promote it
 egzoscore add "Prefer imperative commit messages" --kind preference --key commit.style
 egzoscore find commit                             # numbered results, newest first
 ```
@@ -70,11 +71,11 @@ egzoscore audit verify                            # walk the record of everythin
 Agents reach the container over MCP. Run this in a terminal (it will not print its secret into a pipe or a script):
 
 ```bash
-egzoscore connect                                 # mints a client token, prints the line that registers it
+egzoscore connect                                 # mints a client token for Claude Code, prints the line that registers it
 egzoscore connect --apply                         # or registers it for you
 ```
 
-`connect` mints a client token for its default client (see `egzoscore connect --help`), with the role contributor unless you pass `--role` (a contributor may read and write new items, nothing more), and prints the one line that registers `egzoscore serve --mcp` with that client as an MCP server. The server refuses to run on your owner token, so an agent never holds yours. Any other MCP client that can start a local command works the same way: `egzoscore token create --client my-agent --role contributor` prints a token, and `egzoscore serve --mcp` reads it from `EGZOS_TOKEN`.
+`connect` mints a client token for Claude Code, its default client, with the role contributor unless you pass `--role` (a contributor may read and write new items, nothing more), and prints the `claude mcp add` line that registers `egzoscore serve --mcp` as an MCP server. The server refuses to run on your owner token, so an agent never holds yours. Any other MCP client that can start a local command works the same way: `egzoscore token create --client my-agent --role contributor` prints a token, and `egzoscore serve --mcp` reads it from `EGZOS_TOKEN`.
 
 The agent then has these tools. Version 0.2.0, the current release, serves three:
 
