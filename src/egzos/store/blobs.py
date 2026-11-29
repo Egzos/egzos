@@ -13,13 +13,15 @@ check (a3-store charter). Store only renders the `BlobGrant` Trust minted into i
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
 import os
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any
 from urllib.parse import quote, urlencode
 
 from egzos._ids import ulid
@@ -118,17 +120,43 @@ class BlobStore:
             return False
         return (self.root / "sha256" / sha).exists()
 
+    @contextlib.contextmanager
+    def _pieces(self, sha: str) -> Iterator[Callable[[], bytes] | None]:
+        """The promoted bytes at `sha` as a `read` that answers the next `PIECE` or less, and
+        `b""` at their end; None where there are none. It reads, never judges: the caller hashes
+        and counts what it read."""
+        if not _is_digest(sha):
+            yield None  # never a path built from a value that is not a digest
+            return
+        try:
+            f = open(self.root / "sha256" / sha, "rb")
+        except FileNotFoundError:
+            yield None
+            return
+        with f:
+            yield functools.partial(f.read, PIECE)
+
     def _intact(self, sha: str) -> bool:
         """What `get` answers about the promoted bytes at `sha`: whether they are there and hash
-        to it, read a `PIECE` at a time and kept by no one, for a removal's step (storage.md §4).
+        to it, read through `_pieces` and kept by no one, for a removal's step (storage.md §4).
         A read that fails raises, as `get`'s does."""
-        if not _is_digest(sha):
-            return False  # never a path built from a value that is not a digest
-        path = self.root / "sha256" / sha
-        if not path.exists():
-            return False
-        with open(path, "rb") as f:
-            return _hashed(f) == sha
+        with self._pieces(sha) as found:
+            return found is not None and _hashed(found) == sha
+
+    def _receive(self, name: str, size: int) -> _Copy:
+        """A transfer's own copy at `staging/<name>`, of at most `size` bytes, a new file written
+        a piece at a time: what `close` keeps reaches the disk, file then directory, as `_whole`
+        orders it, and `drop` deletes it at every other end. For one thread at a time."""
+        _check_own(name)
+        path = self.root / "staging" / name
+
+        def keep(f: Any) -> None:
+            f.flush()
+            os.fsync(f.fileno())
+            f.close()
+            _sync(path.parent)
+
+        return _Copy(open(path, "xb"), size, keep, lambda: path.unlink(missing_ok=True))
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]): an orphan's discard or a staged
@@ -251,16 +279,55 @@ def put_url(origin: str, address: UploadAddress) -> str:
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 #: The one hash a content address is: `digest`'s of bytes held, `_hashed`'s of bytes read.
 _HASH = hashlib.sha256
-#: How much of a file `_hashed` holds at once.
+#: How much of a file `_pieces` reads, and `_hashed` holds, at once.
 PIECE = 1 << 20
 
 
-def _hashed(f: BinaryIO) -> str:
-    """The content address of what `f` reads, as `digest` gives it, a `PIECE` at a time."""
+def _hashed(read: Callable[[], bytes]) -> str:
+    """The content address of what `read` answers until `b""`, as `digest` gives it."""
     h = _HASH()
-    while piece := f.read(PIECE):
+    while piece := read():
         h.update(piece)
     return h.hexdigest()
+
+
+class _Copy:
+    """A transfer's own copy written a piece at a time (`_receive`): `write` adds a piece, and
+    raises ValueError, writing none of it, where the piece would take the copy past its size;
+    `close` keeps what was written whole under the copy's name, and `drop` deletes it, closed or
+    not, at any end; a `close` that fails drops it too. `drop` again does nothing; `close` after
+    a `drop` raises, and `close` again does nothing."""
+
+    def __init__(self, f: Any, size: int, keep: Callable[[Any], object],
+                 delete: Callable[[], object]):
+        self._f, self._left, self._keep, self._delete = f, size, keep, delete
+        self._dropped = False
+
+    def write(self, piece: bytes) -> None:
+        if len(piece) > self._left:
+            raise ValueError("the piece would take the copy past its size")
+        self._f.write(piece)
+        self._left -= len(piece)
+
+    def close(self) -> None:
+        if self._dropped:
+            raise ValueError("the copy was dropped")
+        if self._f.closed:
+            return
+        try:
+            self._keep(self._f)
+        except BaseException:
+            self.drop()
+            raise
+
+    def drop(self) -> None:
+        if self._dropped:
+            return
+        self._dropped = True
+        if not self._f.closed:
+            with contextlib.suppress(Exception):  # what it commits is deleted next
+                self._f.close()
+        self._delete()
 
 
 def _sync(path: Path) -> None:

@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `egzos_upload_finish`, asked again by its opener within the upload's hour, answers `ok` with
   `again: true` and the file's `id`, `scope`, `name`, `size` and `sha256` as they were saved, from
   the upload's record, writing nothing.
+- **Both blob stores read and take a file a piece at a time** (`storage.md` §4; #283): a
+  private reader of promoted bytes, holding a few pieces whatever the file's size, which the
+  removal's check now reads through, and a private writer of a transfer's own copy under its own
+  name, of at most its declared size, which an object store sends a part at a time and which is
+  whole at its name only once closed; a copy not kept is closed, then deleted. Nothing calls the
+  writer yet; no answer or entry changes.
 
 ### Changed
 

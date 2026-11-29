@@ -19,9 +19,12 @@ What each method relies on is read from `capability()`, never assumed:
   re-hashes, and one write.
 - `settle` moves a transfer's copy (`stage_as`) to its address whole: a rename where the service
   has one, else a server-side copy and a delete, else a read, a write and a delete.
-- A blob is written as whole bytes in one `write`, never through `open(..., "wb")`, whose exit
-  commits what was written so far. On a directory, an `fs_operator` writes to a temporary name on
-  the root's own filesystem and renames it into place, so no blob is ever seen part-written.
+- A blob at an address is written as whole bytes in one `write`, never through `open(..., "wb")`,
+  whose exit commits what was written so far. Only a transfer's own copy under `staging/<name>`,
+  which no reader reaches, is taken a piece at a time (`_receive`) and sent a part at a time; it
+  is whole at its name only once closed, and one that is not kept is closed, then deleted. On a
+  directory, an `fs_operator` writes to a temporary name on the root's own filesystem and renames
+  it into place, so no blob is ever seen part-written.
 - `put` dedups by a create-only write where the service reports one, else asks `exists` first;
   an operator layered with `CapabilityOverrideLayer("write_with_if_not_exists=false")` takes the
   second way. `discard` asks `exists` first: `delete` is silent on a missing key.
@@ -34,16 +37,18 @@ Like the directory store it issues nothing: a URL is `grant_url`'s rendering of 
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from egzos._ids import ulid
 from egzos.store.blobs import (
     GRANT_QUERY,
+    PIECE,
     BlobStore,
     _check,
     _check_own,
+    _Copy,
     _hashed,
     _is_digest,
     _is_own,
@@ -54,6 +59,9 @@ if TYPE_CHECKING:
     import opendal
 
 __all__ = ["GRANT_QUERY", "ObjectBlobStore", "fs_operator", "grant_url"]
+
+#: The part a transfer's own copy is sent to the service in: S3's smallest multipart part.
+STAGE_PART = 5 << 20
 
 
 def _opendal() -> Any:
@@ -166,22 +174,57 @@ class ObjectBlobStore:
     def exists(self, sha: str) -> bool:
         return _is_digest(sha) and self.op.exists(f"sha256/{sha}")
 
-    def _intact(self, sha: str) -> bool:
-        """The directory store's `_intact`, through the operator's reader, a `PIECE` at a time. A
-        key that is not there is False, as `get` answers it, whether the reader says so as the
-        operator does or as a file does; a read that fails on a key that is there raises."""
+    @contextlib.contextmanager
+    def _pieces(self, sha: str) -> Iterator[Callable[[], bytes] | None]:
+        """The directory store's `_pieces`, through the operator's reader, whose first piece is
+        read here, as a service may say a key is not there only once it is read; None where it is
+        not there."""
         if not _is_digest(sha):
-            return False
-        key = f"sha256/{sha}"
+            yield None  # never a key built from a value that is not a digest
+            return
+        key, f, first = f"sha256/{sha}", None, None
         try:
-            with self.op.open(key, "rb") as f:
-                return _hashed(f) == sha
-        except self._missing:
-            return False
-        except OSError:  # the reader's own error: a key gone, or a read that failed
-            if self.op.exists(key):
+            f = self.op.open(key, "rb")
+            first = [f.read(PIECE)]
+        except Exception as e:
+            if f is not None:
+                f.close()
+            if not self._gone(key, e):
                 raise
-            return False
+        if first is None:
+            yield None
+            return
+        with f:
+            yield lambda: first.pop() if first else f.read(PIECE)
+
+    def _gone(self, key: str, error: Exception) -> bool:
+        """Whether a read of `key` failed as one of a key that is not there: as the operator says
+        it, or as a file does, the reader's own error, where the key is in fact not there."""
+        return isinstance(error, self._missing) or (
+            isinstance(error, OSError) and not self.op.exists(key))
+
+    def _intact(self, sha: str) -> bool:
+        """The directory store's `_intact`, through `_pieces`. A key that is not there is False,
+        as `get` answers it; a read that fails on a key that is there raises."""
+        try:
+            with self._pieces(sha) as found:
+                return found is not None and _hashed(found) == sha
+        except Exception as e:
+            if self._gone(f"sha256/{sha}", e):
+                return False
+            raise
+
+    def _receive(self, name: str, size: int) -> _Copy:
+        """The directory store's `_receive`, through the operator's writer, which sends the copy
+        a `STAGE_PART` at a time, holding a few parts whatever the copy's size (`size` is the most
+        it takes): the copy is whole at its name only once `close` commits it; `drop` closes it,
+        which commits what was written, as the writer has no abort, then deletes the key. A copy
+        already at the name is replaced, where the directory store refuses it; each transfer's
+        name is its own. For one thread at a time."""
+        _check_own(name)
+        key = f"staging/{name}"
+        return _Copy(self.op.open(key, "wb", chunk=STAGE_PART), size,
+                     lambda f: f.close(), lambda: self.op.delete(key))
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]); True if there were any. The

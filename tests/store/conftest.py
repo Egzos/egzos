@@ -14,12 +14,15 @@ it did not ask for; a run that collects nothing under `tests/store/` keeps them.
 test-only and join no Protocol: `refuses` tries an update or a delete of an audit entry (events.md
 §4 item 1), `staged` and `raw` read what no `BlobStore` reader may (storage.md §4), `plant` leaves
 bytes at a key as a fault would, `killed` runs a write in a process killed before its rename, and
-`fail_commit` makes a backend's next COMMIT fail as a disk or connection fault would (§3.6)."""
+`fail_commit` makes a backend's next COMMIT fail as a disk or connection fault would (§3.6), and
+`in_child` runs Python in a fresh process on the store `blobs` keeps, and `fail_close` makes a
+copy's close fail."""
 
 from __future__ import annotations
 
 import contextlib
 import functools
+import json
 import os
 import secrets
 import signal
@@ -66,6 +69,12 @@ class BlobStoreKind:
     #: The exit of a process that opened the store kept at this place and made this write of
     #: these bytes, killed between its temporary copy and the rename; None where no seam is there.
     killed: Callable[[Any, str, bytes], int | None] = lambda where, write, data: None
+    #: Python binding `store` to the store kept at `sys.argv[1]` in a fresh process; None where
+    #: no other process reaches it.
+    reopen: str | None = None
+    #: How far a fresh process may rise while `_receive` takes a copy of any size: a few pieces,
+    #: and on an object store the parts its writer keeps in flight.
+    receive_bound: int = 16 << 20
 
 
 def _sqlite_refuses(backend: SqliteBackend, act: str, seq: int) -> bool:
@@ -144,6 +153,11 @@ def _object_staged(store: ObjectBlobStore, sha: str) -> bytes | None:
     return store.op.read(key) if store.op.exists(key) else None
 
 
+_REOPEN = """from pathlib import Path
+from egzos.store.{} import *
+where = Path(sys.argv[1])
+store = {}"""
+
 BACKENDS: dict[str, BackendKind] = {
     "sqlite": BackendKind(cls=SqliteBackend, refuses=_sqlite_refuses,
                           brief=("egzos.backends.sqlite.LOCK_TIMEOUT", 0.05),
@@ -152,11 +166,14 @@ BACKENDS: dict[str, BackendKind] = {
 BLOB_STORES: dict[str, BlobStoreKind] = {
     "fs": BlobStoreKind(open=lambda where: BlobStore(where / "blobs"), staged=_fs_staged,
                         raw=_fs_raw, plant=lambda store, key, data: (store.root / key).write_bytes(
-                            data), killed=_killed("fs")),
+                            data), killed=_killed("fs"),
+                        reopen=_REOPEN.format("blobs", "BlobStore(where / 'blobs')")),
     "opendal-fs": BlobStoreKind(open=lambda where: ObjectBlobStore(fs_operator(where / "objects")),
                                 staged=_object_staged, raw=_object_raw,
                                 plant=lambda store, key, data: store.op.write(key, data),
-                                killed=_killed("opendal-fs")),
+                                killed=_killed("opendal-fs"), receive_bound=32 << 20,
+                                reopen=_REOPEN.format(
+                                    "objects", "ObjectBlobStore(fs_operator(where / 'objects'))")),
     "opendal-memory": BlobStoreKind(open=_objects_in_memory, staged=_object_staged,
                                     raw=_object_raw,
                                     plant=lambda store, key, data: store.op.write(key, data)),
@@ -186,7 +203,9 @@ if S3:
 
     BLOB_STORES["opendal-s3"] = BlobStoreKind(
         open=_s3_open, staged=_object_staged, place=_s3_place, raw=_object_raw,
-        plant=lambda store, key, data: store.op.write(key, data))
+        plant=lambda store, key, data: store.op.write(key, data), receive_bound=32 << 20,
+        reopen="import json\nfrom egzos.binding import object_store\n"
+               "store = object_store(json.loads(sys.argv[1]))")
 
 if POSTGRES:
     from psycopg import connect, errors
@@ -285,10 +304,34 @@ def blob_store_name(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.fixture
-def blobs(blob_store_name: str, tmp_path: Path) -> Iterator[Any]:
-    kind = BLOB_STORES[blob_store_name]
-    with kind.place(tmp_path) as where:
-        yield kind.open(where)
+def blob_place(blob_store_name: str, tmp_path: Path) -> Iterator[Any]:
+    with BLOB_STORES[blob_store_name].place(tmp_path) as where:
+        yield where
+
+
+@pytest.fixture
+def blobs(blob_store_name: str, blob_place: Any) -> Any:
+    return BLOB_STORES[blob_store_name].open(blob_place)
+
+
+@pytest.fixture
+def in_child(blob_store_name: str, blob_place: Any) -> Callable[[str], str] | None:
+    """Runs Python in a fresh process with `store` bound to the store `blobs` keeps, and answers
+    what it prints; None where no other process reaches that store. An object store's keys reach
+    the process through its environment alone."""
+    reopen = BLOB_STORES[blob_store_name].reopen
+    if reopen is None:
+        return None
+    named = isinstance(blob_place, dict)
+    where = json.dumps(blob_place) if named else str(blob_place)
+    env = {**os.environ, **S3} if named else None
+
+    def run(code: str) -> str:  # -I: the installed package, whatever PYTHONPATH says
+        done = subprocess.run([sys.executable, "-I", "-c", f"import sys\n{reopen}\n{code}", where],
+                              env=env, capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr[-2000:]
+        return done.stdout
+    return run
 
 
 @pytest.fixture
@@ -301,6 +344,53 @@ def s3_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[dict[st
         monkeypatch.setenv(name, value)
     with _s3_place(tmp_path) as root:
         yield root
+
+
+@pytest.fixture
+def receive_bound(blob_store_name: str) -> int:
+    return BLOB_STORES[blob_store_name].receive_bound
+
+
+class _FailsAfterClose:
+    """A writer whose close sends what it holds, then fails, as a send whose answer is lost."""
+
+    def __init__(self, f: Any) -> None:
+        self._f = f
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._f, name)
+
+    def close(self) -> None:
+        self._f.close()
+        raise OSError("the answer to the send was lost")
+
+
+class _ClosingFails:
+    """An operator whose writers each fail at their close (`_FailsAfterClose`)."""
+
+    def __init__(self, op: Any) -> None:
+        self._op = op
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._op, name)
+
+    def open(self, key: str, mode: str, **options: Any) -> Any:
+        f = self._op.open(key, mode, **options)
+        return _FailsAfterClose(f) if "w" in mode else f
+
+
+@pytest.fixture
+def fail_close(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], None]:
+    """Makes each copy a store's `_receive` gives fail at its close, its bytes already at its
+    name: an object store's send loses its answer, a directory's flush to the disk fails."""
+    def arm(store: Any) -> None:
+        if isinstance(store, ObjectBlobStore):
+            monkeypatch.setattr(store, "op", _ClosingFails(store.op))
+        else:
+            def fsync(fd: int) -> None:
+                raise OSError("the disk refused the flush")
+            monkeypatch.setattr(os, "fsync", fsync)
+    return arm
 
 
 @pytest.fixture
