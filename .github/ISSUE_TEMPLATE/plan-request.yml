@@ -1,4 +1,4 @@
-name: Plan request
+name: "Maintainers: Plan request"
 description: Ask a1p-planner to draft or refresh the issue queue for a phase.
 title: "plan: "
 labels:

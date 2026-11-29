@@ -1,4 +1,4 @@
-name: Task
+name: "Maintainers: Task"
 description: A concrete unit of work assigned to one agent queue.
 title: ""
 labels: []

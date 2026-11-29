@@ -1,4 +1,4 @@
-name: Governance
+name: "Maintainers: Governance"
 description: >
   Propose a change to .github/workflows/** or another governance file.
   The egzos-forge App has no Workflows permission; the Chief commits these directly.
