@@ -30,9 +30,9 @@ ruff check .
 pytest
 ```
 
-Any Python from 3.11 up works in place of `python3.11`.
+Any Python from 3.11 up works in place of `python3.11`. On macOS, some tests of the shell scripts under `.github/scripts` fail, because they need GNU `realpath`, which macOS does not ship; continuous integration runs on Linux, where they pass.
 
-Continuous integration runs the same two commands, `ruff check .` and `pytest -q`, on Linux under Python 3.12 and again under 3.11. It also installs the `postgres` extra and runs the PostgreSQL cases against PostgreSQL 17. Those cases run only when `EGZOS_TEST_POSTGRES` names a database you can create schemas in, for example:
+Continuous integration runs `ruff check .` and `pytest -q` on Linux under Python 3.12, then `pytest -q` again under Python 3.11. It also installs the `postgres` extra and runs the PostgreSQL cases against PostgreSQL 17. Those cases run only when `EGZOS_TEST_POSTGRES` names a database you can create schemas in, for example:
 
 ```
 pip install -e ".[dev,postgres]"
@@ -50,6 +50,6 @@ Every Python file starts with these two lines:
 
 The contracts under `spec/contracts/` describe the data shapes and interfaces the code must keep. They are frozen: they change only by a recorded decision, never as part of an unrelated change.
 
-## Licence
+## License
 
 Versions up to and including 0.1.0 were released under Apache-2.0; later versions are under the PolyForm Strict License 1.0.0 (see [LICENSE](LICENSE)). The egzos name and mark are not covered by any licence grant; see [TRADEMARKS.md](TRADEMARKS.md).
