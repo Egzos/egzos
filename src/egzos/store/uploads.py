@@ -21,6 +21,7 @@ from __future__ import annotations
 import calendar
 import contextlib
 import logging
+import math
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -60,6 +61,11 @@ ADDRESS_CUTOFF_SECONDS = 900
 #: §4.4 item 2a: how long past its mark's time the open-time sweep leaves a transfer's own copy,
 #: so a door whose clock runs a little ahead takes none from a transfer still writing it.
 SWEEP_GRACE_SECONDS = 60
+#: §4.4 item 2: how far ahead a door writes a mark's lease, which it moves forward while the
+#: transfer is its own, never past the mark's cut-off.
+LEASE_SECONDS = 60
+#: §4.4 item 2: how long before its lease a door that could not move it forward stops reading.
+LEASE_MARGIN_SECONDS = 2
 MIME_MAX = 127
 #: A `type/subtype` token (RFC 6838's restricted names), no parameters.
 _MIME = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*")
@@ -170,6 +176,10 @@ class Uploads:
         self.place: bool | None = None
         #: Reading transfers whose upload a discard took (item 2a), each with its mark's `until`.
         self.dropped: dict[str, float] = {}
+        #: How far ahead a mark's lease is written (`LEASE_SECONDS` at the door); None, no lease.
+        self.lease_seconds: float | None = None
+        #: Marks set here and not yet cleared: their upload, the lease last written, and `until`.
+        self._leased: dict[str, tuple[str, float, float]] = {}
 
     def _iso(self, at: float) -> str:
         return time.strftime(_ISO, time.gmtime(at))
@@ -337,9 +347,11 @@ class Uploads:
     # -- 2 · bytes ------------------------------------------------------------------------------
     @staticmethod
     def _mark(record: UploadRecord | None, now: float, *, admitted: bool = False) -> str | None:
-        """The transfer whose mark on `record` has not lapsed (with `admitted`, holds a read)."""
+        """The transfer whose mark on `record` has not lapsed (with `admitted`, holds a read): at
+        its `until`, or at its `lease` where one is written, whichever comes first."""
         mark = (record or {}).get("receiving") or {}
-        if mark.get("until", 0) > now and (mark.get("admitted") or not admitted):
+        if (mark.get("until", 0) > now and mark.get("lease", math.inf) > now
+                and (mark.get("admitted") or not admitted)):
             return mark["by"]
         return None
 
@@ -373,8 +385,8 @@ class Uploads:
                     or record["staged"] or self._mark(record, now) is not None):
                 return None
             taken = Admission(record, ulid(int(now * 1000)), until)
-            self.backend.put_upload({**record, "receiving": {
-                "by": taken.name, "until": until, "admitted": False}})
+            self.backend.put_upload({**record, "receiving": self._leasing(
+                upload_id, {"by": taken.name, "until": until, "admitted": False}, now)})
         return taken
 
     def admit(self, token: Token, upload_id: str, marked: Admission | None = None
@@ -411,13 +423,68 @@ class Uploads:
             # Made from the clock its upload's hour is kept by (`sweep`), after it was found live.
             taken = marked or Admission(
                 record, ulid(int(now * 1000)), now + TRANSFER_CUTOFF_SECONDS)
-            self.backend.put_upload({**record, "receiving": {
-                "by": taken.name, "until": taken.until, "admitted": True}})
+            self.backend.put_upload({**record, "receiving": self._leasing(
+                upload_id, {"by": taken.name, "until": taken.until, "admitted": True}, now)})
         return taken
+
+    def _leasing(self, upload_id: str, mark: dict[str, Any], now: float) -> dict[str, Any]:
+        """Under the caller's lock: `mark` with its lease, where this process writes one, and its
+        name remembered for `renew` once the block commits."""
+        if self.lease_seconds is None:
+            return mark
+        name, until = mark["by"], mark["until"]
+        lease = min(now + self.lease_seconds, until)
+        entry = (upload_id, lease, until)
+        self.backend.after_commit(lambda: self._leased.__setitem__(name, entry))
+        return {**mark, "lease": lease}
+
+    def renew(self) -> None:
+        """In one locked block, the lease of every mark this process set and has not cleared moved
+        `lease_seconds` ahead of now, never past its `until`. A mark found cleared or another's is
+        forgotten; one already lapsed, or of a transfer ended here whose clear waits, is left as it
+        is, so `leased` stops its read and the lease lapses."""
+        if not self._leased:
+            return
+        moved: dict[str, tuple[str, float, float]] = {}
+        gone: list[str] = []
+        ended = {name for _, name in self._ended}
+        with self.backend.atomic():
+            now = self.clock()
+            for name, (upload_id, _, _) in list(self._leased.items()):
+                if name in ended:
+                    continue
+                record = self.backend.get_upload(upload_id)
+                mark = (record or {}).get("receiving") or {}
+                if mark.get("by") != name:
+                    gone.append(name)
+                elif self._mark(record, now) == name:
+                    assert record is not None and self.lease_seconds is not None
+                    lease = min(now + self.lease_seconds, mark["until"])
+                    self.backend.put_upload({**record, "receiving": {**mark, "lease": lease}})
+                    moved[name] = (upload_id, lease, mark["until"])
+            self.backend.after_commit(lambda: self._renewed(moved, gone))
+
+    def _renewed(self, moved: dict[str, tuple[str, float, float]], gone: list[str]) -> None:
+        """Once `renew`'s block commits: the leases it wrote kept, the names found gone dropped."""
+        for name in gone:
+            self._leased.pop(name, None)
+        for name, entry in moved.items():
+            if name in self._leased:  # not cleared meanwhile
+                self._leased[name] = entry
+
+    def leased(self, name: str) -> bool:
+        """Whether transfer `name` may still be read: False once the lease this process last wrote
+        for it is within `LEASE_MARGIN_SECONDS` of now. A name with no lease here, or whose lease
+        reached its `until`, is ended by its cut-off alone."""
+        entry = self._leased.get(name)
+        if entry is None or entry[1] >= entry[2]:
+            return True
+        return entry[1] - self.clock() > LEASE_MARGIN_SECONDS
 
     def _unmark(self, upload_id: str, name: str) -> UploadRecord | None:
         """Under the caller's lock: the record with `name`'s mark cleared, if it is there."""
         self.dropped.pop(name, None)
+        self._leased.pop(name, None)
         record = self.backend.get_upload(upload_id)
         if record is not None and (record.get("receiving") or {}).get("by") == name:
             record = record.copy()

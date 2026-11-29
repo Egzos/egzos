@@ -38,6 +38,7 @@ import asyncio
 import calendar
 import contextlib
 import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -77,6 +78,7 @@ from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
 from egzos.store.uploads import (
+    LEASE_SECONDS,
     Admission,
     Staged,
     TooManyBytes,
@@ -87,6 +89,8 @@ from egzos.store.uploads import (
 )
 from egzos.store.uploads import person_of as opener_of
 from egzos.trust import HumanOnly, TrustError
+
+log = logging.getLogger(__name__)
 
 #: §3: the four lines every answer of this door carries (Content-Type is the response's own).
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -336,6 +340,7 @@ def create_app(
     c = container
     own = origin  # the middleware's `origin` is the request's header
     workers = ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
+    c.uploads.lease_seconds = LEASE_SECONDS  # this door's marks carry leases its closer renews
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -346,7 +351,14 @@ def create_app(
                 await asyncio.sleep(CLOSE_EVERY_SECONDS)
                 with contextlib.suppress(Exception):  # a closer that fails tries next round
                     d.throttle.close()
-                c.uploads.unmark()  # a failed clear tries next round, and lapses at worst
+                try:
+                    c.uploads.renew()  # a failed renewal tries next round; reads stop short of it
+                except Exception as e:
+                    log.warning("leases were not renewed this round (%s)", type(e).__name__)
+                try:
+                    c.uploads.unmark()  # a failed clear tries next round, and lapses at worst
+                except Exception as e:
+                    log.warning("marks were not cleared this round (%s)", type(e).__name__)
 
         task = asyncio.create_task(closer())
         try:
@@ -730,8 +742,9 @@ def create_app(
         traces §3's refusal where its upload is no longer one it may stage."""
         upload_id = taken.record["id"]
         try:
-            data = await _exactly(request, taken.record["size"], taken.until, c.uploads.clock,
-                                  lambda: taken.name in c.uploads.dropped)
+            data = await _exactly(
+                request, taken.record["size"], taken.until, c.uploads.clock,
+                lambda: taken.name in c.uploads.dropped or not c.uploads.leased(taken.name))
         except Stalled:
             try:
                 cut = c.uploads.cut(token, upload_id, taken.name, address=address)
