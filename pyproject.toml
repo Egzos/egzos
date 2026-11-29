@@ -12,6 +12,20 @@ requires-python = ">=3.11"
 authors = [
     { name = "Ali Sasanian" },
 ]
+keywords = ["mcp", "model-context-protocol", "ai-agents", "agent-memory", "context", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: Other/Proprietary License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Utilities",
+]
 dependencies = [
     "typer>=0.27.2",
     # identity.md §7: /mcp needs 2.3's `subscriptions=False` and its body limit
@@ -48,6 +62,13 @@ dev = [
     "httpx2>=2.10",  # the MCP SDK's own client drives /mcp in process, in tests
     "opendal>=0.47.12,<0.48",  # the blob store's object-store cases run in tests (storage.md §4)
 ]
+
+[project.urls]
+Homepage = "https://egzos.io"
+Source = "https://github.com/Egzos/egzos"
+Issues = "https://github.com/Egzos/egzos/issues"
+Changelog = "https://github.com/Egzos/egzos/blob/main/CHANGELOG.md"
+Security = "https://github.com/Egzos/egzos/security/policy"
 
 [project.scripts]
 egzoscore = "egzos.cli:main"
