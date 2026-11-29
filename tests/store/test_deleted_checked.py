@@ -8,14 +8,16 @@ records otherwise is `test_deleted_move.py`'s."""
 from __future__ import annotations
 
 import tracemalloc
+from types import SimpleNamespace
 
 import pytest
 from test_deleted_move import DATA, ITEM, SHA, WHO, _events
 
 from egzos._types import StorageBusy
 from egzos.ledger import Ledger
-from egzos.store.blobs import PIECE
 from egzos.store.deleted import move, purge_after
+
+PIECE = 1 << 20  # what a store reads at once
 
 SAME = bytes(b ^ 1 for b in DATA)  # as many bytes as DATA, hashing to another address
 
@@ -100,32 +102,13 @@ def test_a_read_that_fails_at_the_step_fails_the_removal_as_busy_and_writes_noth
     assert _events(backend, "blob.delete") == [] and _events(backend, "item.tombstone") == []
 
 
-def test_intact_raises_where_get_raises_on_bytes_that_are_there_and_cannot_be_read(
-        blobs, monkeypatch):
+def test_a_store_without_intact_is_asked_through_get(backend, blobs, raw):
     blobs.put(DATA)
-    if hasattr(blobs, "op"):  # an object store: its operator's reads fail, the key not missing
-
-        class Failing:
-            def __init__(self, op):
-                self._op = op
-
-            def __getattr__(self, name):
-                if name in ("open", "read"):  # the key is there (`exists`), and its read fails
-                    raise RuntimeError("the operator failed")
-                return getattr(self._op, name)
-
-        monkeypatch.setattr(blobs, "op", Failing(blobs.op))
-        error: type[Exception] = RuntimeError
-    else:  # the directory store: the file is there and its open fails
-        path = blobs.root / "sha256" / SHA
-        path.chmod(0)  # put back in the `finally` below
-        error = PermissionError
-    try:
-        with pytest.raises(error):
-            blobs.get(SHA)
-        with pytest.raises(error):
-            blobs._intact(SHA)
-    finally:
-        if not hasattr(blobs, "op"):
-            (blobs.root / "sha256" / SHA).chmod(0o600)
-
+    asked = []
+    older = SimpleNamespace(get=lambda sha: asked.append(sha) or blobs.get(sha),
+                            set_aside=blobs.set_aside)
+    with backend.atomic():
+        entry = Ledger(backend).append("item.tombstone", subject=ITEM.id, scope=ITEM.scope,
+                                       kind="artifact", status="unverified", **WHO)
+        assert move(backend, older, Ledger(backend), item=ITEM, sha=SHA, tombstone=entry) is True
+    assert asked[0] == SHA and raw(blobs, f"deleted/{SHA}") == DATA

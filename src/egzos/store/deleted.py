@@ -159,14 +159,17 @@ def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
     `purge_after` is `PURGE_DAYS` after the removal's own `ts`. A record not purged means the
     copy is there already: only its time and its latest removal change, and it is no longer
     settled. Bytes the promoted store has lost, or that do not hash to `sha`, are missing: read
-    a piece at a time through `_intact`, which answers what `get` answers, whatever the store's
-    own copy would answer, so nothing moves and nothing is appended, and the removal proceeds.
+    a piece at a time through `_intact`, which answers what `get` answers (through `get` itself
+    in a store that has none), whatever the store's own copy would answer, so nothing moves and
+    nothing is appended, and the removal proceeds.
     Any failure raises `StorageBusy`, so the removal rolls back. True where the address is
     recorded."""
     try:
         record = backend.get_deleted(sha)
         if record is None or record["purged"]:
-            if not blobs._intact(sha) or not blobs.set_aside(sha):
+            intact = getattr(blobs, "_intact", None)  # a store without it is asked through `get`
+            there = intact(sha) if intact is not None else blobs.get(sha) is not None
+            if not there or not blobs.set_aside(sha):
                 return False
         actor, principal = tombstone["actor"], tombstone["principal"]
         after = purge_after(tombstone["ts"])

@@ -167,13 +167,21 @@ class ObjectBlobStore:
         return _is_digest(sha) and self.op.exists(f"sha256/{sha}")
 
     def _intact(self, sha: str) -> bool:
-        """The directory store's `_intact`, through the operator's reader, a `PIECE` at a time: a
-        key that is not there is False, and a read that fails raises, as `get`'s does."""
-        key = f"sha256/{sha}"
-        if not _is_digest(sha) or not self.op.exists(key):
+        """The directory store's `_intact`, through the operator's reader, a `PIECE` at a time. A
+        key that is not there is False, as `get` answers it, whether the reader says so as the
+        operator does or as a file does; a read that fails on a key that is there raises."""
+        if not _is_digest(sha):
             return False
-        with self.op.open(key, "rb") as f:
-            return _hashed(f) == sha
+        key = f"sha256/{sha}"
+        try:
+            with self.op.open(key, "rb") as f:
+                return _hashed(f) == sha
+        except self._missing:
+            return False
+        except OSError:  # the reader's own error: a key gone, or a read that failed
+            if self.op.exists(key):
+                raise
+            return False
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]); True if there were any. The

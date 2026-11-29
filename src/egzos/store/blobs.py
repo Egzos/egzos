@@ -38,7 +38,7 @@ class BlobStore:
 
     @staticmethod
     def digest(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()
+        return _HASH(data).hexdigest()
 
     def put(self, data: bytes) -> str:
         sha = self.digest(data)
@@ -249,13 +249,15 @@ def put_url(origin: str, address: UploadAddress) -> str:
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+#: The one hash a content address is: `digest`'s of bytes held, `_hashed`'s of bytes read.
+_HASH = hashlib.sha256
 #: How much of a file `_hashed` holds at once.
 PIECE = 1 << 20
 
 
 def _hashed(f: BinaryIO) -> str:
-    """The sha256 of what `f` reads, a `PIECE` at a time."""
-    h = hashlib.sha256()
+    """The content address of what `f` reads, as `digest` gives it, a `PIECE` at a time."""
+    h = _HASH()
     while piece := f.read(PIECE):
         h.update(piece)
     return h.hexdigest()
