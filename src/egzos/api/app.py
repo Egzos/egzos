@@ -75,7 +75,15 @@ from egzos.store.blobs import ADDRESS_QUERY, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
-from egzos.store.uploads import Admission, Staged, TooManyUploads, Uploads, issue, valid_open
+from egzos.store.uploads import (
+    Admission,
+    Staged,
+    TooManyBytes,
+    TooManyUploads,
+    Uploads,
+    issue,
+    valid_open,
+)
 from egzos.store.uploads import person_of as opener_of
 from egzos.trust import HumanOnly, TrustError
 
@@ -633,8 +641,10 @@ def create_app(
         fields = {"scope", "name", "mime", "size", "sha256"}
         body = await _object(request, fields, fields)
         ref = _str(body["scope"])
+        kept_max = c.config_value("blobs.agent_kept_max_bytes")  # a `client` caller's bound
+        most = c.config_value("blobs.upload_max_bytes")
         if not valid_open(body["name"], body["mime"], body["size"], body["sha256"],
-                          limit=c.config_value("blobs.upload_max_bytes")):
+                          limit=min(most, kept_max) if token.principal == "client" else most):
             raise Invalid
         node = d.scope(token, ref)
         if node is None:
@@ -642,9 +652,12 @@ def create_app(
             return refusal()
         try:
             record = c.uploads.open(token, scope=node, name=body["name"], mime=body["mime"],
-                                    size=body["size"], sha256=body["sha256"])
+                                    size=body["size"], sha256=body["sha256"],
+                                    kept_max=kept_max)
         except TooManyUploads:
             return _json(429, {"error": "too_many_uploads"})
+        except TooManyBytes:
+            return _json(429, {"error": "too_many_bytes"})
         answer = {"upload": record["id"], "expires_at": record["expires_at"]}
         try:
             answer |= issue(c, token, record, public()) or {}

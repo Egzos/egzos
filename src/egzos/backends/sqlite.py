@@ -126,6 +126,8 @@ _WRITTEN = {n: statement.replace(" IF NOT EXISTS", "") for n, statement in _PLAC
 MARKED = """instr(doc, '"receiving":') > 0"""
 #: The indexed lookups (storage.md §2, §3.4) by the indexes' own expression, each found re-read.
 ITEMS_NAMING = f"SELECT doc FROM items WHERE {_AT.format('content.sha256')} IN (?, '?')"
+ITEMS_NAMING_ANY = (f"SELECT doc FROM items WHERE {_AT.format('content.sha256')}"
+                    " IN (SELECT value FROM json_each(?))")
 UPLOAD_OF = f"SELECT doc FROM uploads WHERE {_AT.format('item')} IN (?, '?')"
 #: The records by their partial indexes (storage.md §3.8), each predicate the index's own, and a
 #: copy's first entry by `audit_subject`: the exact key alone, so the earliest is the index's first
@@ -312,6 +314,12 @@ class SqliteBackend:
         refuse_nul(sha256)
         rows = self._indexed_read(ITEMS_NAMING, sha256)
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
+
+    def items_naming_any(self, sha256s: Iterable[str]) -> list[ContextItem]:
+        shas = frozenset(sha256s)
+        refuse_nul(*shas)
+        rows = self._indexed_read(ITEMS_NAMING_ANY, json.dumps([*sorted(shas), "?"]))
+        return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), shas)]
 
     def _make_place(self) -> None:
         """The place's objects, each made where missing. Where an index of one of its names holds

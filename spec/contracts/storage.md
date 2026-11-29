@@ -78,6 +78,7 @@ query(scopes, *, kinds=None, key=None, statuses=None, text=None,
       include_tombstoned=False)      -> list[ContextItem]
 tombstone(item_id)                   -> bool
 items_naming(sha256)                 -> list[ContextItem]   # every item naming it, tombstoned ones included
+items_naming_any(sha256s)            -> list[ContextItem]   # the same for several addresses, in one read
 ```
 
 **running** (as `Backend.put / get / query / tombstone`). `items_naming` enters with the place for
@@ -85,7 +86,9 @@ deleted bytes (§4): every item whose `content.sha256` is that address, tombston
 id, from an index and never a scan; `NotIndexed` (§3.8) where the index is not there. Each document
 found is read again, so one the index could not read is still found, and one that is not JSON at all
 fails the lookup rather than be passed over. **a1p**; running on sqlite, and on Postgres once the
-owner's schema step has run.
+owner's schema step has run. `items_naming_any` is the same lookup for several addresses in one read of that index, each
+item found once, so that `rest.md` §4.4's bound on an agent's kept bytes reads a fixed number of
+times however many uploads it counts. **a1p**; running as `items_naming` is.
 
 ### The division of labour
 
@@ -517,7 +520,8 @@ copy_entry(item_id)                              -> AuditEntry | None     # the 
   `search_path`. Any difference, or an error reading them, is False, and one log line names the
   missing piece by kind, never a value, once for an open while the piece is the same. **a1p**;
   running.
-- **Where it is False, the container runs as before the place**: `items_naming` (§2), `upload_of`
+- **Where it is False, the container runs as before the place**: `items_naming` and
+  `items_naming_any` (§2), `upload_of`
   (§3.4), the record's four methods and `copy_entry` raise `NotIndexed` and read or write nothing.
   A backend keeps its latest check's answer, so objects added or removed later are read at its next
   check. **a1p**; running.

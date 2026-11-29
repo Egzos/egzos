@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An agent's kept bytes are bounded** (`rest.md` §4.4 item 1, §4.6, §4.7; `container.md` §8;
+  #405): `blobs.agent_kept_max_bytes` (default 1 GiB; an admin may change it) bounds what the
+  uploads one agent opened keep, counted per agent across its registrations, under the lock with
+  the open. An open past it answers `429` `too_many_bytes`, the tools' `too_many_bytes`; one whose
+  size alone passes it is the `400` of a size past `upload_max_bytes`, and `egzos_upload_open`'s
+  `too_big` names the smaller limit. `GET /v1/limits` and `egzos_limits` serve it.
 - **The MCP door's upload tools** (`rest.md` §4.7; #405): `egzos_upload_open` answers `put_url`
   on the door's public origin, or, where none can be given, opens nothing; `egzos_upload_address`
   and `egzos_upload_discard` take only the caller's own upload. The file tools' descriptions name
