@@ -1703,8 +1703,8 @@ routes they mirror append.
 and `upload.discard` are this door's. Like `identity.md`'s, they enter `events.md` §1 and `_types.py`
 with the code that appends them, because the conformance tests pin that table to running code. **a1p.**
 So do §4.5's `item.rename` and `node.rename`, named meanwhile beneath `events.md` §1's table
-(v0.7 §AK), and `storage.md` §4's `blob.purge` (v0.7 §AN); §4's `blob.delete` has entered with
-the move.
+(v0.7 §AK); `storage.md` §4's `blob.delete` has entered with the move, and its `blob.purge`
+(v0.7 §AN) with the pass.
 
 ## 6 · `BlobGrant` — issue and redemption
 

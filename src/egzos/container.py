@@ -28,7 +28,7 @@ from egzos.identity import (
 from egzos.ledger import Ledger
 from egzos.model import Token
 from egzos.resolver import Resolver
-from egzos.store import NodeService, Store
+from egzos.store import NodeService, Store, deleted
 from egzos.store.blobs import _is_digest
 from egzos.store.find import shown
 from egzos.store.uploads import Uploads
@@ -100,6 +100,7 @@ class Container:
             salt=self._salt,
         )
         self._sweep()
+        self._deleted()
 
     def _sweep(self) -> None:
         """storage.md §3.6, §4: at open, under the lock, staged bytes nothing holds are deleted
@@ -109,6 +110,15 @@ class Container:
             log.debug("the open-time sweep deleted %d staged addresses", self.uploads.sweep())
         except Exception as e:
             log.warning("the open-time sweep did not run (%s)", type(e).__name__)
+
+    def _deleted(self) -> None:
+        """storage.md §4: at open, after the sweep, the pass for deleted bytes (`deleted.run`),
+        under the lock a record at a time. One that cannot run, its lists unread, leaves its
+        records to the next pass."""
+        try:
+            deleted.run(self.backend, self.blobs, self.ledger)
+        except Exception as e:
+            log.warning("the pass for deleted bytes did not run (%s)", type(e).__name__)
 
     def _salt(self) -> str:
         """Per container and fixed for its life: the personal root's id. With no root there is

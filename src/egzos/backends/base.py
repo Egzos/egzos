@@ -71,10 +71,11 @@ def refuse_nul(*values: Any) -> None:
         raise ValueError("U+0000 is kept only inside a document")
 
 
-def place_ready(missing: str | None) -> bool:
+def place_ready(missing: str | None, said: str | None = None) -> bool:
     """`deleted_ready`'s answer (storage.md §3.8): where a piece of the place for deleted bytes is
-    missing or defined otherwise, one log line names it by kind, never by a value."""
-    if missing is not None:
+    missing or defined otherwise, one log line names it by kind, never by a value, unless `said`,
+    the backend's latest answer, named the same piece: once an open, however often it is read."""
+    if missing is not None and missing != said:
         log.warning("the place for deleted bytes is not ready: %s", missing)
     return missing is None
 

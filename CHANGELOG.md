@@ -76,6 +76,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   block keeps them. Where that block fails, the lock busy, a lookup or the store's delete, it is
   logged, the record stays not settled for the pass to come, the removal still answers as it did,
   and work queued after it still runs. On postgres, once the owner's schema step has run.
+- **Removed agents' bytes are deleted for good at the first open 30 days after their latest
+  removal** (`storage.md` §4, `events.md`; #405): at every open a pass settles each record not
+  settled, then marks each record whose `purge_after` has passed purged, appends `blob.purge` with
+  the remover's actor and principal and the latest `blob.delete`'s `seq`, and deletes its copy from
+  `deleted/` after the COMMIT, unless a removal since has kept it. Each record is taken in a short
+  block of its own; a record that cannot be settled is never purged, and one that fails is left for
+  the next pass, logged once a run by kind; a list that cannot be read ends the run, logged once. A
+  container says once an open that the place is not ready. The pass at least once a day, and the
+  copies no record names, are later work. On postgres, once the owner's schema step has run.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it
