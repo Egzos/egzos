@@ -160,3 +160,12 @@ def test_an_agents_file_counts_among_its_persons_sixteen_at_once(c):
     assert _call(c, c.agent("scribe"), scope="Music", name="f", content_base64=B64) == {
         "ok": False, "reason": "too_many_uploads"}
     assert _since(c, seq) == [] and len(c.backend.list_uploads()) == MAX_HELD
+
+
+def test_an_agents_staged_files_refuse_its_persons_next_file(c, older_agent_file):
+    for i in range(MAX_HELD):
+        older_agent_file(c.uploads, c.agent(), c.music, b"%d" % i, name="f")
+    seq = _seq(c)
+    assert _call(c, c.agent("scribe"), scope="Music", name="f", content_base64=B64) == {
+        "ok": False, "reason": "too_many_uploads"}
+    assert _since(c, seq) == [] and len(c.backend.list_uploads()) == MAX_HELD

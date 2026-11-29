@@ -136,8 +136,9 @@ def _staged(c, data=DATA, token=None):
     return record
 
 
-def _item(c):
-    return c.uploads.item(c.agent, _staged(c)["id"], scope=None, key=None, tags=[])
+def _item(c, older_agent_file):
+    """A staged item of the agent's: its file as written before agents' files were kept."""
+    return older_agent_file(c.uploads, c.agent, c.nodes.user_root(), DATA, name="n", mime="a/b")
 
 
 def _since(c, head):
@@ -145,10 +146,10 @@ def _since(c, head):
 
 
 def test_a_commit_that_fails_after_a_promote_leaves_the_staged_copy_for_a_retry(
-        box, blobs, staged, fail_commit):
+        box, blobs, staged, fail_commit, older_agent_file):
     """The retried promote copies again and returns True, and its act appends `blob.put`: no
     verified item's bytes reach the promoted store without one on the chain."""
-    item = _item(box)
+    item = _item(box, older_agent_file)
     head = box.backend.audit_last()
     fail_commit(box.backend)
     with pytest.raises(ConnectionError, match="COMMIT"):
@@ -183,8 +184,9 @@ def test_a_stage_committed_between_a_commit_and_its_delete_keeps_the_bytes(box, 
     assert staged(blobs, SHA) is None  # nothing holds them now
 
 
-def test_an_approval_whose_bytes_are_gone_is_refused_and_changes_nothing(box, blobs):
-    item = _item(box)
+def test_an_approval_whose_bytes_are_gone_is_refused_and_changes_nothing(box, blobs,
+                                                                        older_agent_file):
+    item = _item(box, older_agent_file)
     blobs._unstage(SHA)  # lost from staging, and never promoted
     head = box.backend.audit_last()
     with pytest.raises(TrustError, match="nothing staged"):
@@ -204,7 +206,8 @@ def test_a_persons_item_whose_bytes_are_gone_is_refused_and_spends_nothing(box, 
     assert box.backend.audit_last() == head and box.backend.get_upload(record["id"])["item"] is None
 
 
-def test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds(box, blobs, staged, tmp_path):
+def test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds(box, blobs, staged, tmp_path,
+                                                                     older_agent_file):
     """A crash's leftover, or bytes an act staged before its block rolled back, go at the next open,
     under the lock, and nothing is appended. An open upload's, an orphan's and a staged item's
     stay."""
@@ -212,7 +215,7 @@ def test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds(box, blobs,
     with pytest.raises(Boom), box.backend.atomic():
         rolled = blobs.stage(b"staged by an act that rolled back")
         raise Boom
-    item = _item(box)
+    item = _item(box, older_agent_file)
     _staged(box, b"an open upload's")
     box.uploads.clock = lambda: time.time() - 2 * 3600  # opened two hours ago: an orphan now
     _staged(box, b"an orphan's")
@@ -227,9 +230,9 @@ def test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds(box, blobs,
 @pytest.mark.parametrize("rival", ["promote", "tombstone"])
 @pytest.mark.parametrize("first", ["the rival", "the locked step"])
 def test_a_put_racing_a_promote_or_a_tombstone_of_the_same_address_loses_or_wins_whole(
-        box, blobs, staged, rival, first):
+        box, blobs, staged, rival, first, older_agent_file):
     """rest.md §4.4 item 2a: a transfer's copy reaches the address only in its locked step."""
-    item = _item(box)
+    item = _item(box, older_agent_file)
     record = box.uploads.open(box.agent, scope=box.nodes.user_root(), name="n", mime="a/b",
                               size=len(DATA), sha256=SHA)
     transfer = box.uploads.stage(DATA, record)

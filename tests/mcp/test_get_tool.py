@@ -51,7 +51,7 @@ def _file(c, token, scope, name, mime, data):
 
 
 @pytest.fixture
-def c(tmp_path):
+def c(tmp_path, older_agent_file):
     box = Container(tmp_path)
     box.owner = box.init()
     make = box.nodes.create
@@ -69,8 +69,8 @@ def c(tmp_path):
         box.backend.put_agent_registration({
             "client_id": client_id, "sub": "alice", "name": client_id, "capabilities": caps,
             "scopes": scopes, "created_at": "2026-11-28T00:00:00Z", "revoked": False})
-    box.mix = _file(box, box.identity._agent("one", "alice"), box.drafts, "mix.wav", "audio/wav",
-                    b"RIFF" * 10)
+    box.mix = older_agent_file(box.uploads, box.identity._agent("one", "alice"), box.drafts,
+                               b"RIFF" * 10, name="mix.wav", mime="audio/wav")
     return box
 
 

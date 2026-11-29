@@ -70,14 +70,11 @@ def test_rm_refuses_a_promoted_item_whatever_its_status_now(home, capsys, lowere
     assert "item.tombstone" not in [e["event"] for e in c.ledger.tail(5) if e["seq"] > before]
 
 
-def test_rm_takes_an_agents_staged_file_with_it(home, capsys):
+def test_rm_takes_an_agents_staged_file_with_it(home, capsys, older_agent_file):
     c = Container(home)
     agent, data = _agent(c), b"staged\n"
     sha = hashlib.sha256(data).hexdigest()
-    record = c.uploads.open(agent, scope=c.nodes.user_root(), name="f", mime="text/plain",
-                            size=len(data), sha256=sha)
-    assert c.uploads.put(agent, record["id"], data) == "staged"
-    item = c.uploads.item(agent, record["id"], scope=None, key=None, tags=[])
+    item = older_agent_file(c.uploads, agent, c.nodes.user_root(), data, name="f")
     assert _json(capsys, ["rm", item.id])[0] == 0
     assert not (home / "blobs" / "staging" / sha).exists()
     assert Container(home).ledger.tail(1)[0]["details"]["staged_deleted"] == sha

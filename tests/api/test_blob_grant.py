@@ -80,17 +80,6 @@ def _artifact(c, tmp_path, name="a.bin", data=None):
     return c.store.add(file=path, scope=c.p, token=c.owner, **KW)
 
 
-def _upload(door, token, scope, name, mime, data) -> str:
-    """An artifact through §4.4's upload: an agent's stays staged until a person promotes it."""
-    h = _auth(token)
-    opened = door.post("/v1/uploads", headers=h, json={
-        "scope": scope, "name": name, "mime": mime, "size": len(data),
-        "sha256": hashlib.sha256(data).hexdigest()}).json()["upload"]
-    door.put(f"/v1/uploads/{opened}", headers=h, content=data)
-    return door.post("/v1/items", headers=h, json={"kind": "artifact", "upload": opened}).json()[
-        "item"]["id"]
-
-
 def _url(client, token, item) -> str:
     return client.get(f"/v1/items/{item.id}", headers=_auth(token)).json()["grant_url"]
 
@@ -174,9 +163,11 @@ def test_find_and_inbox_mint_no_grant(c, door, tmp_path):
     [("x.bin", "application/octet-stream", os.urandom(512)), ("x.txt", "text/plain", b"a note")],
     ids=["binary", "small-text"],
 )
-def test_an_agents_artifact_gets_a_grant_once_a_person_promotes_it(c, door, name, mime, data):
+def test_an_agents_artifact_gets_a_grant_once_a_person_promotes_it(c, door, name, mime, data,
+                                                                   older_agent_file):
     bot = _client(c, role="contributor")
-    item_id, h = _upload(door, bot, c.p.id, name, mime, data), _auth(bot)
+    item_id = older_agent_file(c.uploads, bot, c.p, data, name=name, mime=mime).id
+    h = _auth(bot)
     path = f"/v1/items/{item_id}"
     assert "grant" not in door.get(path, headers=h).json()
     c.trust.promote(c.store.get(item_id), token=c.owner, actor=OWNER)
@@ -185,9 +176,10 @@ def test_an_agents_artifact_gets_a_grant_once_a_person_promotes_it(c, door, name
     assert door.get(served["grant_url"]).content == data
 
 
-def test_a_copy_is_granted_once_it_or_its_source_is_promoted(c, door):
+def test_a_copy_is_granted_once_it_or_its_source_is_promoted(c, door, older_agent_file):
     bot, data = _client(c, role="contributor"), os.urandom(64)
-    source = _upload(door, bot, c.p.id, "x.bin", "application/octet-stream", data)
+    source = older_agent_file(c.uploads, bot, c.p, data, name="x.bin",
+                              mime="application/octet-stream").id
     q = c.nodes.create("project", "q", c.nodes.user_root(), token=c.owner, **KW)
     early = c.trust.copy(c.store.get(source), q, token=c.owner, actor=OWNER)["item"]
     assert "grant" not in door.get(f"/v1/items/{early.id}", headers=_auth(c.owner)).json()
