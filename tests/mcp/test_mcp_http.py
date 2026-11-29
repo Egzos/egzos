@@ -168,7 +168,7 @@ def test_an_agent_reaches_only_what_its_registration_and_its_user_both_cover(c, 
         ("egzos_remember", {"text": "x", "scope": a.id})])
     assert names == ["egzos_add_file", "egzos_fetch", "egzos_get", "egzos_inbox", "egzos_limits",
                      "egzos_places", "egzos_remember", "egzos_upload_address",
-                     "egzos_upload_discard", "egzos_upload_open"]
+                     "egzos_upload_discard", "egzos_upload_finish", "egzos_upload_open"]
     assert [i["id"] for i in seen["items"]] == [mine.id]
     hidden.pop("scope"), absent.pop("scope")  # each echoes the caller's own input, nothing more
     assert hidden == absent and hidden["chain"] == hidden["items"] == []

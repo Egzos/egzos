@@ -1,12 +1,12 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
-"""rest.md §4.7's upload tools, open, address and discard: each calls the store functions its route
-calls, takes only the caller's own upload, and answers every refusal that names an upload as one,
-with the route's probe. The bytes travel by the caller's own `PUT` to `put_url`, with no bearer,
-and `put_url` appears in no answer but the one that asked for it. The file tools' descriptions name
-the limits in force each time the tool list is served. Over stdio and at `/mcp`, on sqlite, and
-on postgres when `EGZOS_TEST_POSTGRES` names a database, with `test_address_refusals.py`'s
-container."""
+"""rest.md §4.7's upload tools, open, address, finish and discard: each calls the store functions
+its route calls, appends what its route appends and nothing more, takes only the caller's own
+upload, and answers every refusal that names an upload as one, with the route's probe. The bytes
+travel by the caller's own `PUT` to `put_url`, with no bearer, and `put_url` appears in no answer
+but the one that asked for it. The file tools' descriptions name the limits in force each time the
+tool list is served. Over stdio and at `/mcp`, on sqlite, and on postgres when `EGZOS_TEST_POSTGRES`
+names a database, with `test_address_refusals.py`'s container."""
 
 from __future__ import annotations
 
@@ -42,13 +42,14 @@ ISSUED = {"ok", "upload", "expires_at", "put_url", "put_expires_at"}
 SHAPE = {"name": "a.bin", "mime": "a/b", "size": len(DATA), "sha256": SHA}
 
 
-def _session(c, token, calls, *, http=False):
+def _session(c, token, calls, *, http=False, raw=False):
     """The tool list and each call's answer, through a real MCP client: over stdio as the door
-    started with `token`, or at the door's `/mcp` with `token` as the bearer."""
+    started with `token`, or at the door's `/mcp` with `token` as the bearer; with `raw`, each
+    answer as the text the door wrote."""
     async def go(client):
         listed = {t.name: t.description for t in (await client.list_tools()).tools}
         out = [await client.call_tool(name, args) for name, args in calls]
-        return listed, [r.content[0].text if r.is_error else json.loads(r.content[0].text)
+        return listed, [r.content[0].text if r.is_error or raw else json.loads(r.content[0].text)
                         for r in out]
 
     async def run():
@@ -60,7 +61,7 @@ def _session(c, token, calls, *, http=False):
         app = c.door.app
         async with app.router.lifespan_context(app), httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app),
-            headers={"Authorization": f"Bearer {token.secret}"},
+            headers=_bearer(token),
         ) as h, Client(streamable_http_client(f"{OWN}/mcp", http_client=h)) as client:
             return await go(client)
 
@@ -83,6 +84,30 @@ def _put(c, url, data=DATA):
 
 def _log(c):
     return list(c.backend.audit_iter())
+
+
+def _bearer(token):  # a provider principal's bearer is its id here (the `alice` fixture)
+    return {"Authorization": f"Bearer {token.secret or token.id}"}
+
+
+@pytest.fixture
+def alice(c, monkeypatch):
+    """A provider person, alice, and her agents `one` and `two`, `writer` without `fetch` and
+    `reader` without `remember`, each read afresh from her grant and its registration whenever
+    the door verifies its bearer, as a provider token is verified."""
+    c.identity.grant_user("alice", name="alice", role="admin", scopes=["*"], actor=OWNER,
+                          principal="interactive")
+    agents = {"one": ["fetch", "remember"], "two": ["fetch", "remember"], "writer": ["remember"],
+              "reader": ["fetch"]}
+    for client_id, capabilities in agents.items():
+        c.backend.put_agent_registration({
+            "client_id": client_id, "sub": "alice", "name": client_id, "scopes": ["*"],
+            "capabilities": capabilities, "created_at": "2026-11-28T00:00:00Z",
+            "revoked": False})
+    fresh = {t().id: t for t in [lambda: c.identity._person("alice", "box")] + [
+        lambda n=n: c.identity._agent(n, "alice") for n in agents]}
+    monkeypatch.setattr(c.identity, "verify", lambda v: fresh[v]() if v in fresh else None)
+    return [t() for t in fresh.values()]
 
 
 @pytest.fixture(params=["stdio", "/mcp"])
@@ -197,8 +222,9 @@ def test_every_tool_takes_only_the_callers_own_upload_with_one_answer_and_the_ro
     c.auth.revoke(c.bot.id, actor=OWNER, principal="interactive")  # one answer, nothing appended
     before, own = len(_log(c)), {"upload": upload}
     _, dead = _session(c, c.bot, [("egzos_upload_open", {"scope": "x", **SHAPE}),
-                                  ("egzos_upload_address", own), ("egzos_upload_discard", own)])
-    assert dead == [json.loads(NOT_LIVE)] * 3 and len(_log(c)) == before
+                                  ("egzos_upload_address", own), ("egzos_upload_discard", own),
+                                  ("egzos_upload_finish", own)])
+    assert dead == [json.loads(NOT_LIVE)] * 4 and len(_log(c)) == before
     assert c.backend.get_upload(upload)["discarded"] is False
 
 
@@ -303,6 +329,12 @@ FACTS = [
      "egzos_upload_open"),
     ("egzos_upload_address", "Any other upload answers `upload not found`"),
     ("egzos_upload_discard", "Any other upload answers `upload not found`"),
+    ("egzos_upload_finish", "After a `PUT` whose answer did not arrive, call this first: it saves "
+     "the file where the bytes arrived and the upload is still live"),
+    ("egzos_upload_finish", "An agent's file stays staged until its person promotes it: it holds "
+     f"one of its person's {MAX_HELD} uploads"),
+    ("egzos_upload_finish", "one whose bytes have not arrived and one already saved answer "
+     "`upload not found`"),
     ("egzos_upload_address", "a `429` means a fresh address after a wait, once your own or your "
      "person's other transfers end (`too_many_transfers`) or your person frees a slot"),
     ("egzos_get", "rides in `content`, with no `download`"),
@@ -317,3 +349,246 @@ FACTS = [
 def test_the_descriptions_say_each_fact_the_contract_lists(c, tool, fact):
     listed, _ = _session(c, c.bot, [])
     assert fact in listed[tool]
+
+
+# -- finish ----------------------------------------------------------------------------------------
+FINISHED = {"ok", "id", "status", "scope", "name", "size", "sha256"}
+
+
+def test_a_file_sent_to_put_url_is_saved_by_finish_and_read_back_by_egzos_get_at_mcp(c, alice):
+    person = alice[0]
+    opened = _open(c, person, True)
+    assert _put(c, opened["put_url"]).status_code == 200  # no bearer
+    before = len(_log(c))
+    saved = _call(c, person, "egzos_upload_finish", True, upload=opened["upload"], key="k",
+                  tags=["t"])
+    assert saved == {"ok": True, "id": saved["id"], "status": "unverified",
+                     "scope": c.nodes.path(c.nodes.user_root()), "name": "a.bin",
+                     "size": len(DATA), "sha256": SHA}
+    assert [e["event"] for e in _log(c)[before:]] == ["blob.put", "item.add"]  # promoted
+    item = c.store.get(saved["id"])
+    assert (item.key, item.tags) == ("k", ["t"])
+    download = _call(c, person, "egzos_get", True, id=saved["id"])["download"]
+    assert download["url"].startswith(f"{OWN}/")
+    parts = urlsplit(download["url"])
+    r = c.door.get(f"{parts.path}?{parts.query}")  # once, with no bearer
+    assert (r.status_code, r.content) == (200, DATA)
+    assert _call(c, person, "egzos_upload_finish", True, upload=opened["upload"]) == GONE
+    one, two, writer = alice[1:4]
+    theirs = _open(c, one, True)
+    assert _put(c, theirs["put_url"]).status_code == 200
+    for token in (two, person):  # the same person's other agent, and the person herself
+        assert _call(c, token, "egzos_upload_finish", True, upload=theirs["upload"]) == GONE
+    own = _open(c, writer, True, scope=c.nodes.user_root().id)
+    assert _put(c, own["put_url"]).status_code == 200
+    saved = _call(c, writer, "egzos_upload_finish", True, upload=own["upload"])
+    assert saved["ok"] and saved["scope"] is None  # no path to a caller without `fetch`
+
+
+def test_an_agents_finished_file_is_staged_unverified_and_holds_a_slot_of_its_persons(c, http):
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")  # a place that serves unverified items
+    opened = _open(c, c.bot, http, scope=music.id)
+    assert _put(c, opened["put_url"]).status_code == 200  # its answer lost, the caller sees:
+    assert _put(c, opened["put_url"]).status_code == 404  # its retry, refused as spent,
+    assert _call(c, c.bot, "egzos_upload_address", http, upload=opened["upload"]) == GONE
+    saved = _call(c, c.bot, "egzos_upload_finish", http, upload=opened["upload"])  # then this
+    assert set(saved) == FINISHED and saved["status"] == "unverified"
+    record = c.backend.get_upload(opened["upload"])
+    assert (record["item"], record["promoted"]) == (saved["id"], False)
+    assert c.uploads.holds(record)  # until a person decides on it
+    got = _call(c, c.bot, "egzos_get", http, id=saved["id"])
+    assert len(got["items"]) == 1 and "download" not in got  # listed, its bytes not handed out
+    late = _open(c, c.bot, http)
+    assert _put(c, late["put_url"]).status_code == 200
+    c.clock.now += 3601  # it ran out before finish: an orphan, not a file
+    assert _call(c, c.bot, "egzos_upload_finish", http, upload=late["upload"]) == GONE
+    assert c.backend.get_upload(late["upload"])["item"] is None
+
+
+def test_finish_refuses_every_upload_not_the_callers_to_save_with_one_answer_and_the_probe(c, http):
+    root = c.nodes.user_root()
+    music = c.nodes.create("project", "Music", root, token=c.owner, actor=OWNER,
+                           principal="interactive")
+    other = c.auth.mint(principal="client", owner="other", client="other", role="contributor",
+                        scopes=["*"], actor=OWNER, by_principal="interactive")
+    opened = _open(c, c.bot, http)
+    upload = opened["upload"]
+    cases = [(c.bot, {}),  # its bytes have not arrived
+             (c.bot, {"upload": at_door.GHOST}), (c.bot, {"upload": "not-an-id"})]
+    assert _put(c, opened["put_url"], b"wrong").status_code == 400  # wrong bytes: none arrived
+    for token, args in cases:
+        before = len(_log(c))
+        assert _call(c, token, "egzos_upload_finish", http, **{"upload": upload, **args}) == GONE
+        (probe,) = _log(c)[before:]
+        assert (probe["event"], probe["details"]["ref"]) == ("context.fetch",
+                                                             args.get("upload", upload))
+    c.clock.now += 1  # a fresh address, unlike the spent one issued in the same second
+    fresh = _call(c, c.bot, "egzos_upload_address", http, upload=upload)
+    assert _put(c, fresh["put_url"]).status_code == 200
+    for token, args in [(other, {}), (c.bot, {"scope": music.id}), (c.bot, {"scope": "Nowhere"})]:
+        assert _call(c, token, "egzos_upload_finish", http, upload=upload, **args) == GONE
+    assert c.backend.get_upload(upload)["item"] is None  # nothing above wrote it
+    assert _call(c, c.bot, "egzos_upload_finish", http, upload=upload, scope=root.id)["ok"]
+    before = len(_log(c))  # a second finish
+    assert _call(c, c.bot, "egzos_upload_finish", http, upload=upload) == GONE
+    assert [e["event"] for e in _log(c)[before:]] == ["context.fetch"]
+    for bad in ({"upload": ""}, {"upload": "x" * 65}, {"key": ""}, {"key": "k" * 256},
+                {"tags": [""]}, {"scope": ""}, {"scope": "x" * 1025}):
+        assert _call(c, c.bot, "egzos_upload_finish", http, **{"upload": upload, **bad}) == (
+            "Error executing tool egzos_upload_finish: invalid_request")
+
+
+def test_finish_answers_the_place_the_file_was_saved_in(c, alice):
+    person, writer = alice[0], alice[3]
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")
+    opened = _open(c, person, True, scope=music.id)
+    assert _put(c, opened["put_url"]).status_code == 200
+    saved = _call(c, person, "egzos_upload_finish", True, upload=opened["upload"])
+    assert saved["scope"] == c.nodes.path(music)  # the upload's place, to a caller with `fetch`
+    own = _open(c, writer, True, scope=music.id)
+    assert _put(c, own["put_url"]).status_code == 200
+    saved = _call(c, writer, "egzos_upload_finish", True, upload=own["upload"], scope=music.id)
+    assert saved["ok"] and saved["scope"] == music.id  # its own argument, to any other
+
+
+def test_a_finish_of_a_discarded_upload_answers_as_any_other(c, http):
+    opened = _open(c, c.bot, http)
+    assert _put(c, opened["put_url"]).status_code == 200
+    assert _call(c, c.bot, "egzos_upload_discard", http, upload=opened["upload"])["ok"]
+    before = len(_log(c))
+    assert _call(c, c.bot, "egzos_upload_finish", http, upload=opened["upload"]) == GONE
+    (probe,) = _log(c)[before:]
+    assert probe["details"]["ref"] == opened["upload"]
+
+
+def test_a_finish_with_a_bad_shape_is_refused_before_the_caller_is_read(c):
+    c.auth.revoke(c.bot.id, actor=OWNER, principal="interactive")
+    _, (told,) = _session(c, c.bot, [("egzos_upload_finish", {"upload": ""})])
+    assert told == "Error executing tool egzos_upload_finish: invalid_request"
+
+
+def _two_places_named(c, name):
+    for project in ("Music", "Taxes"):
+        parent = c.nodes.create("project", project, c.nodes.user_root(), token=c.owner,
+                                actor=OWNER, principal="interactive")
+        c.nodes.create("thread", name, parent, token=c.owner, actor=OWNER,
+                       principal="interactive")
+
+
+def test_an_ambiguous_place_is_an_absent_one_to_a_finish_without_fetch(c, alice):
+    writer = alice[3]
+    _two_places_named(c, "drafts")
+    opened = _open(c, writer, True)
+    assert _put(c, opened["put_url"]).status_code == 200
+    before = len(_log(c))
+    assert _call(c, writer, "egzos_upload_finish", True, upload=opened["upload"],
+                 scope="drafts") == GONE
+    (probe,) = _log(c)[before:]
+    assert probe["details"]["ref"] == "drafts"
+
+
+def test_an_opens_ambiguous_answer_writes_a_names_invisible_character_as_its_escape(c, http):
+    _two_places_named(c, "dr\u00adafts")
+    _, (text,) = _session(c, c.bot, [("egzos_upload_open", {"scope": "dr\u00adafts", **SHAPE})],
+                          http=http, raw=True)
+    assert json.loads(text)["reason"] == "ambiguous" and len(json.loads(text)["matches"]) == 2
+    assert "\u00ad" not in text and text.count("\\u00ad") == 2
+
+
+def _entries(c, before, ids):
+    """The entries appended since `before`, as a chain keeps them but for time and hash, each id
+    of an act written as its name, so one act at a tool and at its route read alike."""
+    keep = ("event", "actor", "principal", "subject", "scope", "details")
+    text = json.dumps([{k: e[k] for k in keep} for e in _log(c)[before:]])
+    for name, value in ids.items():
+        text = text.replace(value, name)
+    return json.loads(text)
+
+
+def test_each_upload_tool_appends_only_what_its_route_appends(c, alice):
+    agent = alice[1]
+    root = c.nodes.user_root().id
+
+    def route(method, path, **kw):
+        return getattr(c.door, method)(path, headers=_bearer(agent), **kw)
+
+    def both(tool, args, method, path, body=None):
+        """The entries one act appends at the tool and at its route, for one upload each."""
+        before = len(_log(c))
+        told = _call(c, agent, tool, True, **args)
+        middle = len(_log(c))
+        routed = route(method, path, **({} if body is None else {"json": body}))
+        return told, routed, before, middle
+
+    told, routed, before, middle = both("egzos_upload_open", {"scope": root, **SHAPE}, "post",
+                                        "/v1/uploads", {"scope": root, **SHAPE})
+    mine, theirs = told, routed.json()
+    assert told["ok"] and routed.status_code == 200 and len(_log(c)) == before  # none at either
+    for u in (mine, theirs):
+        _, r, before, _ = both("egzos_upload_address", {"upload": u["upload"]}, "post",
+                               f"/v1/uploads/{u['upload']}/address")
+        assert r.status_code == 200 and len(_log(c)) == before
+        assert _put(c, u["put_url"]).status_code == 200
+    before = len(_log(c))
+    told = _call(c, agent, "egzos_upload_finish", True, upload=mine["upload"])
+    middle = len(_log(c))
+    routed = route("post", "/v1/items", json={"kind": "artifact", "upload": theirs["upload"]})
+    at_tool = _entries(c, before, {"U": mine["upload"], "I": told["id"]})[: middle - before]
+    at_route = _entries(c, middle, {"U": theirs["upload"], "I": routed.json()["item"]["id"]})
+    assert at_tool == at_route and [e["event"] for e in at_tool] == ["item.add"]
+    assert (at_tool[0]["actor"], at_tool[0]["details"]["for"]) == ("agent:one", "user:alice")
+    pair = [_open(c, agent, True)["upload"], _open(c, agent, True)["upload"]]
+    _, _, before, middle = both("egzos_upload_discard", {"upload": pair[0]}, "delete",
+                                f"/v1/uploads/{pair[1]}")
+    at_tool = _entries(c, before, {"U": pair[0]})[: middle - before]
+    assert at_tool == _entries(c, middle, {"U": pair[1]})
+    assert [(e["event"], e["details"]["for"]) for e in at_tool] == [("upload.discard",
+                                                                      "user:alice")]
+    for tool, args, method, path, body in [  # refused: the same probe, the same ref
+            ("egzos_upload_open", {"scope": "Nowhere", **SHAPE}, "post", "/v1/uploads",
+             {"scope": "Nowhere", **SHAPE}),
+            ("egzos_upload_address", {"upload": at_door.GHOST}, "post",
+             f"/v1/uploads/{at_door.GHOST}/address", None),
+            ("egzos_upload_finish", {"upload": at_door.GHOST}, "post", "/v1/items",
+             {"kind": "artifact", "upload": at_door.GHOST}),
+            ("egzos_upload_discard", {"upload": at_door.GHOST}, "delete",
+             f"/v1/uploads/{at_door.GHOST}", None),
+            ("reader", {"scope": root, **SHAPE}, "post", "/v1/uploads", {"scope": root, **SHAPE}),
+            ("reader", {"upload": mine["upload"]}, "post", "/v1/items",
+             {"kind": "artifact", "upload": theirs["upload"]}),
+            ("egzos_upload_open", {"scope": "drafts", **SHAPE}, "post", "/v1/uploads",
+             {"scope": "drafts", **SHAPE}),
+            ("egzos_upload_finish", {"upload": at_door.GHOST, "scope": "drafts"}, "post",
+             "/v1/items", {"kind": "artifact", "upload": at_door.GHOST, "scope": "drafts"})]:
+        if tool == "egzos_upload_open" and args["scope"] == "drafts":  # names two places
+            _two_places_named(c, "drafts")
+        agent = alice[4] if tool == "reader" else alice[1]  # `reader` has no `remember`
+        if tool == "reader":  # its probe names nothing, as the route's does
+            tool = "egzos_upload_open" if "size" in args else "egzos_upload_finish"
+        told, routed, before, middle = both(tool, args, method, path, body)
+        if args.get("scope") == "drafts":  # the matches, to a caller holding `fetch`
+            assert (routed.status_code, told["reason"]) == (409, "ambiguous")
+        else:
+            assert routed.status_code == 404
+        at_tool = _entries(c, before, {})[: middle - before]
+        assert at_tool == _entries(c, middle, {}) and len(at_tool) == 1
+        assert at_tool[0]["details"]["for"] == "user:alice"
+
+
+def test_a_finish_where_the_callers_terms_no_longer_reach_writes_and_spends_nothing(c, alice):
+    one = alice[1]
+    opened = _open(c, one, True)
+    assert _put(c, opened["put_url"]).status_code == 200
+    registration = c.backend.get_agent_registration("one", "alice")
+    music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
+                           principal="interactive")
+    c.backend.put_agent_registration({**registration, "scopes": [music.id]})
+    before = len(_log(c))
+    assert _call(c, one, "egzos_upload_finish", True, upload=opened["upload"]) == GONE
+    (probe,) = _log(c)[before:]
+    assert probe["details"]["ref"] == opened["upload"]
+    assert c.backend.get_upload(opened["upload"])["item"] is None
+    c.backend.put_agent_registration(registration)  # its terms back: the upload was not spent
+    assert _call(c, one, "egzos_upload_finish", True, upload=opened["upload"])["ok"]
