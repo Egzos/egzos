@@ -187,7 +187,9 @@ class ObjectBlobStore:
         The operator's `stat`; where that raises its `Unexpected` error, as a service whose answer
         to a HEAD of an empty object carries no length raises it (#473), and only then, a read of
         at most one byte: none, or a range from 0 the key cannot meet, is a key there with 0
-        bytes; a key not there is not there; a key with bytes raises the stat's own error."""
+        bytes; a key not there is not there; a key with bytes raises the stat's own error. The read
+        follows any `Unexpected` error of the stat, so a passing failure of the service of that kind
+        costs one more read, of at most one byte, before the stat's own error is raised."""
         try:
             return self.op.stat(key).content_length
         except self._missing:

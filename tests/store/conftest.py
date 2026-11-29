@@ -17,8 +17,8 @@ test-only and join no Protocol: `refuses` tries an update or a delete of an audi
 §4 item 1), `staged` and `raw` read what no `BlobStore` reader may (storage.md §4), `plant` leaves
 bytes at a key as a fault would, `killed` runs a write in a process killed before its rename, and
 `fail_commit` makes a backend's next COMMIT fail as a disk or connection fault would (§3.6), and
-`in_child` runs Python in a fresh process on the store `blobs` keeps, and `fail_close` makes a
-copy's close fail."""
+`in_child` runs Python in a fresh process on the store `blobs` keeps, `fail_close` makes a
+copy's close fail, and `fresh` opens one more home of the test's kinds."""
 
 from __future__ import annotations
 
@@ -372,6 +372,21 @@ def blob_place(blob_store_name: str, tmp_path: Path) -> Iterator[Any]:
 @pytest.fixture
 def blobs(blob_store_name: str, blob_place: Any) -> Any:
     return BLOB_STORES[blob_store_name].open(blob_place)
+
+
+@pytest.fixture
+def fresh(backend_name: str, blob_store_name: str, tmp_path: Path
+          ) -> Iterator[Callable[[], tuple[Any, Any]]]:
+    """Opens one more home beside this test's: a backend and a blob store of this test's kinds at
+    a place of their own, each emptied with the test."""
+    with contextlib.ExitStack() as stack:
+        def one() -> tuple[Any, Any]:
+            where = tmp_path / secrets.token_hex(4)
+            where.mkdir()
+            backend, blobs = BACKENDS[backend_name], BLOB_STORES[blob_store_name]
+            return (backend.open(stack.enter_context(backend.place(where))),
+                    blobs.open(stack.enter_context(blobs.place(where))))
+        yield one
 
 
 @pytest.fixture
