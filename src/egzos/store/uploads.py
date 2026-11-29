@@ -6,7 +6,7 @@ Artifact upload (spec/contracts/rest.md §4.4): open, bytes, item, and the disca
 An upload is bound to the principal that opened it (`Token.id`) and is live for an hour. Its bytes
 are staged, never `put`, so staging never answers whether the content already exists; its item is
 written `unverified` like every write. A person's bytes are promoted with the item, an agent's stay
-staged until a person promotes it. The bytes and the item are two spends of one id, each an atomic
+staged unless `keeps` holds. The bytes and the item are two spends of one id, each an atomic
 check-and-mark. Nothing staged is deleted on a timer (v0.7 §Z): an upload that expired with its
 bytes staged is an orphan, listed to its opener, an agent's to the person it serves, and to an admin
 until one of them discards it. What a person holds is capped once for them and every agent serving
@@ -579,21 +579,21 @@ class Uploads:
             node = self.backend.get_node(record["scope"])
             if node is None or not self.backend.spend_upload(upload_id, "item"):
                 return None
-            person = token.principal == "interactive"
-            written = self.store.add(upload=record, promote=person, kind="artifact", scope=node,
+            keep = self.keeps(token)
+            written = self.store.add(upload=record, promote=keep, kind="artifact", scope=node,
                                      key=key, tags=tags, token=token, actor=token.owner,
                                      principal=token.principal)
-            self.backend.put_upload({**record, "item": written.id, "promoted": person})
+            self.backend.put_upload({**record, "item": written.id, "promoted": keep})
         return written
 
     # -- open, bytes and item as one step (rest.md §4.7's `egzos_add_file`) ------------------------
     def add_file(self, token: Token, *, scope: Node, name: str, mime: str, data: bytes,
                  key: str | None, tags: list[str], kept_max: int | None = None) -> ContextItem:
-        """Open, stage and write the item for bytes that arrived whole, in one block, a person's
-        promoted in it: the open's caps and, the bytes being here, a `client`'s person's 16 too. A
+        """Open, stage and write the item for bytes that arrived whole, in one block, kept in it
+        where `keeps` holds: the open's caps and, the bytes being here, a `client`'s person's 16. A
         failure leaves no upload, item or entry; what it staged or promoted goes after the block
         (`release`, `_unpromoted`). Raises `TooManyUploads`, `TooManyBytes`, or `StoreError`."""
-        person = token.principal == "interactive"
+        keep = self.keeps(token)
         sha = BlobStore.digest(data)
         now = self.clock()
         record: UploadRecord = {
@@ -621,11 +621,11 @@ class Uploads:
                 self._put_entry(token, record, {"outcome": "staged"})
                 staged = True
                 self.blobs.stage(data)
-                copied = person and not self.blobs.exists(sha)  # a copy there before stays
-                written = self.store.add(upload=record, promote=person, kind="artifact",
+                copied = keep and not self.blobs.exists(sha)  # a copy there before stays
+                written = self.store.add(upload=record, promote=keep, kind="artifact",
                                          scope=node, key=key, tags=tags, token=token,
                                          actor=token.owner, principal=token.principal)
-                self.backend.put_upload({**record, "item": written.id, "promoted": person})
+                self.backend.put_upload({**record, "item": written.id, "promoted": keep})
         except BaseException:
             if staged:
                 self.release(sha)
@@ -753,6 +753,12 @@ class Uploads:
         now, since a move can lower the status but never the approval. Its tombstone takes the
         confirm at the door, and the terminal never tombstones it (rest.md §4)."""
         return item.status == "verified" or bool(item.provenance.get("approved_by"))
+
+    def keeps(self, token: Token) -> bool:
+        """rest.md §4.4 item 3: whether `token`'s write promotes its file with its item: a
+        person's always, a `client` principal's (an agent's, a client container `Token`'s) only
+        where the place for deleted bytes is there, so a person's removal can send them there."""
+        return token.principal == "interactive" or (token.principal == "client" and self._place())
 
     def _place(self) -> bool:
         if not self.place:

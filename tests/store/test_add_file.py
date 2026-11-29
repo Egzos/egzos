@@ -1,8 +1,8 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """rest.md §4.7's `egzos_add_file` on every backend and blob store: open, bytes and item commit in
-one block, a person's bytes promoted in it, and a call that fails at any point leaves no upload, no
-item, no entry, nothing staged and no copy in the promoted store that nothing holds."""
+one block, a person's bytes promoted in it and a kept agent's too, and a call that fails leaves no
+upload, no item, no entry, nothing staged and no copy in the promoted store that nothing holds."""
 
 from __future__ import annotations
 
@@ -179,27 +179,31 @@ def test_a_copy_whose_holders_cannot_be_read_stays_and_is_logged_once(make_backe
         "bytes were kept: what holds their address could not be read (OSError)"]
 
 
-@pytest.mark.parametrize("who", sorted(WHO))
+@pytest.mark.parametrize("who", [*sorted(WHO), "an agent, no place"])
 def test_one_call_writes_the_upload_staged_and_spent_its_item_and_their_entries(
-        make_backend, blobs, staged, who):
+        make_backend, blobs, staged, monkeypatch, who):
     uploads = _uploads(make_backend, blobs)
+    if who == "an agent, no place":  # a store whose owner has not run the schema step
+        monkeypatch.setattr(uploads.backend, "deleted_ready", lambda role=None: False)
     head = _seq(uploads)
-    item = _add(uploads, WHO[who])
+    item = _add(uploads, WHO.get(who, AGENT))
     (record,) = uploads.backend.list_uploads()
-    person = who == "a person"
-    assert record["staged"] and record["item"] == item.id and record["promoted"] is person
+    kept = who != "an agent, no place"
+    assert record["staged"] and record["item"] == item.id and record["promoted"] is kept
     assert not any(uploads.backend.spend_upload(record["id"], step) for step in ("bytes", "item"))
     events = [e["event"] for e in uploads.backend.audit_iter() if e["seq"] > head]
-    assert events == (["upload.put", "blob.put", "item.add"] if person
+    assert events == (["upload.put", "blob.put", "item.add"] if kept
                       else ["upload.put", "item.add"])
-    assert uploads.put(WHO[who], record["id"], DATA) == "already"  # the route's bytes step
+    assert uploads.put(WHO.get(who, AGENT), record["id"], DATA) == "already"  # the bytes step
     assert item.status == "unverified" and item.content["sha256"] == SHA
-    # A person's bytes are in the promoted store; an agent's stay staged, holding a slot.
-    assert (blobs.get(SHA) == DATA) is person and (staged(blobs, SHA) == DATA) is not person
-    assert uploads.holds(record) is not person
+    # A kept file's bytes are in the promoted store; without the place an agent's stay staged,
+    # holding a slot.
+    assert (blobs.get(SHA) == DATA) is kept and (staged(blobs, SHA) == DATA) is not kept
+    assert uploads.holds(record) is not kept
 
 
-def test_an_agents_file_counts_among_its_persons_sixteen_and_its_own_four(make_backend, blobs):
+def test_an_agents_kept_files_hold_no_slot_of_its_persons_sixteen_and_its_own_four_count(
+        make_backend, blobs):
     uploads = _uploads(make_backend, blobs)
     for _ in range(AGENT_BYTELESS_MAX):
         uploads.open(AGENT, scope=PLACE, name="n", mime="a/b", size=1, sha256="0" * 64)
@@ -208,12 +212,10 @@ def test_an_agents_file_counts_among_its_persons_sixteen_and_its_own_four(make_b
         _add(uploads, AGENT)  # its 4 byteless held, as the route's open counts them
     for record in uploads.backend.list_uploads():
         uploads.discard(AGENT, record["id"], admin=False)
-    for i in range(MAX_HELD - 1):
+    for i in range(MAX_HELD):
         _add(uploads, AGENT, b"%d" % i)
-    _add(uploads, AGENT)  # the 16th
-    with pytest.raises(TooManyUploads):
-        _add(uploads, ALICE, b"one more")  # its person holds 16, one call each
-    assert _seq(uploads) == head + 4 + 2 * MAX_HELD
+    _add(uploads, ALICE, b"one more")  # a kept file holds no slot of its person's 16
+    assert _seq(uploads) == head + 4 + 3 * (MAX_HELD + 1)
 
 
 def test_an_agents_staged_files_hold_its_persons_sixteen(make_backend, blobs, older_agent_file):

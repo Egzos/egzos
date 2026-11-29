@@ -142,16 +142,19 @@ def test_a_persons_artifact_is_promoted_with_its_item(c, door, notes):
     assert names[-2:] == ["blob.put", "item.add"]
 
 
-def test_an_agents_artifact_stays_staged_until_a_person_promotes_it(c, door, notes):
+def test_a_client_container_tokens_artifact_is_kept_at_once_and_stays_unverified(c, door, notes):
     agent = _agent(c)
     uid = _upload(door, agent, notes.id)
     sha = hashlib.sha256(DATA).hexdigest()
     r = _item(door, agent, uid)
     assert r.status_code == 200
     item = c.store.get(r.json()["item"]["id"])
-    assert "inline" not in item.content
-    assert c.blobs.get(sha) is None and _staged(c, sha)
-    assert not [e for e in _events(c, "blob.put") if e["subject"] == sha]
+    assert (item.status, item.provenance["principal"], item.provenance["approved_by"]) == (
+        "unverified", "client", None)
+    assert item.content["inline"] == DATA.decode()  # as a person's small text file gets it
+    assert c.blobs.get(sha) == DATA and not _staged(c, sha)
+    assert c.backend.upload_of(item.id)["promoted"] is True
+    assert [e["event"] for e in c.ledger.tail(2)] == ["blob.put", "item.add"]
 
 
 def test_a_person_promotes_an_agents_staged_artifact_with_one_blob_put(c, notes, older_agent_file):

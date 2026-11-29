@@ -3,8 +3,8 @@
 """What holds an address in the promoted store, and which removed file is an agent's (storage.md
 §4 (a), (b), (c)), each file and copy made through the door, on sqlite and, when
 `EGZOS_TEST_POSTGRES` names a database, on postgres, with `test_copy_entry.py`'s container, door
-and sign-ins. An agent's file is kept as keep will keep it: its bytes promoted and its upload's
-record saying so, in one block."""
+and sign-ins. An agent's file is kept by the door itself (rest.md §4.4 item 3): its bytes
+promoted with its item and its upload's record saying so."""
 
 from __future__ import annotations
 
@@ -27,7 +27,8 @@ SHA = hashlib.sha256(DATA).hexdigest()
 
 
 def _file(c, door, headers, scope, *, keep=False):
-    """An artifact written from an upload through the door, kept where `keep` says."""
+    """An artifact written from an upload through the door, its record saying it was kept where
+    `keep` says."""
     opened = door.post("/v1/uploads", headers=headers, json={
         "scope": scope, "name": "f.txt", "mime": "text/plain", "size": len(DATA), "sha256": SHA})
     upload = opened.json()["upload"]
@@ -35,10 +36,7 @@ def _file(c, door, headers, scope, *, keep=False):
     item = door.post("/v1/items", headers=headers, json={"upload": upload, "scope": scope,
                                                           "kind": "artifact"})
     item_id = item.json()["item"]["id"]
-    if keep:
-        with c.backend.atomic():
-            c.blobs.promote(SHA)
-            c.backend.put_upload({**c.backend.upload_of(item_id), "promoted": True})
+    assert not keep or c.backend.upload_of(item_id)["promoted"] is True
     return item_id
 
 

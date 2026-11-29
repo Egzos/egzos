@@ -102,6 +102,8 @@ class Container:
                      scopes=[], revoked=True))
         self.trust.shown = self.store.shown
         self.uploads = Uploads(self.backend, self.ledger, self.blobs, self.store)
+        self.trust.kept = self.uploads._place  # one gate for keep, at the save and in Trust
+        self.store.staged = lambda item: self.trust.kept() and self.trust._staged(item)
         # storage.md §3.6: a staged delete waits for its act's COMMIT, then re-checks the address.
         self.blobs.defer = lambda sha: self.backend.after_commit(lambda: self.uploads.release(sha))
         self.confirm = Confirm(

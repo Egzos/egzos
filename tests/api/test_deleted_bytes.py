@@ -3,7 +3,7 @@
 """A person's removal of an agent's kept file no person promoted sends its bytes to the place for
 deleted bytes, with their record and `blob.delete`, at the door and with `egzos rm` (storage.md §4,
 rest.md §4, v0.7 §AN); every other removal keeps them. On sqlite and, when `EGZOS_TEST_POSTGRES`
-names a database, on postgres, with `test_holds.py`'s files, kept as keep will keep them. A
+names a database, on postgres, with `test_holds.py`'s files, kept by the door. A
 removal killed for real before its COMMIT runs in a child process, which reads what it is given
 on standard input."""
 

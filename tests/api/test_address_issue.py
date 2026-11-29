@@ -235,7 +235,7 @@ def test_an_open_then_a_bearerless_put_to_its_put_url_then_an_item_end_to_end(c,
     assert r.status_code == 200
     item = r.json()["item"]
     assert (item["content"]["sha256"], item["provenance"]["actor"]) == (SHA, token.owner)
-    assert (c.blobs.get(SHA) is not None) == (who == "person")  # an agent's stays staged
+    assert c.blobs.get(SHA) is not None  # an agent's is kept at once too
 
 
 @pytest.mark.parametrize("who", ["person", "agent"])

@@ -148,12 +148,24 @@ ADD_FILE = (
     "limit: send it with egzos_upload_open, or, where that answers `too_big` too, no tool saves "
     "it, so tell your person its size and the limit." + FILE + KEPT + " `mime` defaults to "
     "application/octet-stream and `sha256` may be left out. The file lands unverified. An "
-    "agent's file stays staged until its person promotes it: it holds one of its person's "
-    "{uploads_held_max} uploads (`too_many_uploads` when all are held), and egzos_get carries no "
-    "`download` for it. The answer's `scope` is as egzos_remember's; `\"served\": false` means "
-    "the place serves verified items only, so no one is served the file until its person "
-    f"promotes it. Over HTTP the whole request is at most {REQUEST_MAX_BYTES} bytes."
+    "agent's file {agent_add} The answer's `scope` is as egzos_remember's; `\"served\": false` "
+    "means the place serves verified items only, {served}"
+    f" Over HTTP the whole request is at most {REQUEST_MAX_BYTES} bytes."
 )
+#: rest.md §4.4 item 3: what a file tool says of an agent's file where it is kept at once, read
+#: from the uploads' own gate (`Uploads.keeps`), and where it waits for its person, as before.
+KEPT_FILE = (
+    "is kept at once on this cloud: it holds none of its person's {uploads_held_max} "
+    "uploads{also}, counts toward `agent_kept_max_bytes` until its person promotes or removes "
+    "it, and is served back as any unverified item is."
+)
+WAITS = (
+    "stays staged until its person promotes it: it holds one of its person's {uploads_held_max} "
+    "uploads{also}, and egzos_get carries no `download` for it."
+)
+SERVED = ("so no one is served the file until its person promotes it.",
+          "so the file is kept, waits for its person and is served back once its person promotes "
+          "it.")
 #: rest.md §4.7: how the bytes travel, in the descriptions of the tools that hand out `put_url`.
 SEND = (
     " `put_url` is a credential: it works once, for 900 seconds, at this container only; never "
@@ -188,9 +200,7 @@ UPLOAD_FINISH = (
     "as `POST /v1/items` writes an artifact. `scope`, where given, is the upload's place, named "
     "as for egzos_remember; `key` and `tags` as egzos_remember takes them. After a `PUT` whose "
     "answer did not arrive, call this first: it saves the file where the bytes arrived and the "
-    "upload is still live. The file lands unverified. An agent's file stays staged until its "
-    "person promotes it: it holds one of its person's {uploads_held_max} uploads, and egzos_get "
-    "carries no `download` for it. The answer's `scope` is as egzos_remember's. Any other "
+    "upload is still live. The file lands unverified. An agent's file {agent_finish} Any other "
     "upload, one whose bytes have not arrived and one already saved answer `upload not found`."
 )
 UPLOAD_DISCARD = (
@@ -206,11 +216,19 @@ def smaller(limits: dict[str, Any]) -> tuple[str, int]:
                ("agent_kept_max_bytes", limits["agent_kept_max_bytes"]), key=lambda f: f[1])
 
 
-def described(limits: dict[str, Any]) -> dict[str, str]:
-    """Each file tool's description, naming the limits in force (`serving.in_force`): rendered
-    each time the tool list is served, since a door is built once and its limits can change."""
+def described(limits: dict[str, Any], kept: bool = False) -> dict[str, str]:
+    """Each file tool's description, naming the limits in force (`serving.in_force`) and whether
+    an agent's file is `kept` at once here: rendered each time the tool list is served, since a
+    door is built once and its limits, and the place for deleted bytes, can change."""
     limit, most = smaller(limits)
     v = {**limits, "small": min(FILE_CALL_MAX_BYTES, most), "open_max": most, "open_limit": limit}
+    agent = KEPT_FILE if kept else WAITS
+    also = " (`too_many_uploads` when " + ("other uploads hold all)" if kept else "all are held)")
+    v |= {"agent_add": agent.format(**v, also=also), "served": SERVED[kept]}
+    v["agent_finish"] = agent.format(**v, also="") + (
+        " The answer's `scope` is as egzos_remember's; `\"served\": false` means the place serves "
+        f"verified items only, {SERVED[True]}" if kept else
+        " The answer's `scope` is as egzos_remember's.")
     inline = f"{v['inline_max_bytes']} bytes (`inline_max_bytes`)"
     return {"egzos_get": GET.replace("`inline_max_bytes` (egzos_limits)", inline),
             "egzos_add_file": ADD_FILE.format(**v),
@@ -327,7 +345,7 @@ def build(
         async def list_tools(self):
             """rest.md §4.7: each file tool's description names the limits in force when the
             list is served, read as they stand and appending nothing."""
-            now = described(in_force(container))
+            now = described(in_force(container), container.uploads._place())
             return [t.model_copy(update={"description": now[t.name]}) if t.name in now else t
                     for t in await super().list_tools()]
 
@@ -362,7 +380,7 @@ def build(
                     middleware=[unknown_method], **settings)
     inert_logs()
     nodes, store, resolver = container.nodes, container.store, container.resolver
-    texts = described(in_force(container))  # as registered; `list_tools` renders them afresh
+    texts = described(in_force(container), container.uploads._place())  # `list_tools` renders
 
     def _probe(tok: Token, ref: str | None) -> None:
         """A probe is a read too: one identical entry for "absent" and "not yours", whichever
@@ -765,10 +783,10 @@ def build(
                                   tags: list[str] | None = None) -> str:
         """`POST /v1/items` with `kind: artifact` (§4.4 item 3): the route's shapes before any
         lookup, then its one item write, `Uploads.item`, for the caller's own live upload whose
-        bytes are staged; a `scope` that differs from the upload's is refused there. A person's
-        file is promoted in that write; an agent's stays staged and holds a slot of its person's
-        16. Every refusal is `upload not found` with the route's probe, but a `scope` that names
-        more than one place, which answers as the route does."""
+        bytes are staged; a `scope` that differs from the upload's is refused there. The file
+        is kept in that write where `Uploads.keeps` holds, else an agent's stays staged. Every
+        refusal is `upload not found` with the route's probe, but a `scope` that names more than
+        one place, which answers as the route does."""
         if (not upload or len(upload) > 64 or (scope is not None and not 0 < len(scope) <= REF_MAX)
                 or (key is not None and not 0 < len(key) <= 255) or not all(tags or [])):
             raise ToolError("invalid_request")
@@ -793,10 +811,11 @@ def build(
         if written is None:
             _probe(token, upload)
             return UPLOAD_ABSENT
-        stored = written.content
-        place = nodes.path(nodes.backend.get_node(written.scope))
-        return json_text({"ok": True, "id": written.id, "status": written.status,
-                          "scope": place if token.has("fetch") else scope,
+        stored, at = written.content, nodes.backend.get_node(written.scope)
+        answer: dict[str, Any] = {"ok": True, "id": written.id, "status": written.status}
+        if container.uploads._place() and at is not None and not resolver.serve(written, at):
+            answer["served"] = False  # as egzos_add_file says it, where keep runs (§4.7)
+        return json_text({**answer, "scope": nodes.path(at) if token.has("fetch") else scope,
                           "name": stored["filename"], "size": stored["size"],
                           "sha256": stored["sha256"]})
 

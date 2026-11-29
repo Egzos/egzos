@@ -18,11 +18,13 @@ on the check a fetch applies, and a redemption runs that check again, as things 
 from __future__ import annotations
 
 import calendar
+import contextlib
 import hashlib
 import hmac
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -67,6 +69,9 @@ _UPLOAD_ISO = "%Y-%m-%dT%H:%M:%SZ"
 #: A size as one decimal writes it: no sign, no space, no leading zero, ASCII digits only, so one
 #: descriptor has one signed form.
 _SIZE = re.compile(r"0|[1-9][0-9]*")
+#: What `_staged`'s walks found for the length of one read (`TrustEngine.one_read`): whether the
+#: place is there, the items naming each address, and where each item's walk ended, by rule.
+_READ: ContextVar[dict[str, Any] | None] = ContextVar("trust_read", default=None)
 
 
 def _utc(at: float) -> str:
@@ -130,6 +135,9 @@ class TrustEngine:
         self.named: Callable[[str], Token | None] = lambda token_id: None
         self.shown: Callable[[Token, ContextItem, Node], bool] = lambda token, item, node: False
         self.clock: Callable[[], float] = time.time
+        # rest.md §4.4 item 3: whether an agent's file is kept at once here, the uploads' own
+        # gate (`Uploads.keeps`), wired by the container. Unwired, no upload's record is read.
+        self.kept: Callable[[], bool] = lambda: False
 
     # -- coverage & audience -----------------------------------------------------------------
     def covers(self, token: Token, node: Node) -> bool:
@@ -310,20 +318,80 @@ class TrustEngine:
             return 6
         return None
 
+    @contextlib.contextmanager
+    def one_read(self) -> Iterator[None]:
+        """One read of many items (a list): each walk `_staged` makes is made once in it, and the
+        gate is asked once, however many artifacts it serves and however long their chains."""
+        mark = _READ.set({"kept": None, "naming": {}, "record": {}, "before": {}})
+        try:
+            yield
+        finally:
+            _READ.reset(mark)
+
     def _staged(self, item: ContextItem) -> bool:
-        """Whether an artifact's bytes are still staged (storage.md §4): an agent's, until a person
-        promotes the item; a copy's, which names its source's bytes, until it or its source is
-        promoted. A source no longer read is judged by what the copy carries of it. Never by
-        whether the bytes are stored, which would answer for some other item ([0.3 · 41])."""
-        seen: set[str] = set()
-        while item.provenance.get("approved_by") is None:
+        """Whether an artifact's bytes are still staged (storage.md §4). Where agents' files are
+        kept (`kept`), the first upload record on its chain of sources decides (rest.md §6 item 2):
+        staged where that record says `promoted` false; a person's approval on the way before it,
+        not staged. The chain is read among the items naming its address, tombstoned ones
+        included, so a copy keeps its source's answer after the source is removed. Nothing on the
+        item decides it, and a record that cannot be read reads as none. An item with no record
+        on its chain, and every item where agents' files are not kept, is judged as before
+        (`_unrecorded`). Never by whether the bytes are stored ([0.3 · 41])."""
+        read = _READ.get() or {"kept": None, "naming": {}, "record": {}, "before": {}}
+        if read["kept"] is None:
+            read["kept"] = self.kept()
+        found = self._recorded(item, read) if read["kept"] else None
+        return self._unrecorded(item, read["before"]) if found is None else found
+
+    def _recorded(self, item: ContextItem, read: dict[str, Any]) -> bool | None:
+        """`_staged`'s answer from the records, or None where its chain reaches none. Every item
+        on a walk keeps where the walk ended, so each is walked once in one read."""
+        sha, ends = item.content.get("sha256"), read["record"]
+        path: dict[str, None] = {}
+        found: bool | None = None
+        try:
+            if sha not in read["naming"]:
+                read["naming"][sha] = {i.id: i for i in self.backend.items_naming(sha)}
+            at: ContextItem | None = item
+            while at is not None and at.id not in path:
+                if at.id in ends:
+                    found = ends[at.id]
+                    break
+                path[at.id] = None
+                if at.provenance.get("approved_by") is not None:
+                    found = False
+                    break
+                record = self.backend.upload_of(at.id)
+                if record is not None:
+                    found = record.get("promoted") is not True
+                    break
+                at = read["naming"][sha].get(at.provenance.get("derived_from") or "")
+        except Exception:  # noqa: BLE001 - judged as before, which never serves more
+            return None
+        ends.update(dict.fromkeys(path, found))
+        return found
+
+    def _unrecorded(self, item: ContextItem, ends: dict[str, bool]) -> bool:
+        """An agent's, until a person promotes the item; a copy's, which names its source's bytes,
+        until it or its source is promoted. A source no longer read is judged by what the copy
+        carries of it. Every item on a walk keeps its answer for the rest of one read."""
+        seen: dict[str, None] = {}
+        while True:
+            if item.id in ends:
+                answer = ends[item.id]
+                break
+            seen[item.id] = None
+            if item.provenance.get("approved_by") is not None:
+                answer = False
+                break
             source_id = item.provenance.get("derived_from")
             source = self.backend.get(source_id) if source_id and source_id not in seen else None
             if source is None:
-                return item.provenance.get("principal") != "interactive"
-            seen.add(item.id)
+                answer = item.provenance.get("principal") != "interactive"
+                break
             item = source
-        return False
+        ends.update(dict.fromkeys(seen, answer))
+        return answer
 
     # -- pending -------------------------------------------------------------------------------
     def pending(self) -> dict[str, Any]:

@@ -1,8 +1,8 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """rest.md §4.7 `egzos_add_file`: §4.4's open, bytes and item as one step, under the routes'
-checks and refusals, its shapes and its own limit decided before any lookup. Until item 3's keep
-runs, an agent's file is staged and holds one of its person's 16."""
+checks and refusals, its shapes and its own limit decided before any lookup. An agent's file is
+kept at once (item 3's keep) and holds none of its person's 16."""
 
 from __future__ import annotations
 
@@ -74,14 +74,11 @@ def test_one_call_saves_the_file_unverified_with_the_routes_entries(c, who):
     assert (item.content["mime"], item.key, item.tags) == (
         given.get("mime", "application/octet-stream"), given.get("key"), ["art"])
     entries = _since(c, seq)
-    person = who == "the owner"
-    assert [e["event"] for e in entries] == (["upload.put", "blob.put", "item.add"] if person
-                                             else ["upload.put", "item.add"])
+    assert [e["event"] for e in entries] == ["upload.put", "blob.put", "item.add"]
     assert {e["actor"] for e in entries} == {token.owner}
     (record,) = c.backend.list_uploads()
-    assert record["item"] == item.id and record["promoted"] is person
-    # An agent's file is staged until keep runs: no download, and one of its person's 16.
-    assert (c.blobs.get(sha) == DATA) is person and c.uploads.holds(record) is not person
+    assert record["item"] == item.id and record["promoted"] is True
+    assert c.blobs.get(sha) == DATA and not c.uploads.holds(record)  # kept, holding no slot
 
 
 #: No padding, a line break, a space, a prefix, URL-safe, pad bits set, extra padding, a non-ASCII.
@@ -152,14 +149,11 @@ def test_a_file_saved_where_only_verified_items_are_served_answers_served_false(
     assert "served" not in _call(c, c.agent(), scope="Music", name="f", content_base64=B64)
 
 
-def test_an_agents_file_counts_among_its_persons_sixteen_at_once(c):
+def test_an_agents_kept_files_hold_no_slot_of_its_persons_sixteen(c):
     for i in range(MAX_HELD):
         assert _call(c, c.agent(), scope="Music", name="f",
                      content_base64=base64.b64encode(b"%d" % i).decode())["ok"]
-    seq = _seq(c)
-    assert _call(c, c.agent("scribe"), scope="Music", name="f", content_base64=B64) == {
-        "ok": False, "reason": "too_many_uploads"}
-    assert _since(c, seq) == [] and len(c.backend.list_uploads()) == MAX_HELD
+    assert _call(c, c.agent("scribe"), scope="Music", name="f", content_base64=B64)["ok"]
 
 
 def test_an_agents_staged_files_refuse_its_persons_next_file(c, older_agent_file):
