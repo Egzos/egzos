@@ -26,7 +26,7 @@ from typing import Any
 
 from egzos import __version__
 from egzos._ids import is_ulid
-from egzos._term import json_text
+from egzos._term import REF_MAX, json_text, traced
 from egzos._types import StorageBusy
 from egzos.backends.base import malformed
 from egzos.container import Container
@@ -372,7 +372,7 @@ def build(
             actor=tok.owner,
             principal=tok.principal,
             client=tok.client,
-            ref=ref,
+            ref=traced(ref),
             items=[],
             layers=[],
             withheld=0,
@@ -664,7 +664,7 @@ def build(
         before any lookup; then the container's limit, `remember` and the place as the routes take
         them; then the caps and the write in one block (`Uploads.add_file`)."""
         mime = "application/octet-stream" if mime is None else mime
-        if (not scope or len(scope) > 1024 or (key is not None and not 0 < len(key) <= 255)
+        if (not scope or len(scope) > REF_MAX or (key is not None and not 0 < len(key) <= 255)
                 or not all(tags or [])
                 or not valid_open(name, mime, 0, "0" * 64 if sha256 is None else sha256, limit=0)):
             raise ToolError("invalid_request")
@@ -711,7 +711,7 @@ def build(
         """`POST /v1/uploads` (rest.md §4.7): the shapes before any lookup, a size over a limit
         being `too_big`; where no address can be given, nothing is opened; then the route's open
         and the address from the one issue function, on this door's public origin."""
-        if not scope or len(scope) > 1024 or size < 0 or not valid_open(
+        if not scope or len(scope) > REF_MAX or size < 0 or not valid_open(
                 name, mime, 0, sha256, limit=0):
             raise ToolError("invalid_request")
         token = caller()
@@ -769,7 +769,7 @@ def build(
         file is promoted in that write; an agent's stays staged and holds a slot of its person's
         16. Every refusal is `upload not found` with the route's probe, but a `scope` that names
         more than one place, which answers as the route does."""
-        if (not upload or len(upload) > 64 or (scope is not None and not 0 < len(scope) <= 1024)
+        if (not upload or len(upload) > 64 or (scope is not None and not 0 < len(scope) <= REF_MAX)
                 or (key is not None and not 0 < len(key) <= 255) or not all(tags or [])):
             raise ToolError("invalid_request")
         token = caller()

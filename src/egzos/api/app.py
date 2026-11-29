@@ -48,6 +48,7 @@ from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
 from egzos._ids import is_ulid
+from egzos._term import REF_MAX, traced
 from egzos._types import StorageBusy
 from egzos.api import addresses
 from egzos.api.blobs import PULL_HEADERS, redeem
@@ -247,7 +248,7 @@ async def _object(request: Request, allowed: set[str], required: set[str]) -> di
     return body
 
 
-def _str(value: Any, *, optional: bool = False, limit: int = 1024) -> str | None:
+def _str(value: Any, *, optional: bool = False, limit: int = REF_MAX) -> str | None:
     if value is None and optional:
         return None
     if not isinstance(value, str) or not value or len(value) > limit:
@@ -285,7 +286,7 @@ class Door:
     def probe(self, token: Token, ref: str | None) -> None:
         """§4: a refusal appends a read, identical for every case."""
         self.c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
-                             client=token.client, ref=ref, items=[], layers=[], withheld=0)
+                             client=token.client, ref=traced(ref), items=[], layers=[], withheld=0)
 
     def start(self, token: Token) -> Node | None:
         """Where a scope defaults to: the token's first grant, or the personal root."""

@@ -83,6 +83,26 @@ def inert(text: str) -> str:
     return _UNSAFE.sub(_escape, text)
 
 
+#: The longest scope reference a write takes, a node id or a path tail: at `POST /v1/items` and
+#: `POST /v1/uploads`, and at the tools that mirror them.
+REF_MAX = 1024
+#: What a probe's entry carries in place of a name it does not keep (rest.md §4).
+UNKEPT = "(name not kept)"
+
+
+def traced(ref: object) -> str | None:
+    """The `ref` a probe's `context.fetch` carries for the name a refused call gave: the name as
+    given where it is text of 1 to `REF_MAX` characters holding no tab, no newline and no character
+    `json_text` escapes; else `UNKEPT`. No name stays none. So the entry is bounded, whatever a
+    caller sent."""
+    if ref is None:
+        return None
+    if (isinstance(ref, str) and 0 < len(ref) <= REF_MAX and "\t" not in ref and "\n" not in ref
+            and not _UNSAFE.search(ref)):
+        return ref
+    return UNKEPT
+
+
 def replaced(text: str) -> str:
     """`text` with each surrogate code point replaced by U+FFFD, for a value a page draws as given
     because it is sent back or followed (a form value, a link)."""

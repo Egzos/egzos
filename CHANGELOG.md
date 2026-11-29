@@ -224,6 +224,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A refusal's trace keeps a name only where it is short plain text** (`rest.md` §4; `events.md` §1;
+  #405): the `context.fetch` a refused call appends carries the id or reference it gave, as given,
+  where that is text of 1 to 1024 characters with no tab, no newline and no character the door
+  writes as its escape; any other is written as `(name not kept)`, so the entry stays bounded, at
+  every route, every tool, the address route and a grant's redemption. No answer changes.
 - **A blob lands whole and is served only as its address says** (`storage.md` §3.6, §4; #405): the
   home's blob directory writes each blob under a name of its own, flushes it to disk and renames it
   into place, so no reader meets a part-written file, and a crash of the process, or a power loss
