@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in egzos does not work as described.
+title: "bug: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thank you for the report. If the problem is a security weakness, do not file it here:
+        report it privately at https://github.com/Egzos/egzos/security/advisories/new instead.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: >
+        The egzoscore version. Run `uv tool list`, `pipx list` or `pip show egzoscore`,
+        whichever matches how you installed it, and copy the egzoscore line.
+        If you run from a clone, give the commit from `git rev-parse --short HEAD`.
+      placeholder: "egzoscore 0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: The operating system and its version, and your Python version (`python3 --version`).
+      placeholder: "macOS 15.3, Python 3.12.8"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The commands you ran or the steps you took, in order.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What you saw instead
+      description: The output or error message, copied as text.
+    validations:
+      required: true
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed every token, password and private note from what I pasted.
+          required: true
