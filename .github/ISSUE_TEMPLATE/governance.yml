@@ -1,7 +1,7 @@
-name: Governance
+name: "Maintainers: Governance"
 description: >
-  Propose a change to .github/workflows/** or another governance file.
-  The egzos-forge App has no Workflows permission; the Chief commits these directly.
+  Propose a change to a workflow or another governance file.
+  The maintainer commits these directly.
 title: "governance: "
 labels:
   - governance
@@ -26,8 +26,7 @@ body:
     attributes:
       label: Full patch (unified diff)
       description: >
-        Paste the complete unified diff here. The Chief applies this directly —
-        the egzos-forge App cannot push .github/workflows/**; the Chief commits.
+        Paste the complete unified diff here. The maintainer applies it.
       render: diff
     validations:
       required: true
