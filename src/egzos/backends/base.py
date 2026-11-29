@@ -80,15 +80,17 @@ def place_ready(missing: str | None, said: str | None = None) -> bool:
     return missing is None
 
 
-def naming(docs: Iterable[tuple[str]], path: tuple[str, ...], value: str) -> list[Any]:
-    """The documents among `docs` whose value at `path` is `value`, by id. An indexed lookup reads
-    each document it found again, since its index reads `?` for one it could not read (§2)."""
+def naming(docs: Iterable[tuple[str]], path: tuple[str, ...], value: str | frozenset[str]
+           ) -> list[Any]:
+    """The documents among `docs` whose value at `path` is `value`, or one of them, by id. An
+    indexed lookup reads each document it found again, since its index reads `?` for one it could
+    not read (§2)."""
     found = []
     for (doc,) in docs:
         at = record = json.loads(doc)
         for key in path:
             at = at.get(key) if isinstance(at, dict) else None
-        if at == value:
+        if at == value if isinstance(value, str) else isinstance(at, str) and at in value:
             found.append(record)
     return sorted(found, key=lambda d: d["id"])
 
@@ -170,6 +172,7 @@ class Backend(Protocol):
     ) -> list[ContextItem]: ...
     def tombstone(self, item_id: str) -> bool: ...
     def items_naming(self, sha256: str) -> list[ContextItem]: ...
+    def items_naming_any(self, sha256s: Iterable[str]) -> list[ContextItem]: ...
 
     # audit (append-only; the ledger computes the chain, the backend only appends). A second
     # append after the same `prev_hash` raises ChainConflict, so the chain cannot fork.

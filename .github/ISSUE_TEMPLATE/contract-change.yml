@@ -1,4 +1,4 @@
-name: Contract change
+name: "Maintainers: Contract change"
 description: A proposed change to a contract in spec/contracts/ that cannot wait for the next phase boundary.
 title: "contract: "
 labels:

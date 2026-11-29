@@ -1,8 +1,7 @@
-name: Plan request
-description: Ask a1p-planner to draft or refresh the issue queue for a phase.
+name: "Maintainers: Plan request"
+description: Ask for the issue queue of a phase of work to be drafted or refreshed.
 title: "plan: "
-labels:
-  - plan-request
+labels: []
 body:
   - type: input
     id: phase
@@ -24,6 +23,6 @@ body:
     id: notes
     attributes:
       label: Notes
-      description: Additional context for the planner (decisions made since the last plan, open questions, etc.).
+      description: Additional context (decisions made since the last plan, open questions, etc.).
     validations:
       required: false

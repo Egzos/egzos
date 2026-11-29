@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from egzos._ids import ulid, ulid_ms
-from egzos._types import UploadRecord
+from egzos._types import NotIndexed, UploadRecord
 from egzos.backends.base import Backend
 from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
@@ -93,6 +93,11 @@ class Promoted(Exception):
 class TooManyUploads(Exception):
     """§4.4 item 1: the caller's person already holds `MAX_HELD` uploads, or a `client` caller
     already holds `AGENT_BYTELESS_MAX` with no bytes. A fact about their own."""
+
+
+class TooManyBytes(Exception):
+    """§4.4 item 1's bound: what the uploads the caller opened keep, with this one, would pass
+    `blobs.agent_kept_max_bytes`. A fact about its own."""
 
 
 def person_of(principal: str, actor: str) -> str | None:
@@ -222,10 +227,67 @@ class Uploads:
         return self.opened(token, record) or (
             self.orphan(record) and token.id == person_of(record["principal"], record["actor"]))
 
+    def kept_bytes(self, token: Token) -> int:
+        """§4.4 item 1's bound: the declared sizes of the uploads `token` opened (`opened`, its
+        `Token.id`, which every registration of one agent for one person shares) that still count:
+        open or orphaned, or written and its item, or a live copy of it, an artifact not
+        tombstoned, not quarantined and not promoted by a person. A fixed number of reads: its
+        records by `uploads_principal`, and the items naming their addresses in one read of the
+        place's index, or where that index is not there, one read of every artifact. A person's
+        uploads count toward no agent's bound, and the bound counts none for a person: 0."""
+        if token.principal != "client":
+            return 0
+        records = [r for r in self.backend.list_uploads(principal=token.id)
+                   if self.opened(token, r) and not r["discarded"]]
+        kept = sum(r["size"] for r in records if r["item"] is None
+                   and (r["staged"] or not self.expired(r)))
+        written = {r["item"]: r for r in records if r["item"] is not None}
+        if not written:
+            return kept
+        shas = frozenset(r["sha256"] for r in written.values())
+        try:
+            naming = self.backend.items_naming_any(shas)
+        except NotIndexed:
+            naming = [i for i in self.backend.query(
+                [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
+                include_tombstoned=True) if isinstance(at := i.content.get("sha256"), str)
+                and at in shas]
+        by_id = {i.id: i for i in naming if i.kind == "artifact"}
+        reach: dict[str, str | None] = {}  # an item's id: the written item its walk ends at
+        def end(at: ContextItem | None) -> str | None:
+            # Back along `derived_from` to the item an upload wrote, as `agent_file` walks, a
+            # person's approval on the way ending it: a copy adds nothing of its own. Every item
+            # on a walk remembers where it ended, so each is walked once however long the chain.
+            path: dict[str, None] = {}
+            found = None
+            while at is not None and at.id not in path:
+                if at.id in reach:
+                    found = reach[at.id]
+                    break
+                path[at.id] = None
+                if at.provenance.get("approved_by"):
+                    break
+                if at.id in written:
+                    found = at.id
+                    break
+                at = by_id.get(at.provenance.get("derived_from") or "")
+            reach.update(dict.fromkeys(path, found))
+            return found
+        counted = {e for item in by_id.values() if not item.lifecycle.get("tombstoned")
+                   and item.status != "quarantined" and (e := end(item)) is not None}
+        return kept + sum(written[i]["size"] for i in counted)
+
+    def _bounded(self, token: Token, size: int, most: int | None) -> None:
+        """Under the caller's lock: raises `TooManyBytes` where `size` more would pass `most`."""
+        if most is not None and token.principal == "client" and (  # a person's: upload_max alone
+                self.kept_bytes(token) + size > most):
+            raise TooManyBytes
+
     # -- 1 · open -------------------------------------------------------------------------------
     def open(self, token: Token, *, scope: Node, name: str, mime: str, size: int,
-             sha256: str) -> UploadRecord:
-        """A new upload of the caller's. Appends nothing: no bytes have moved."""
+             sha256: str, kept_max: int | None = None) -> UploadRecord:
+        """A new upload of the caller's. Appends nothing: no bytes have moved. A `client`
+        caller's is refused past its 4, then past `kept_max` (`kept_bytes`)."""
         now = self.clock()
         record: UploadRecord = {
             "id": ulid(),
@@ -252,6 +314,7 @@ class Uploads:
                 own = [r for r in self.backend.list_uploads(principal=token.id) if self.byteless(r)]
                 if len(own) >= AGENT_BYTELESS_MAX:
                     raise TooManyUploads
+                self._bounded(token, size, kept_max)
             elif self._person_full(record):
                 raise TooManyUploads
             self.backend.put_upload(record)
@@ -525,11 +588,11 @@ class Uploads:
 
     # -- open, bytes and item as one step (rest.md §4.7's `egzos_add_file`) ------------------------
     def add_file(self, token: Token, *, scope: Node, name: str, mime: str, data: bytes,
-                 key: str | None, tags: list[str]) -> ContextItem:
+                 key: str | None, tags: list[str], kept_max: int | None = None) -> ContextItem:
         """Open, stage and write the item for bytes that arrived whole, in one block, a person's
         promoted in it: the open's caps and, the bytes being here, a `client`'s person's 16 too. A
         failure leaves no upload, item or entry; what it staged or promoted goes after the block
-        (`release`, `_unpromoted`). Raises `TooManyUploads`, or `StoreError`."""
+        (`release`, `_unpromoted`). Raises `TooManyUploads`, `TooManyBytes`, or `StoreError`."""
         person = token.principal == "interactive"
         sha = BlobStore.digest(data)
         now = self.clock()
@@ -549,6 +612,7 @@ class Uploads:
                 if record["client"] and len([r for r in self.backend.list_uploads(
                         principal=token.id) if self.byteless(r)]) >= AGENT_BYTELESS_MAX:
                     raise TooManyUploads  # as the route's open counts it
+                self._bounded(token, len(data), kept_max)
                 if self._person_full(record):
                     raise TooManyUploads  # the bytes are here, so the 16 count at once
                 self.backend.put_upload(record)

@@ -321,10 +321,11 @@ must say so explicitly, because scope-free `admin` makes every floor in this sec
 freeze introduced **one object** rather than six ad-hoc settings, defined here. The sixth,
 `blobs.staging_retention_days`, **runs** with the upload (`rest.md` §4.4): `GET /v1/pending` reads
 it. Contract v1.1 adds the provider's five, the container's public origin and the confirm's one
-(`identity.md` §2) and the upload's `blobs.upload_max_bytes` (`rest.md` §4.4), and those **run**:
+(`identity.md` §2) and the upload's `blobs.upload_max_bytes` and `blobs.agent_kept_max_bytes`
+(`rest.md` §4.4), and those **run**:
 `egzos config set` and `egzos link` set them, `config.set` records each change, and the identity,
-door, confirm and upload code reads them on every request. That is **fourteen keys**; the table
-below has fourteen rows. (The counts are
+door, confirm and upload code reads them on every request. That is **fifteen keys**; the table
+below has fifteen rows. (The counts are
 spelled out because a sentence here once outlived its table.) Only a key some code reads is
 settable: a key set but never read would tell the owner something false.
 
@@ -344,6 +345,7 @@ settable: a key set but never read would tell the owner something false.
 | `identity.origin` | absent | container | **yes** — the origin clients reach the container at; absent, the origin `serve` binds (`identity.md` §2, §7) |
 | `confirm.allow_button` | `true` | container | **yes** — whether the confirm accepts the button; `false` requires Face ID / Touch ID (`identity.md` §5) |
 | `blobs.upload_max_bytes` | `104857600` (100 MiB) | container | **yes** — the largest artifact one upload may carry (`rest.md` §4.4) |
+| `blobs.agent_kept_max_bytes` | `1073741824` (1 GiB) | container | **yes** — the bytes the uploads one agent opened may keep (`rest.md` §4.4's bound) |
 
 A deployment that omits the object gets the defaults, and the defaults are exactly what the skeleton
 runs as constants — so `between` + floor `project` + 64 KiB is both the shipped default and the
