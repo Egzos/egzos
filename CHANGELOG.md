@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, of at most its declared size, which an object store sends a part at a time and which is
   whole at its name only once closed; a copy not kept is closed, then deleted. Nothing calls the
   writer yet; no answer or entry changes.
+- **A transfer's body can be hashed and written a piece at a time** (`rest.md` §4.4 item 2a;
+  #283): `Uploads.receiving` takes a body in pieces under the transfer's own name, refusing the
+  piece that would pass the declared size with nothing of it written, and keeps the copy only
+  where length and sha256 match; the locked step answers from it exactly as from the same bytes
+  whole, and every other end deletes what was written. Nothing calls it yet; no answer or entry
+  changes.
 
 ### Changed
 

@@ -23,6 +23,7 @@ import contextlib
 import logging
 import math
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -33,7 +34,7 @@ from egzos.backends.base import Backend
 from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
-from egzos.store.blobs import BlobStore, put_url
+from egzos.store.blobs import _HASH, BlobStore, _Copy, put_url
 from egzos.store.deleted import deletable, move, settle
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
@@ -104,6 +105,81 @@ class TooManyUploads(Exception):
 class TooManyBytes(Exception):
     """§4.4 item 1's bound: what the uploads the caller opened keep, with this one, would pass
     `blobs.agent_kept_max_bytes`. A fact about its own."""
+
+
+class Receiving:
+    """A transfer's body hashed, counted and written a piece at a time under its own name
+    (`Uploads.receiving`), before the write lock, answering as `Uploads.stage` does for the same
+    bytes whole. `take` adds a piece, or answers False, writing none of it, where the piece would
+    take the body past the record's `size`; after that, every piece is refused. A record already
+    staged is hashed and counted, never written. `done` keeps the copy, an empty one for 0 bytes,
+    only where the body is the record's length and sha256, and answers `Staged` with its name;
+    at every other end it deletes what was written and answers with no name and the length that
+    arrived. `drop` deletes what was written, kept or not, and refuses every later piece; a
+    `drop` again, after `done`, or before any piece is safe. It reads and writes no record and
+    takes no write lock. Each of the three holds the object's own lock throughout, so calls from
+    several threads run one after another and a `drop` waits for the write in flight; the order
+    of pieces is the callers'. One `Receiving` per name: two would share one copy."""
+
+    def __init__(self, blobs: BlobStore, record: UploadRecord, name: str):
+        self._blobs, self._name = blobs, name
+        self._size, self._sha, self._write = record["size"], record["sha256"], not record["staged"]
+        self._hash, self._count, self._arrived = _HASH(), 0, 0
+        self._copy: _Copy | None = None
+        self._over = self._ended = self._kept = False
+        self._lock = threading.RLock()
+
+    def take(self, piece: bytes | bytearray) -> bool:
+        with self._lock:
+            if self._ended:
+                return False
+            if self._over or self._count + len(piece) > self._size:
+                self._over, self._arrived = True, self._arrived + len(piece)
+                return False
+            if piece and self._write:
+                try:
+                    if self._copy is None:
+                        self._copy = self._blobs._receive(self._name, self._size)
+                    self._copy.write(bytes(piece))  # an object store's writer takes bytes alone
+                except BaseException:
+                    self.drop()
+                    raise
+            self._hash.update(piece)
+            self._count += len(piece)
+            self._arrived += len(piece)
+            return True
+
+    def done(self) -> Staged:
+        with self._lock:
+            digest = self._hash.hexdigest()
+            if self._kept:
+                return Staged(self._name, digest, self._count)
+            if not self._ended and self._write and not self._over and (
+                    self._count, digest) == (self._size, self._sha):
+                self._ended = True
+                try:
+                    if self._copy is None:  # 0 bytes: `settle` moves a copy that is there
+                        self._copy = self._blobs._receive(self._name, self._size)
+                    self._copy.close()
+                except BaseException:
+                    self.drop()
+                    raise
+                self._kept = True
+                return Staged(self._name, digest, self._count)
+            self.drop()
+            return Staged(None, digest, self._arrived)
+
+    def drop(self) -> None:
+        with self._lock:
+            self._ended, self._kept = True, False
+            copy, self._copy = self._copy, None
+            if copy is None:
+                return
+            try:
+                copy.drop()
+            except Exception as e:
+                log.warning("a transfer's own copy was not deleted (%s); the next open's sweep"
+                            " does", type(e).__name__)
 
 
 def person_of(principal: str, actor: str) -> str | None:
@@ -560,6 +636,11 @@ class Uploads:
             self.abandon(staged)
             raise
         return staged
+
+    def receiving(self, record: UploadRecord, name: str) -> Receiving:
+        """`stage`'s way for a body that arrives a piece at a time (`Receiving`), under transfer
+        `name`'s own name. Opens nothing until a piece is written."""
+        return Receiving(self.blobs, record, name)
 
     def commit_bytes(self, token: Token, upload_id: str, staged: Staged | None,
                      name: str | None = None, address: bool = False) -> str | None:
