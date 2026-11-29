@@ -237,8 +237,13 @@ async def _staged(uploads: Uploads, data: bytearray, taken: Admission,
         raise
 
 
-async def _object(request: Request, allowed: set[str], required: set[str]) -> dict[str, Any]:
+async def _object(request: Request, allowed: set[str], required: set[str], *,
+                  optional: bool = False) -> dict[str, Any]:
+    """The request's JSON object, its body read under the door's one bound. Where the route may
+    go without one (`optional`), no body at all is `{}`."""
     raw = await _bounded(request, BODY_MAX_BYTES)
+    if optional and not raw:
+        return {}
     try:
         body = json.loads(raw)
     except ValueError as e:
@@ -892,9 +897,7 @@ def create_app(
         return await move_or_copy(request, item_id, "copy")
 
     async def optional_body(request: Request) -> dict[str, Any]:
-        if not await request.body():
-            return {}
-        return await _object(request, {"confirm"}, set())
+        return await _object(request, {"confirm"}, set(), optional=True)
 
     async def decide(request: Request, proposal_id: str, act: str) -> Response:
         token: Token = request.state.token
@@ -1720,9 +1723,7 @@ def create_app(
         return _json(200, out)
 
     async def optional_body_of(request: Request, allowed: set[str]) -> dict[str, Any]:
-        if not await request.body():
-            return {}
-        return await _object(request, allowed, set())
+        return await _object(request, allowed, set(), optional=True)
 
     @app.delete("/v1/credentials/{credential_id}")
     async def remove(request: Request, credential_id: str):

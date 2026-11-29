@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sources. `egzos_upload_finish` answers `"served": false` as `egzos_add_file` does, and both say
   whether keep runs here. On sqlite, and on Postgres once the owner's schema step has run; until
   then an agent's file is staged as before. Files written before keep stay staged.
+- **A body a route may go without is read under the door's one bound** (`rest.md` §3; #405): at
+  most 256 KiB, as every other JSON body at the REST door; one declared longer answers
+  `invalid_request` before a byte is read.
 
 ## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
 
