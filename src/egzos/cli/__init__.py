@@ -467,8 +467,10 @@ def rm(item: str = typer.Argument(..., help="Item id or %n")):
     token = _admin(c, "tombstoning an item")
     from egzos.store.uploads import Promoted
 
+    item_id = _item_ref(c, item).id
+    checked = c.uploads.checked(c.uploads.aside(token, item_id))  # read before the lock (§4)
     try:  # the store decides under its lock, so an item promoted since `_item_ref` read it stays
-        gone = c.uploads.tombstone(token, _item_ref(c, item).id, unpromoted_only=True)
+        gone = c.uploads.tombstone(token, item_id, unpromoted_only=True, checked=checked)
     except Promoted:
         _fail("a promoted item is tombstoned at the door, where the confirm asks you")
     if gone is None:

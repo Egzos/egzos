@@ -19,6 +19,7 @@ import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, urlencode
 
 from egzos._ids import ulid
@@ -116,6 +117,28 @@ class BlobStore:
         if not _is_digest(sha):
             return False
         return (self.root / "sha256" / sha).exists()
+
+    def _intact(self, sha: str) -> tuple[int, ...] | None:
+        """What `get` answers about the promoted bytes at `sha`, there and hashing to it, read in
+        pieces and kept by no one, as the file's `_mark` taken on the handle it read and unchanged
+        through the read: for a removal's check before its block (storage.md §4) alone, never a
+        reader's. None where they are not, or on any failure."""
+        if not _is_digest(sha):
+            return None  # never a path built from a value that is not a digest
+        try:
+            with open(self.root / "sha256" / sha, "rb") as f:
+                seen = _marked(os.fstat(f.fileno()))
+                return seen if _hashed(f) == sha and _marked(os.fstat(f.fileno())) == seen else None
+        except Exception:
+            return None
+
+    def _mark(self, sha: str) -> tuple[int, ...] | None:
+        """The file at `sha256/<sha>` as `_intact` marks it, so a removal's block sees that the
+        bytes it checked before are the ones it copies; None where there is none."""
+        try:
+            return _marked(os.stat(self.root / "sha256" / sha)) if _is_digest(sha) else None
+        except OSError:
+            return None
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]): an orphan's discard or a staged
@@ -236,6 +259,22 @@ def put_url(origin: str, address: UploadAddress) -> str:
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+#: How much of a file `_hashed` holds at once.
+PIECE = 1 << 20
+
+
+def _marked(st: os.stat_result) -> tuple[int, ...]:
+    """A file as it stands: which one it is, its size, when its bytes last changed and when the
+    file last changed, which no one can set back."""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _hashed(f: BinaryIO) -> str:
+    """The sha256 of what `f` reads, a `PIECE` at a time."""
+    h = hashlib.sha256()
+    while piece := f.read(PIECE):
+        h.update(piece)
+    return h.hexdigest()
 
 
 def _sync(path: Path) -> None:
