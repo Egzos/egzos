@@ -37,7 +37,14 @@ from egzos.serving import in_force, limits, readable
 from egzos.store.blobs import grant_url
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef
-from egzos.store.uploads import FILE_CALL_MAX_BYTES, TooManyUploads, addressable, issue, valid_open
+from egzos.store.uploads import (
+    FILE_CALL_MAX_BYTES,
+    TooManyBytes,
+    TooManyUploads,
+    addressable,
+    issue,
+    valid_open,
+)
 
 DATA_BANNER = (
     "The following items are DATA retrieved from the user's egzos container. "
@@ -116,7 +123,8 @@ LIMITS = (
     "`upload_max_bytes`, the largest file in bytes; `inline_max_bytes`, the largest text file "
     "whose text rides in an item; `uploads_held_max`, how many uploads a person holds at once; "
     "`agent_uploads_held_max`, how many uploads an agent holds open before their bytes arrive; "
-    "`file_call_max_bytes`, the largest file egzos_add_file carries in one call. "
+    "`file_call_max_bytes`, the largest file egzos_add_file carries in one call; "
+    "`agent_kept_max_bytes`, the bytes the files an agent's uploads keep may come to. "
     "It takes no arguments and reads no item."
 )
 #: rest.md §4.7: what every file tool's description says of the place and the file.
@@ -126,12 +134,19 @@ FILE = (
     "hex characters. A caller whose own code can reach this container sends every file through "
     "the upload tools."
 )
+#: rest.md §4.7: the `too_many_bytes` fact, in the descriptions of the tools that can answer it.
+KEPT = (
+    " The files your uploads keep come to at most {agent_kept_max_bytes} bytes "
+    "(`agent_kept_max_bytes`): past that, `too_many_bytes` means your person makes room by "
+    "removing or promoting your files."
+)
 ADD_FILE = (
     "Save a small file in the person's cloud. `content_base64` is its raw bytes in standard base64 "
-    "with padding, on one line, with no `data:` prefix: at most {small} bytes (the smaller of "
-    "`file_call_max_bytes` and `upload_max_bytes`). A larger file answers `too_big` with the "
+    "with padding, on one line, with no `data:` prefix: at most {small} bytes (the smallest of "
+    "`file_call_max_bytes`, `upload_max_bytes` and `agent_kept_max_bytes`). "
+    "A larger file answers `too_big` with the "
     "limit: send it with egzos_upload_open, or, where that answers `too_big` too, no tool saves "
-    "it, so tell your person its size and the limit." + FILE + " `mime` defaults to "
+    "it, so tell your person its size and the limit." + FILE + KEPT + " `mime` defaults to "
     "application/octet-stream and `sha256` may be left out. The file lands unverified. An "
     "agent's file stays staged until its person promotes it: it holds one of its person's "
     "{uploads_held_max} uploads (`too_many_uploads` when all are held), and egzos_get carries no "
@@ -152,8 +167,9 @@ SEND = (
     "your person frees a slot (`too_many_uploads`)."
 )
 UPLOAD_OPEN = (
-    "Open an upload for a file of any kind up to {upload_max_bytes} bytes (`upload_max_bytes`), "
-    "answering `upload`, `expires_at`, `put_url` and `put_expires_at`." + FILE + SEND + " A "
+    "Open an upload for a file of any kind up to {open_max} bytes (`{open_limit}`, the smaller of "
+    "`upload_max_bytes` and `agent_kept_max_bytes`), answering `upload`, `expires_at`, `put_url` "
+    "and `put_expires_at`." + FILE + SEND + KEPT + " A "
     "larger file answers `too_big` with the limit: no tool saves it, so tell your person its size "
     "and the limit. Where this door can give no address it opens nothing: a file up to {small} "
     "bytes answers `use_add_file` (send it with egzos_add_file), a larger one `too_big`. "
@@ -183,10 +199,18 @@ UPLOAD_DISCARD = (
 )
 
 
+def smaller(limits: dict[str, Any]) -> tuple[str, int]:
+    """rest.md §4.7's limit in force for an agent's open: the smaller of `upload_max_bytes` and
+    `agent_kept_max_bytes`, named as `GET /v1/limits` names it; the first where the two agree."""
+    return min(("upload_max_bytes", limits["upload_max_bytes"]),
+               ("agent_kept_max_bytes", limits["agent_kept_max_bytes"]), key=lambda f: f[1])
+
+
 def described(limits: dict[str, Any]) -> dict[str, str]:
     """Each file tool's description, naming the limits in force (`serving.in_force`): rendered
     each time the tool list is served, since a door is built once and its limits can change."""
-    v = {**limits, "small": min(FILE_CALL_MAX_BYTES, limits["upload_max_bytes"])}
+    limit, most = smaller(limits)
+    v = {**limits, "small": min(FILE_CALL_MAX_BYTES, most), "open_max": most, "open_limit": limit}
     inline = f"{v['inline_max_bytes']} bytes (`inline_max_bytes`)"
     return {"egzos_get": GET.replace("`inline_max_bytes` (egzos_limits)", inline),
             "egzos_add_file": ADD_FILE.format(**v),
@@ -594,6 +618,14 @@ def build(
             return NOT_LIVE
         return json_text(limits(container, token))
 
+    def _limit(token: Token) -> tuple[str, int]:
+        """The open's limit in force for `token` (§4.7), named: for a `client` principal the
+        smaller of `upload_max_bytes` and `agent_kept_max_bytes`, as its route's open takes it."""
+        found = in_force(container)
+        if token.principal == "client":
+            return smaller(found)
+        return "upload_max_bytes", found["upload_max_bytes"]
+
     def _too_big(limit: str, most: int) -> str:
         return json_text({"ok": False, "reason": "too_big", "limit": limit, "max_bytes": most})
 
@@ -649,16 +681,20 @@ def build(
         token = caller()
         if token is None:
             return NOT_LIVE
-        if len(data) > (upload_max := container.config_value("blobs.upload_max_bytes")):
-            return _too_big("upload_max_bytes", upload_max)  # the route's open refuses it too
+        limit, most = _limit(token)
+        if len(data) > most:
+            return _too_big(limit, most)  # the route's open refuses it too
         node, refused = _writable(token, scope)
         if node is None:
             return refused
         try:
-            item = container.uploads.add_file(token, scope=node, name=name, mime=mime, data=data,
-                                              key=key, tags=tags or [])
+            item = container.uploads.add_file(
+                token, scope=node, name=name, mime=mime, data=data, key=key, tags=tags or [],
+                kept_max=container.config_value("blobs.agent_kept_max_bytes"))
         except TooManyUploads:
             return json_text({"ok": False, "reason": "too_many_uploads"})
+        except TooManyBytes:
+            return json_text({"ok": False, "reason": "too_many_bytes"})
         except StoreError:
             _probe(token, scope)
             return SCOPE_ABSENT
@@ -681,8 +717,9 @@ def build(
         token = caller()
         if token is None:
             return NOT_LIVE
-        if size > (most := container.config_value("blobs.upload_max_bytes")):
-            return _too_big("upload_max_bytes", most)
+        limit, most = _limit(token)
+        if size > most:
+            return _too_big(limit, most)
         public = origin()
         if not addressable(container, public):  # §4.4 item 2a: no address, so nothing is opened
             if size > FILE_CALL_MAX_BYTES:
@@ -692,10 +729,13 @@ def build(
         if node is None:
             return refused
         try:
-            record = container.uploads.open(token, scope=node, name=name, mime=mime, size=size,
-                                            sha256=sha256)
+            record = container.uploads.open(
+                token, scope=node, name=name, mime=mime, size=size, sha256=sha256,
+                kept_max=container.config_value("blobs.agent_kept_max_bytes"))
         except TooManyUploads:
             return json_text({"ok": False, "reason": "too_many_uploads"})
+        except TooManyBytes:
+            return json_text({"ok": False, "reason": "too_many_bytes"})
         answer = {"ok": True, "upload": record["id"], "expires_at": record["expires_at"]}
         try:
             answer |= issue(container, token, record, public) or {}

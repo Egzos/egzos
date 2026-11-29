@@ -27,7 +27,8 @@ def _upload(uid, item):
 
 
 def test_each_backend_answers_the_lookups_and_the_check_as_the_protocols_declare(backend_class):
-    for protocol, name in [(ItemStore, "items_naming"), (DeletedState, "deleted_ready")]:
+    for protocol, name in [(ItemStore, "items_naming"), (ItemStore, "items_naming_any"),
+                           (DeletedState, "deleted_ready")]:
         assert (inspect.signature(getattr(backend_class, name))
                 == inspect.signature(getattr(protocol, name))), name
 
@@ -50,7 +51,9 @@ def test_every_item_naming_an_address_is_found_tombstoned_ones_included_and_no_o
 def test_an_item_is_found_whatever_else_its_document_holds(backend, odd):
     backend.put(_item("i1", odd=odd))
     backend.put(_item("i2", "b" * 64, odd=odd))
+    backend.put(_item("i3", "c" * 64))
     assert [i.id for i in backend.items_naming(SHA)] == ["i1"]
+    assert [i.id for i in backend.items_naming_any([SHA, "b" * 64, "d" * 64])] == ["i1", "i2"]
 
 
 @pytest.mark.parametrize("sha", ["\\u0000" + SHA, "x" * 300, "é" + SHA])

@@ -84,6 +84,7 @@ def test_only_the_keys_this_version_reads_are_settable(box):
             'https://box.example",error="x', "https://evil.example\\.box.example",
             "https://b\u00f3x.example", "https://box\uff03example", "https://[0:0:0:0:0:0:0:1]",
             "https://[1:2]")),
+        *(("blobs.agent_kept_max_bytes", v) for v in (0, -1, (1 << 40) + 1, "1e3", True, "0")),
     ],
 )
 def test_values_a_container_will_not_hold(key, value):

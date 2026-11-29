@@ -11,6 +11,7 @@ names a database, with `test_address_refusals.py`'s container."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -294,9 +295,9 @@ def test_the_descriptions_name_the_limits_in_force_when_the_list_is_served(c):
             return first, await listed(client), seq
 
     first, then, seq = asyncio.run(twice())
-    assert "up to 104857600 bytes (`upload_max_bytes`)" in first["egzos_upload_open"]
+    assert "up to 104857600 bytes (`upload_max_bytes`, the smaller" in first["egzos_upload_open"]
     assert f"at most {FILE_CALL_MAX_BYTES} bytes" in first["egzos_add_file"]
-    assert "up to 70000 bytes (`upload_max_bytes`)" in then["egzos_upload_open"]
+    assert "up to 70000 bytes (`upload_max_bytes`, the smaller" in then["egzos_upload_open"]
     assert ("Where this door can give no address it opens nothing: a file up to 70000 bytes "
             "answers `use_add_file`") in then["egzos_upload_open"]
     assert "at most 70000 bytes" in then["egzos_add_file"]
@@ -602,3 +603,69 @@ def test_a_finish_where_the_callers_terms_no_longer_reach_writes_and_spends_noth
     assert c.backend.get_upload(opened["upload"])["item"] is None
     c.backend.put_agent_registration(registration)  # its terms back: the upload was not spent
     assert _call(c, one, "egzos_upload_finish", True, upload=opened["upload"])["ok"]
+
+
+# -- the bound on an agent's kept bytes (rest.md §4.4 item 1) --------------------------------------
+def _route_open(c, token, size):
+    return c.door.post("/v1/uploads", json={"scope": c.nodes.user_root().id, **SHAPE, "size": size},
+                       headers={"Authorization": f"Bearer {token.secret}"})
+
+
+def test_an_agents_open_past_its_bound_is_429_and_one_whose_size_alone_passes_it_is_400(c):
+    c.set_config("blobs.agent_kept_max_bytes", 1 << 20, token=c.owner)
+    assert _route_open(c, c.bot, (1 << 20) + 1).status_code == 400
+    assert _route_open(c, c.owner, 2 << 20).status_code == 200  # a person's counts toward none
+    assert _route_open(c, c.bot, 600 << 10).status_code == 200
+    before = len(_log(c))
+    r = _route_open(c, c.bot, 600 << 10)
+    assert (r.status_code, r.json()) == (429, {"error": "too_many_bytes"})
+    assert len(c.backend.list_uploads(principal=c.bot.id)) == 1 and len(_log(c)) == before
+
+
+def test_the_open_names_the_smaller_limit_and_the_file_tools_answer_too_many_bytes(c, http):
+    c.set_config("blobs.agent_kept_max_bytes", 1000, token=c.owner)
+    assert _open(c, c.bot, http, size=1001) == {
+        "ok": False, "reason": "too_big", "limit": "agent_kept_max_bytes", "max_bytes": 1000}
+    c.set_config("blobs.upload_max_bytes", 999, token=c.owner)
+    assert _open(c, c.bot, http, size=1000) == {
+        "ok": False, "reason": "too_big", "limit": "upload_max_bytes", "max_bytes": 999}
+    c.set_config("blobs.upload_max_bytes", 1 << 20, token=c.owner)
+    assert _open(c, c.bot, http, size=600)["ok"] is True
+    before = len(_log(c))
+    assert _open(c, c.bot, http, size=600) == {"ok": False, "reason": "too_many_bytes"}
+    assert _call(c, c.bot, "egzos_add_file", http, scope=c.nodes.user_root().id, name="a.bin",
+                 content_base64=base64.b64encode(b"x" * 500).decode()) == {
+        "ok": False, "reason": "too_many_bytes"}
+    assert len(_log(c)) == before and len(c.backend.list_uploads()) == 1
+    c.set_config("blobs.agent_kept_max_bytes", 400, token=c.owner)
+    assert _call(c, c.bot, "egzos_add_file", http, scope=c.nodes.user_root().id, name="a.bin",
+                 content_base64=base64.b64encode(b"x" * 401).decode()) == {
+        "ok": False, "reason": "too_big", "limit": "agent_kept_max_bytes", "max_bytes": 400}
+    c.set_config("blobs.agent_kept_max_bytes", 1000, token=c.owner)
+    listed, _ = _session(c, c.bot, [])
+    assert "up to 1000 bytes (`agent_kept_max_bytes`, the smaller" in listed["egzos_upload_open"]
+    for tool in ("egzos_upload_open", "egzos_add_file"):
+        assert ("The files your uploads keep come to at most 1000 bytes (`agent_kept_max_bytes`): "
+                "past that, `too_many_bytes` means your person makes room by removing or "
+                "promoting your files") in listed[tool]
+
+
+def test_where_the_two_limits_agree_too_big_names_upload_max_bytes(c, http):
+    c.set_config("blobs.agent_kept_max_bytes", 1000, token=c.owner)
+    c.set_config("blobs.upload_max_bytes", 1000, token=c.owner)
+    assert _open(c, c.bot, http, size=1001) == {
+        "ok": False, "reason": "too_big", "limit": "upload_max_bytes", "max_bytes": 1000}
+
+
+def test_a_persons_open_at_the_tools_is_bounded_by_upload_max_bytes_alone(c):
+    c.set_config("identity.origin", OWN, token=c.owner)  # a stdio door started as the owner
+    c.set_config("blobs.agent_kept_max_bytes", 1000, token=c.owner)
+    assert _open(c, c.owner, size=1001)["ok"] is True
+    assert _call(c, c.owner, "egzos_add_file", scope=c.nodes.user_root().id, name="a.bin",
+                 content_base64=base64.b64encode(b"x" * 1001).decode())["ok"] is True
+
+
+def test_egzos_add_file_names_agent_kept_max_bytes_where_it_is_the_smallest(c):
+    c.set_config("blobs.agent_kept_max_bytes", 1000, token=c.owner)
+    listed, _ = _session(c, c.bot, [])
+    assert "with no `data:` prefix: at most 1000 bytes (the smallest of" in listed["egzos_add_file"]

@@ -35,7 +35,7 @@ SKELETON_BACKEND = frozenset(
 
 ITEM_STORE = frozenset({"put", "get", "query", "tombstone"})
 #: storage.md §4: the lookup of every item naming an address enters `ItemStore` with its code.
-ITEM_STORE_PLACE = frozenset({"items_naming"})
+ITEM_STORE_PLACE = frozenset({"items_naming", "items_naming_any"})
 
 CONTAINER_STATE = frozenset(
     {

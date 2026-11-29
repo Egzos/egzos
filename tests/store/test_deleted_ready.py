@@ -77,6 +77,10 @@ def test_each_lookup_on_sqlite_reads_its_index_and_never_scans_its_table(tmp_pat
     backend = SqliteBackend(tmp_path / "container.db")
     _fill(backend)
     backend.db.execute("ANALYZE")
+    plan = " | ".join(r[-1] for r in backend.db.execute(
+        f"EXPLAIN QUERY PLAN {sqlite.ITEMS_NAMING_ANY}", [f'["{SHA}", "?"]']))
+    assert "USING INDEX items_sha256" in plan and "SCAN items" not in plan, plan
+    assert [i.id for i in backend.items_naming_any([SHA, "f" * 64])] == ["j1"]
     for query, value, table, index in [(sqlite.ITEMS_NAMING, SHA, "items", "items_sha256"),
                                        (sqlite.UPLOAD_OF, "j1", "uploads", "uploads_item")]:
         plan = " | ".join(r[-1] for r in backend.db.execute(f"EXPLAIN QUERY PLAN {query}", [value]))
@@ -129,7 +133,8 @@ def test_sqlite_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_not
 def _every_read(backend):
     record = {"sha256": SHA, "purge_after": "2026-12-05T00:00:00Z", "settled": False,
               "purged": False, **REST}
-    return [lambda: backend.items_naming(SHA), lambda: backend.upload_of("j1"),
+    return [lambda: backend.items_naming(SHA), lambda: backend.items_naming_any([SHA]),
+            lambda: backend.upload_of("j1"),
             lambda: backend.get_deleted(SHA), lambda: backend.put_deleted(record),
             lambda: backend.deleted_due("2026-12-05T00:00:00Z"), backend.deleted_unsettled,
             lambda: backend.copy_entry("j1")]
@@ -159,6 +164,9 @@ def test_each_lookup_on_postgres_reads_its_index_and_never_scans_its_table(where
         plan = " | ".join(r[0] for r in backend.db.execute("EXPLAIN " + query, (value,)))
         assert f"Index Scan using {index}" in plan or f"Bitmap Index Scan on {index}" in plan, plan
         assert "Seq Scan" not in plan, plan
+    plan = " | ".join(r[0] for r in backend.db.execute(
+        "EXPLAIN " + backend._reads["ITEMS_NAMING_ANY"], ([SHA, "?"],)))
+    assert "items_sha256" in plan and "Seq Scan" not in plan, plan
     for name, value, _, index in PLACE_READS:  # a copy's first entry in its index's order
         plan = " | ".join(r[0] for r in backend.db.execute(
             "EXPLAIN " + backend._reads[name], [value] if value else []))

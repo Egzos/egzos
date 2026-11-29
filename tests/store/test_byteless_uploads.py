@@ -22,7 +22,7 @@ from egzos.ledger import Ledger
 from egzos.model import Node, Token
 from egzos.store.items import Store
 from egzos.store.nodes import NodeService
-from egzos.store.uploads import AGENT_BYTELESS_MAX, MAX_HELD, TooManyUploads, Uploads
+from egzos.store.uploads import AGENT_BYTELESS_MAX, MAX_HELD, TooManyBytes, TooManyUploads, Uploads
 
 DATA = b"agent bytes"
 SHAPE = {"name": "n", "mime": "a/b", "size": len(DATA), "sha256": hashlib.sha256(DATA).hexdigest()}
@@ -110,3 +110,25 @@ def test_an_agents_bytes_refused_at_the_sixteen_leave_its_upload_byteless(make_b
     record = uploads.backend.get_upload(waiting)
     assert record["staged"] is False and uploads.byteless(record)
     assert uploads.backend.spend_upload(waiting, "bytes") is True  # the bytes step was not spent
+
+
+@pytest.mark.parametrize("acts", [("open", "open"), ("open", "add_file"), ("add_file", "add_file")])
+def test_two_concurrent_agent_files_never_both_pass_its_kept_bytes_bound(make_backend, blobs, acts):
+    def one(act: str) -> Callable[[Uploads], bool]:
+        def run(uploads: Uploads) -> bool:
+            try:
+                if act == "open":
+                    uploads.open(AGENT, scope=PLACE, name="n", mime="a/b", size=600,
+                                 sha256="0" * 64, kept_max=1000)
+                else:
+                    uploads.add_file(AGENT, scope=PLACE, name="n", mime="a/b", data=b"x" * 600,
+                                     key=None, tags=[], kept_max=1000)
+            except TooManyBytes:
+                return False
+            return True
+        return run
+
+    first = _uploads(make_backend, blobs)
+    first.backend.put_node(PLACE)
+    assert _race(make_backend, blobs, [one(a) for a in acts], "kept_bytes") == [False, True]
+    assert first.kept_bytes(AGENT) == 600
