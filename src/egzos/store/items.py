@@ -59,6 +59,9 @@ class Store:
         self.covers: Callable[[Token, Node], bool] | None = None
         # the serving predicate search uses (`find.shown`), wired by the container likewise
         self.shown: Callable[[Token, ContextItem, Node], bool] | None = None
+        # whether an artifact's bytes are staged by its upload's record (rest.md §6 item 2), asked
+        # where agents' files are kept; wired by the container. Unwired, nothing is refused by it.
+        self.staged: Callable[[ContextItem], bool] = lambda item: False
 
     # -- add ------------------------------------------------------------------------------
     def add(
@@ -109,8 +112,8 @@ class Store:
                 content["inline"] = data.decode("utf-8", errors="replace")
             title_body = content.get("inline")
         elif upload is not None:
-            # rest.md §4.4 item 3: the bytes are staged already. A person's are promoted now; an
-            # agent's stay staged, unaddressable, until a person promotes the item (§4).
+            # rest.md §4.4 item 3: the bytes are staged already, and promoted now where the write
+            # keeps them (`Uploads.keeps`); else unaddressable until a person promotes the item.
             sha = upload["sha256"]
             content.update(sha256=sha, mime=upload["mime"], size=upload["size"],
                            filename=upload["name"])
@@ -208,7 +211,8 @@ class Store:
         """Artifact download IS fetch (v0.3 §5): the same capability, coverage AND serving check
         as a fetch, one silent None when any fails; the pull is its own audit event. Serving here
         is search's own predicate, so bytes never leave by a path the item itself would not: a
-        quarantined or tombstoned item never, an unpromoted rule only to the curator (#135)."""
+        quarantined or tombstoned item never, an artifact its upload's record holds staged never
+        (`staged`), an unpromoted rule only to the curator (#135)."""
         if not token.has("fetch"):
             return None
         node = self.backend.get_node(item.scope)
@@ -217,6 +221,8 @@ class Store:
         if item.status == "quarantined" or item.lifecycle.get("tombstoned"):
             return None
         if self.shown is None or not self.shown(token, item, node):
+            return None
+        if self.staged(item):  # a staged file's bytes leave by no path (storage.md §4)
             return None
         sha = item.content.get("sha256")
         if not sha:

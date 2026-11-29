@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **An approved agent's file is kept at once** (`rest.md` §4.4 item 3, §4.7, §6; `storage.md` §4;
+  #405): an agent's or a client container `Token`'s file is promoted with its item, `blob.put`
+  appended, and stays unverified and the agent's; it holds no slot of its person's 16 and counts
+  toward the agent's bound. Trust reads the upload's record, a copy's through its chain of
+  sources. `egzos_upload_finish` answers `"served": false` as `egzos_add_file` does, and both say
+  whether keep runs here. On sqlite, and on Postgres once the owner's schema step has run; until
+  then an agent's file is staged as before. Files written before keep stay staged.
+
 ## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
 
 ### Added

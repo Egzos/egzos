@@ -107,7 +107,8 @@ def test_a_written_file_counts_while_it_or_a_live_copy_is_neither_removed_quaran
 
 def test_a_promoted_or_removed_file_makes_room(uploads):
     first, second = _add(uploads), _add(uploads, data=b"another file")
-    assert uploads.kept_bytes(AGENT) == 24
+    assert uploads.kept_bytes(AGENT) == 24  # kept where the place is there, else staged
+    assert {r["promoted"] for r in uploads.backend.list_uploads()} == {uploads._place()}
     _set(uploads, first, provenance={**first.provenance, "approved_by": "user:alice"},
          trust={"status": "verified"})
     uploads.backend.tombstone(second.id)

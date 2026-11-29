@@ -648,7 +648,8 @@ artifact from a staged one (`rest.md` §6 item 2); an agent's artifact with no s
 staged until a person promotes it. Staging holds an upload's bytes until its item is written.
 **decided**, that it is kept, by the Chief, who confirmed it on 2026-11-27 with its consequence
 put to him: an agent's bytes resolve and are served from the moment they land, not held apart
-until promoted (v0.7 §AL (4)); **a1p**, the rest; not running.
+until promoted (v0.7 §AL (4)); **a1p**, the rest; running on sqlite, and on Postgres once the
+owner's schema step has run.
 
 **`promote` returns its result to its internal caller only. [0.3 · 43]** It returns `True` when
 staged bytes moved to the promoted store and `False` when nothing was staged at that address,

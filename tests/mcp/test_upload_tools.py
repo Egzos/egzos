@@ -27,6 +27,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "api"))
 import test_address_refusals as at_door  # noqa: E402
+from test_keep import before_the_step  # noqa: E402
 
 from egzos._types import StorageBusy  # noqa: E402
 from egzos.container import OWNER  # noqa: E402
@@ -332,8 +333,11 @@ FACTS = [
     ("egzos_upload_discard", "Any other upload answers `upload not found`"),
     ("egzos_upload_finish", "After a `PUT` whose answer did not arrive, call this first: it saves "
      "the file where the bytes arrived and the upload is still live"),
-    ("egzos_upload_finish", "An agent's file stays staged until its person promotes it: it holds "
-     f"one of its person's {MAX_HELD} uploads"),
+    ("egzos_upload_finish", "An agent's file is kept at once on this cloud: it holds none of its "
+     f"person's {MAX_HELD} uploads, counts toward `agent_kept_max_bytes`"),
+    *[(t, "`\"served\": false` means the place serves verified items only, so the file is kept, "
+       "waits for its person and is served back once its person promotes it") for t in (
+        "egzos_add_file", "egzos_upload_finish")],
     ("egzos_upload_finish", "one whose bytes have not arrived and one already saved answer "
      "`upload not found`"),
     ("egzos_upload_address", "a `429` means a fresh address after a wait, once your own or your "
@@ -352,8 +356,28 @@ def test_the_descriptions_say_each_fact_the_contract_lists(c, tool, fact):
     assert fact in listed[tool]
 
 
+@pytest.mark.parametrize("kept", [True, False], ids=["the step run", "before the step"])
+def test_the_file_tools_say_whether_an_agents_file_is_kept_at_once_here_and_finish_so(c, http,
+                                                                                    kept):
+    if not kept:
+        before_the_step(c)
+    listed, _ = _session(c, c.bot, [], http=http)
+    add, finish = listed["egzos_add_file"], listed["egzos_upload_finish"]
+    for text in (add, finish):
+        assert ("An agent's file is kept at once on this cloud" in text) is kept
+        assert ("An agent's file stays staged until its person promotes it" in text) is not kept
+    assert ("so no one is served the file until its person promotes it." in add) is not kept
+    assert ("(`too_many_uploads` when all are held)" in add) is not kept
+    assert ("served" in finish) is kept  # finish names `served` only where keep runs
+    opened = _open(c, c.bot, http)  # its person's root, which serves verified items only
+    assert _put(c, opened["put_url"]).status_code == 200
+    saved = _call(c, c.bot, "egzos_upload_finish", http, upload=opened["upload"])
+    assert ("served" in saved, c.backend.get_upload(opened["upload"])["promoted"]) == (kept, kept)
+
+
 # -- finish ----------------------------------------------------------------------------------------
 FINISHED = {"ok", "id", "status", "scope", "name", "size", "sha256"}
+
 
 
 def test_a_file_sent_to_put_url_is_saved_by_finish_and_read_back_by_egzos_get_at_mcp(c, alice):
@@ -363,9 +387,9 @@ def test_a_file_sent_to_put_url_is_saved_by_finish_and_read_back_by_egzos_get_at
     before = len(_log(c))
     saved = _call(c, person, "egzos_upload_finish", True, upload=opened["upload"], key="k",
                   tags=["t"])
-    assert saved == {"ok": True, "id": saved["id"], "status": "unverified",
+    assert saved == {"ok": True, "id": saved["id"], "status": "unverified", "served": False,
                      "scope": c.nodes.path(c.nodes.user_root()), "name": "a.bin",
-                     "size": len(DATA), "sha256": SHA}
+                     "size": len(DATA), "sha256": SHA}  # its root serves verified items only
     assert [e["event"] for e in _log(c)[before:]] == ["blob.put", "item.add"]  # promoted
     item = c.store.get(saved["id"])
     assert (item.key, item.tags) == ("k", ["t"])
@@ -384,9 +408,11 @@ def test_a_file_sent_to_put_url_is_saved_by_finish_and_read_back_by_egzos_get_at
     assert _put(c, own["put_url"]).status_code == 200
     saved = _call(c, writer, "egzos_upload_finish", True, upload=own["upload"])
     assert saved["ok"] and saved["scope"] is None  # no path to a caller without `fetch`
+    assert saved["served"] is False  # kept, and waiting for its person in a verified-only place
 
 
-def test_an_agents_finished_file_is_staged_unverified_and_holds_a_slot_of_its_persons(c, http):
+def test_an_agents_finished_file_is_kept_unverified_and_handed_back_where_unverified_is_served(
+        c, http):
     music = c.nodes.create("project", "Music", c.nodes.user_root(), token=c.owner, actor=OWNER,
                            principal="interactive")  # a place that serves unverified items
     opened = _open(c, c.bot, http, scope=music.id)
@@ -396,10 +422,13 @@ def test_an_agents_finished_file_is_staged_unverified_and_holds_a_slot_of_its_pe
     saved = _call(c, c.bot, "egzos_upload_finish", http, upload=opened["upload"])  # then this
     assert set(saved) == FINISHED and saved["status"] == "unverified"
     record = c.backend.get_upload(opened["upload"])
-    assert (record["item"], record["promoted"]) == (saved["id"], False)
-    assert c.uploads.holds(record)  # until a person decides on it
-    got = _call(c, c.bot, "egzos_get", http, id=saved["id"])
-    assert len(got["items"]) == 1 and "download" not in got  # listed, its bytes not handed out
+    assert (record["item"], record["promoted"]) == (saved["id"], True)
+    assert not c.uploads.holds(record)  # kept: no slot of its person's
+    other = c.auth.mint(principal="client", owner="other", client="other", role="contributor",
+                        scopes=["*"], actor=OWNER, by_principal="interactive")
+    for token in (c.bot, other):  # as any unverified item, to whoever covers the place
+        got = _call(c, token, "egzos_get", http, id=saved["id"])
+        assert len(got["items"]) == 1 and "download" in got
     late = _open(c, c.bot, http)
     assert _put(c, late["put_url"]).status_code == 200
     c.clock.now += 3601  # it ran out before finish: an orphan, not a file
@@ -548,8 +577,8 @@ def test_each_upload_tool_appends_only_what_its_route_appends(c, alice):
     routed = route("post", "/v1/items", json={"kind": "artifact", "upload": theirs["upload"]})
     at_tool = _entries(c, before, {"U": mine["upload"], "I": told["id"]})[: middle - before]
     at_route = _entries(c, middle, {"U": theirs["upload"], "I": routed.json()["item"]["id"]})
-    assert at_tool == at_route and [e["event"] for e in at_tool] == ["item.add"]
-    assert (at_tool[0]["actor"], at_tool[0]["details"]["for"]) == ("agent:one", "user:alice")
+    assert at_tool == at_route and [e["event"] for e in at_tool] == ["blob.put", "item.add"]
+    assert (at_tool[-1]["actor"], at_tool[-1]["details"]["for"]) == ("agent:one", "user:alice")
     pair = [_open(c, agent, True)["upload"], _open(c, agent, True)["upload"]]
     _, _, before, middle = both("egzos_upload_discard", {"upload": pair[0]}, "delete",
                                 f"/v1/uploads/{pair[1]}")

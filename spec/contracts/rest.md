@@ -1121,7 +1121,9 @@ storage (v0.7 §S).
    file and nothing else holds its bytes, they go to the place for deleted bytes for 30 days and
    are then deleted for good (`storage.md` §4; **decided**, the Chief, 2026-11-27, v0.7 §AL (6),
    §AN; **a1p**, what holds them and the end; running on sqlite, and on Postgres once the owner's
-   schema step has run, for what holds them and the move there; not running for the end). Item
+   schema step has run, for what holds them, the move there and the end, at open and every 12 hours
+   while the REST door or the lifeboat runs; not running for the copies no unpurged record names,
+   nor for the pass while only the stdio door runs). Item
    3's keep runs no earlier than that
    clause's code (the operator's order). **decided**, that an agent's kept bytes have a limit (the
    Chief, 2026-11-26); **a1p**, the numbers, the counting and the answers; running for the bound,
@@ -1312,7 +1314,8 @@ storage (v0.7 §S).
    promotes it. **decided** (the Chief, 2026-11-26: "go with keep"; confirmed 2026-11-27 with its
    consequence put to him, v0.7 §AL (4)), that an approved agent's file is kept and stays the
    agent's and unverified; **a1p**, the rest, and that a client container `Token` the owner minted
-   is kept the same way; **not running**: until the code lands, an agent's stays staged. Events:
+   is kept the same way; **running on sqlite, and on Postgres once the owner's schema step has
+   run**: until then an agent's stays staged. Events:
    `item.add`, and `blob.put` where promoted.
 
 **Nothing staged is deleted on a timer, and nothing staged goes untracked** (v0.7 §Z, amending R11's
@@ -1513,7 +1516,8 @@ word's code runs.
   `files.agent` (v0.7 §AL) is named only once §4.4's address (item 2a), its keeping of an agent's
   artifact (item 3) and its bound on an agent's kept bytes, `storage.md` §4's place for deleted
   bytes, and §4.7's file tools, all run: an agent that finds it can save and read back files of any
-  kind, each up to `upload_max_bytes`, through the MCP door (**a1p**, not running).
+  kind, each up to the smaller of `upload_max_bytes` and `agent_kept_max_bytes`, through the MCP
+  door (**a1p**, not running).
 - **A container from before this route answers it with §3's refusal**, and a client reads that as
   none of the words: it offers none of those acts, rather than reading a later `404` on one as a
   refusal of the act.
@@ -1532,7 +1536,8 @@ address; **a1p**, every other clause of this subsection, which the Chief may vet
 **Not running**, but for what the table marks running, until the code lands. **Running**, that an
 agent saves a file of any kind, each up to the smaller of `upload_max_bytes` and
 `agent_kept_max_bytes`, through these tools, where the
-door can give an address (§4.4 item 2a); not running, that it is kept at once (§4.4 item 3).
+door can give an address (§4.4 item 2a); and that it is kept at once (§4.4 item 3), running on
+sqlite, and on Postgres once the owner's schema step has run.
 
 **A tool does what one route, or a fixed sequence of routes, does, under the same capabilities,
 coverage, validation and refusal; it appends nothing its routes would not, and it may serve less
@@ -1608,8 +1613,8 @@ reads back to exactly the same values (**a1p**, **running**).
 
 All eleven are **running**. Where a file is saved in a place that serves verified items only
 (§4.4 item 3), `egzos_add_file`'s and `egzos_upload_finish`'s answers carry `"served": false`
-beside `status` (**running** for `egzos_add_file`; not running for `egzos_upload_finish`, whose
-answer does not carry it yet).
+beside `status` (**running** for `egzos_add_file`; for `egzos_upload_finish`, running on sqlite,
+and on Postgres once the owner's schema step has run).
 **Each file tool's description says**, in the code's words, with the limits in force when the tool
 list is served: `scope` is named as for `egzos_remember`; `size` is the file's length in bytes and
 `sha256` its SHA-256 as 64 lowercase hex characters; `mime` takes no parameters; `content_base64`
@@ -1627,10 +1632,12 @@ its person frees a slot (`too_many_uploads`); `too_many_bytes` means its person 
 removing or promoting its files; `egzos_get` returns a text file up to
 `inline_max_bytes` in `content`, with no `download`, and a `download.url` is fetched once by the
 caller's own code with no bearer; a file answered `"served": false` is kept, waits for its person
-and is served back once its person promotes it. The tools that hand out `put_url` also say that it
+and is served back once its person promotes it; and whether an agent's file is kept at once on this
+container or waits for its person. The tools that hand out `put_url` also say that it
 is good once, for 900 seconds, at this container only, and is never shown or sent anywhere else:
-their answer is the one place it reaches a model's context. **running**, every fact but
-`"served": false`'s, each in the descriptions of the served tools it
+their answer is the one place it reaches a model's context. **running**, every fact (`"served":
+false`'s and whether a file is kept, running on sqlite, and on Postgres once the owner's schema
+step has run), each in the descriptions of the served tools it
 concerns, rendered from the limits as they stand each time the list is served (**a1p**).
 
 - **`<block>`** is `egzos_fetch`'s running item block, `{"id", "kind", "key", "layer", "trust",
@@ -1691,8 +1698,8 @@ concerns, rendered from the limits as they stand each time the list is served (*
   `scope` in the answer is answered as `egzos_remember` answers it: the resolved path to a
   principal holding `fetch`, the caller's own argument otherwise (§4.1 item 8). A caller whose own
   code can reach the container's public origin sends every file through the upload tools.
-  **running**, `egzos_add_file` as these four steps and this paragraph have it, but for what waits
-  on other code: the slot a file holds once item 3's keep runs.
+  **running**, `egzos_add_file` as these four steps and this paragraph have it, the slot a kept file
+  does not hold included (running on sqlite, and on Postgres once the owner's schema step has run).
 - **`egzos_upload_open`, `egzos_upload_finish` and `egzos_upload_discard`** are §4.4's open, item
   and discard for a file of any kind up to `blobs.upload_max_bytes`, under the routes' checks and
   answers, each taking only the caller's own upload. **`egzos_upload_address`** asks for a fresh
@@ -1762,7 +1769,8 @@ So do §4.5's `item.rename` and `node.rename`, named meanwhile beneath `events.m
    sources (`provenance.derived_from`) first reaches, tombstoned items on the way included, or as
    promoted where a person promoted an item on the way; then it decides on it as on any artifact.
    An agent's artifact with no such record stays staged until a person promotes it (v0.7 §AL;
-   **a1p**, not running).
+   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run; until then
+   Trust reads no record, and judges as before keep).
 3. Store renders the grant into a URL. It decides nothing, and it never mints on its own authority.
 4. The response carries the item with `grant` (the descriptor `{sha256, item, token, expires_at,
    sig}`) and `grant_url` beside it. **a1p**: the two field names.

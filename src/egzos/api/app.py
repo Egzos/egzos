@@ -490,14 +490,11 @@ def create_app(
         result = c.resolver.resolve(node, token=token, actor=token.owner, kinds=kinds, text=query)
         if result["scope"] is None:
             return refusal()  # the resolver appended the probe
-        return _json(200, {
-            "scope": result["scope"],
-            "chain": result["chain"],
-            "items": [
-                with_pull(token, {k: e[k] for k in ("item", "layer", "layer_type", "shadowed_by")})
-                for e in result["items"]
-            ],
-        })
+        with c.trust.one_read():  # each chain of sources walked once for the whole list
+            items = [with_pull(token, {k: e[k] for k in ("item", "layer", "layer_type",
+                                                         "shadowed_by")})
+                     for e in result["items"]]
+        return _json(200, {"scope": result["scope"], "chain": result["chain"], "items": items})
 
     @app.get("/v1/find")
     async def find_items(request: Request):
