@@ -42,6 +42,7 @@ def in_force(c: Container) -> dict[str, Any]:
         "uploads_held_max": MAX_HELD,
         "agent_uploads_held_max": AGENT_BYTELESS_MAX,
         "file_call_max_bytes": FILE_CALL_MAX_BYTES,
+        "agent_kept_max_bytes": c.config_value("blobs.agent_kept_max_bytes"),
     }
 
 

@@ -183,6 +183,8 @@ _PLACE_COLUMNS = [("sha256", "text", True, "C"), ("purge_after", "text", True, "
 #: Each names its table and `doc_path` in the container's own schema (`{s}`, as quoted).
 ITEMS_NAMING = ("SELECT doc FROM {s}.items WHERE {s}.doc_path(doc, '{{content,sha256}}')"
                 " IN (%s, '?')")
+ITEMS_NAMING_ANY = ("SELECT doc FROM {s}.items WHERE {s}.doc_path(doc, '{{content,sha256}}')"
+                    " = ANY(%s)")
 UPLOAD_OF = ("SELECT doc FROM {s}.uploads WHERE {s}.doc_path(doc, '{{item}}') " + BYTEWISE
              + " IN (%s, '?')")
 #: The records by their partial indexes (storage.md §3.8), each predicate the index's own, and a
@@ -398,7 +400,8 @@ class PostgresBackend:
         self._missing: str | None = None  # and the piece that answer found missing
         quoted = Identifier(schema).as_string(self.db)
         self._reads = {name: query.format(s=quoted) for name, query in [
-            ("ITEMS_NAMING", ITEMS_NAMING), ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
+            ("ITEMS_NAMING", ITEMS_NAMING), ("ITEMS_NAMING_ANY", ITEMS_NAMING_ANY),
+            ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
             ("DELETED_UNSETTLED", DELETED_UNSETTLED), ("COPY_ENTRY", COPY_ENTRY)]}
         key = lock_key(self.db.info.dbname, schema)
         self._begin = (f"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = "
@@ -553,6 +556,15 @@ class PostgresBackend:
         refuse_nul(sha256)
         rows = self._indexed_read(self._reads["ITEMS_NAMING"], sha256)
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), sha256)]
+
+    def items_naming_any(self, sha256s: Iterable[str]) -> list[ContextItem]:
+        shas = frozenset(sha256s)
+        refuse_nul(*shas)
+        self._place()
+        with self.db.transaction():  # in a savepoint of its own, as `_indexed_read`'s
+            rows = self._all(self._reads["ITEMS_NAMING_ANY"],
+                             ([s.replace("\\u0000", "\\u0001") for s in sorted(shas)] + ["?"],))
+        return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), shas)]
 
     def _place(self) -> None:
         if self._indexed is None:

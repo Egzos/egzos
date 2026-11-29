@@ -22,7 +22,7 @@ from egzos.store.uploads import MAX_HELD
 ISSUER = "https://project.supabase.co/auth/v1"
 KW = {"actor": OWNER, "principal": "interactive"}
 KEYS = {"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max",
-        "agent_uploads_held_max", "file_call_max_bytes"}
+        "agent_uploads_held_max", "file_call_max_bytes", "agent_kept_max_bytes"}
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def test_every_valid_token_reads_what_the_door_serves_and_the_read_is_recorded(
     assert r.json() == {"contract": "1.1", "features": ["terminals.machine", "grants.own"],
                         "upload_max_bytes": 100 * 1024 * 1024, "inline_max_bytes": 64 * 1024,
                         "uploads_held_max": 16, "agent_uploads_held_max": 4,
-                        "file_call_max_bytes": 131072}
+                        "file_call_max_bytes": 131072, "agent_kept_max_bytes": 1 << 30}
     read = c.ledger.tail(1)[-1]
     assert (read["event"], read["actor"], read["principal"], read["subject"], read["scope"]) == (
         "context.fetch", actor, principal, None, None)
@@ -90,8 +90,10 @@ def test_every_valid_token_reads_what_the_door_serves_and_the_read_is_recorded(
 
 def test_the_limits_are_the_config_as_it_stands(c, door):
     c.set_config("blobs.upload_max_bytes", 12345, token=c.owner)
+    c.set_config("blobs.agent_kept_max_bytes", 6789, token=c.owner)
     body = door.get("/v1/limits", headers={"Authorization": f"Bearer {c.owner.secret}"}).json()
-    assert (body["upload_max_bytes"], body["uploads_held_max"]) == (12345, MAX_HELD)
+    assert (body["upload_max_bytes"], body["uploads_held_max"], body["agent_kept_max_bytes"]) == (
+        12345, MAX_HELD, 6789)
 
 
 def test_no_rename_word_is_named_before_its_route_runs():

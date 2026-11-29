@@ -474,6 +474,8 @@ class ContainerConfig(TypedDict):
     confirm_allow_button: bool
     #: rest.md §4.4 — the largest artifact one upload may carry, in bytes.
     blobs_upload_max_bytes: int
+    #: rest.md §4.4 — the bytes the uploads one agent opened may keep, counted per agent.
+    blobs_agent_kept_max_bytes: int
 
 
 CONTAINER_CONFIG_DEFAULTS: ContainerConfig = {
@@ -491,6 +493,7 @@ CONTAINER_CONFIG_DEFAULTS: ContainerConfig = {
     "identity_origin": None,
     "confirm_allow_button": True,
     "blobs_upload_max_bytes": 100 * 1024 * 1024,
+    "blobs_agent_kept_max_bytes": 1 << 30,
 }
 
 #: Wire key -> `ContainerConfig` field. **The dotted names are canonical** (container.md §8): they
@@ -521,6 +524,7 @@ CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY: dict[str, str] = {
     "identity.origin": "identity_origin",
     "confirm.allow_button": "confirm_allow_button",
     "blobs.upload_max_bytes": "blobs_upload_max_bytes",
+    "blobs.agent_kept_max_bytes": "blobs_agent_kept_max_bytes",
 }
 
 
@@ -669,6 +673,8 @@ class ItemStore(Protocol):
     #: ^ internal to this boundary. No surface may reflect it to an external caller.
     def items_naming(self, sha256: str) -> list[ContextItem]: ...
     #: ^ every item naming this address, tombstoned ones included, from an index (storage.md §2)
+    def items_naming_any(self, sha256s: Iterable[str]) -> list[ContextItem]: ...
+    #: ^ the same for several addresses in one read of that index
 
 
 class ContainerState(Protocol):

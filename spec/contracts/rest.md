@@ -423,7 +423,7 @@ the row does not name is `400` (§3).
 | `POST /v1/scopes` | `{"type", "name", "parent"?}` | `{"node": <node>}` |
 | `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
-| `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"`, and `"agent_kept_max_bytes"` once v0.7 §AL's code runs (§4.6) |
+| `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"` and `"agent_kept_max_bytes"` (§4.6) |
 | `GET /v1/pending` | — | `{"items": [<item>], "proposals": [<proposal>]}` |
 
 - **`<item>`** is a `ContextItem` per `context-item.md` §1, unknown fields included, returned as
@@ -1119,7 +1119,11 @@ storage (v0.7 §S).
    schema step has run, for what holds them and the move there; not running for the end). Item
    3's keep runs no earlier than that
    clause's code (the operator's order). **decided**, that an agent's kept bytes have a limit (the
-   Chief, 2026-11-26); **a1p**, the numbers, the counting and the answers; not running.
+   Chief, 2026-11-26); **a1p**, the numbers, the counting and the answers; running for the bound,
+   its count and its two answers, at the route's open, `egzos_upload_open` and `egzos_add_file`:
+   counted under the lock with the 4 and the 16, by a fixed number of reads however many uploads
+   it counts (`storage.md` §2's `items_naming_any`; where the place's index is not there, one read
+   of every artifact).
    The 16 still count the staged items agents wrote before item 3's keep ran. A container behind an
    edge that caps a request's body sets `blobs.upload_max_bytes` at or below that cap.
    **The answer also carries the bytes' address**: `{"upload", "expires_at", "put_url",
@@ -1474,9 +1478,8 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
 
 `GET /v1/limits`, to any valid token, a `client` principal's included, and over MCP as
 `egzos_limits` (§4.7, **running**) → `{"contract", "features": [<word>], "upload_max_bytes",
-"inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, and, once v0.7 §AL's code runs,
-`"agent_kept_max_bytes"` and `"file_call_max_bytes"` beside them (**a1p**; running for
-`agent_uploads_held_max` and `file_call_max_bytes`, not running for `agent_kept_max_bytes`). **a1p**
+"inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, and
+`"agent_kept_max_bytes"` and `"file_call_max_bytes"` beside them (**a1p**; running). **a1p**
 (v0.7
 §AK; #360), **running**, its `features` naming `terminals.machine` and `grants.own` until another
 word's code runs.
@@ -1485,7 +1488,7 @@ word's code runs.
   `blobs.inline_max_bytes` as they stand (`container.md` §8), and `uploads_held_max` is §4.4's 16:
   facts about the caller's own container and no secret, so a client says "too big" before it opens
   an upload. `agent_uploads_held_max` is §4.4 item 1's 4 (**a1p**, running);
-  `agent_kept_max_bytes` is `blobs.agent_kept_max_bytes` as it stands (**a1p**, not running), and
+  `agent_kept_max_bytes` is `blobs.agent_kept_max_bytes` as it stands (**a1p**, running), and
   `file_call_max_bytes` §4.7's 131,072 (**a1p**, running). **It is a read of config keys and
   constants, not a config surface**: it sets nothing and serves no other key, and config stays on
   the CLI (§4.4).
@@ -1522,7 +1525,8 @@ the door was started with, at `/mcp` as the bearer the door verified (`identity.
 approved agent's file is kept at once, and that a file larger than one call goes to a single-use
 address; **a1p**, every other clause of this subsection, which the Chief may veto clause by clause.
 **Not running**, but for what the table marks running, until the code lands. **Running**, that an
-agent saves a file of any kind, each up to `upload_max_bytes`, through these tools, where the
+agent saves a file of any kind, each up to the smaller of `upload_max_bytes` and
+`agent_kept_max_bytes`, through these tools, where the
 door can give an address (§4.4 item 2a); not running, that it is kept at once (§4.4 item 3).
 
 **A tool does what one route, or a fixed sequence of routes, does, under the same capabilities,
@@ -1548,9 +1552,11 @@ in §4–§4.6. The token that can call a tool can call its routes.
   stays as it is. The limit is `file_call_max_bytes` for `egzos_add_file`, where a caller that
   holds a `put_url` uses the upload tools instead; for an open, the smaller of `upload_max_bytes`
   and `agent_kept_max_bytes`, and then the caller tells its person. **running** for
-  `egzos_upload_open`, whose limit in force is `upload_max_bytes` until `agent_kept_max_bytes`
-  runs, and for `egzos_add_file`, whose limit in force is (**a1p**) the smaller of `file_call_max_bytes` and
-  `upload_max_bytes`, naming the smaller, so it serves no file its route's open refuses.
+  `egzos_upload_open`, naming the smaller (`upload_max_bytes` where the two are equal), for a
+  `client` principal, whose open the bound counts; a person's limit is `upload_max_bytes`, as at
+  its route (§4.4 item 1). And for `egzos_add_file`, whose limit in force is (**a1p**) the
+  smallest of `file_call_max_bytes`, `upload_max_bytes` and, for a `client` principal,
+  `agent_kept_max_bytes`, naming the smallest, so it serves no file its route's open refuses.
 - **§3's refusal.** A read answers its empty result, as `egzos_fetch` does, so a refused read and an
   empty one are one answer. A write answers `{"ok": false, "reason": "scope not found"}`, and a tool
   that takes an `upload` answers `{"ok": false, "reason": "upload not found"}`, each one answer for
@@ -1565,7 +1571,8 @@ in §4–§4.6. The token that can call a tool can call its routes.
   `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish`.
 - **A fact about the caller's own:** where a route answers `429`, the tool answers `{"ok": false,
   "reason": <the route's error word>}`: `too_many_uploads`, `too_many_bytes` (§4.4).
-  **running** for `egzos_add_file`'s and `egzos_upload_open`'s `too_many_uploads`.
+  **running** for `egzos_add_file`'s and `egzos_upload_open`'s `too_many_uploads` and
+  `too_many_bytes`.
 
 **Every string an item, a file or a node holds is untrusted data.** `egzos_fetch` and `egzos_get`
 open with the data banner (**running**), `egzos_inbox` with its titles banner (**running**), and
@@ -1618,7 +1625,7 @@ caller's own code with no bearer; a file answered `"served": false` is kept, wai
 and is served back once its person promotes it. The tools that hand out `put_url` also say that it
 is good once, for 900 seconds, at this container only, and is never shown or sent anywhere else:
 their answer is the one place it reaches a model's context. **running**, every fact but
-`too_many_bytes`'s and `"served": false`'s, each in the descriptions of the served tools it
+`"served": false`'s, each in the descriptions of the served tools it
 concerns, rendered from the limits as they stand each time the list is served (**a1p**).
 
 - **`<block>`** is `egzos_fetch`'s running item block, `{"id", "kind", "key", "layer", "trust",

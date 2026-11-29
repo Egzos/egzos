@@ -70,14 +70,16 @@ IDENTITY_KEYS = (
     "identity.browser_origins",
 )
 #: The keys some code reads, so the only keys `config set` takes: §2's seven (`identity.origin` is
-#: the door's, `egzos.api`; `confirm.allow_button` the confirm's, `egzos.confirm`), and the two the
-#: upload reads (`rest.md` §4.4).
+#: the door's, `egzos.api`; `confirm.allow_button` the confirm's, `egzos.confirm`), and the three
+#: the upload reads (`rest.md` §4.4).
 SETTABLE_KEYS = (
     *IDENTITY_KEYS, "identity.origin", "confirm.allow_button", "blobs.upload_max_bytes",
-    "blobs.staging_retention_days",
+    "blobs.staging_retention_days", "blobs.agent_kept_max_bytes",
 )
-#: The bounds of the two numeric keys: an upload of 1 byte to 1 TiB; 0 days to a century.
-_NUMBERS = {"blobs.upload_max_bytes": (1, 1 << 40), "blobs.staging_retention_days": (0, 36500)}
+#: The bounds of the numeric keys: an upload, or an agent's kept bytes, of 1 byte to 1 TiB; 0 days
+#: to a century.
+_NUMBERS = {"blobs.upload_max_bytes": (1, 1 << 40), "blobs.staging_retention_days": (0, 36500),
+            "blobs.agent_kept_max_bytes": (1, 1 << 40)}
 
 _NO_CLAIM_CHECKS = {
     # PyJWT verifies the signature; the claims are checked below, in §3's order, by this module.
