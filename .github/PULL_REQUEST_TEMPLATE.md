@@ -1,3 +1,5 @@
+<!-- Pull requests from outside the project need a written agreement with the maintainer first: https://github.com/Egzos/egzos/blob/main/CONTRIBUTING.md -->
+
 ## What
 
 <!-- One paragraph: what does this PR do? -->
