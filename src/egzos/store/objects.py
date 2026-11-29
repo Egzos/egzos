@@ -166,31 +166,15 @@ class ObjectBlobStore:
     def exists(self, sha: str) -> bool:
         return _is_digest(sha) and self.op.exists(f"sha256/{sha}")
 
-    def _intact(self, sha: str) -> tuple[Any, ...] | None:
-        """The directory store's `_intact`, through the operator's reader, a `PIECE` at a time, the
-        key's `_mark` the same before and after the read."""
+    def _intact(self, sha: str) -> bool:
+        """The directory store's `_intact`, through the operator's reader, a `PIECE` at a time."""
         if not _is_digest(sha):
-            return None
+            return False
         try:
-            seen = self._mark(sha)
-            if seen is None:
-                return None  # no mark, so its block reads the bytes itself
             with self.op.open(f"sha256/{sha}", "rb") as f:
-                ok = _hashed(f) == sha
-            return seen if ok and self._mark(sha) == seen else None
+                return _hashed(f) == sha
         except Exception:  # a missing key fails at its first read
-            return None
-
-    def _mark(self, sha: str) -> tuple[Any, ...] | None:
-        """The key at `sha256/<sha>` as the operator states it: its etag, size and time, where it
-        gives an etag or a time; else None, so a removal's block reads the bytes itself."""
-        try:
-            meta = self.op.stat(f"sha256/{sha}") if _is_digest(sha) else None
-        except Exception:
-            return None
-        if meta is None or (meta.etag is None and meta.last_modified is None):
-            return None
-        return meta.etag, meta.content_length, meta.last_modified
+            return False
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]); True if there were any. The

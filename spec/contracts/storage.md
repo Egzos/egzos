@@ -719,14 +719,9 @@ store's `promote` keeps its name).
   container's own state records the address and its `purge_after`; and `blob.delete` is appended
   (`events.md` §1). A copy that fails fails the removal, which rolls back and is answered as §3.6's
   `StorageBusy`. Where the copy in the promoted store is missing, nothing moves and no
-  `blob.delete` is appended, and the tombstone proceeds. Whether it is there and hashes to its
-  address is checked before the step, outside the lock, where the removal would move bytes as read
-  then, by a read in pieces that keeps none of them; else, or where the step moves another address
-  or finds its file other than the check found it, in the step. The step decides everything else
-  again. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, at the
-  REST door, the check on a worker thread off its event loop, and with `egzos rm`. The copy in the
-  promoted store is deleted after COMMIT, as §3.6 deletes a `promote`'s staged copy, in a short
-  block that holds the lock from its re-check that nothing holds
+  `blob.delete` is appended, and the tombstone proceeds. The copy in the promoted store is deleted
+  after COMMIT, as §3.6 deletes a
+  `promote`'s staged copy, in a short block that holds the lock from its re-check that nothing holds
   the address through the delete, so a write of the same bytes lands either before the re-check,
   which finds its item, or after the delete, when `put` writes them afresh. That block appends
   nothing, and marks the record settled, whether it deleted the copy or the re-check kept it. A
@@ -735,9 +730,8 @@ store's `promote` keeps its name).
   records, never by listing `sha256/`. No copy in the promoted store is deleted before its deleted
   copy is whole. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run,
   for the copy, the record and `blob.delete` inside the step, a failed copy's `StorageBusy`, and a
-  missing copy, which `get` reads in the step, or the check before it where the step finds the
-  file as it found it, so bytes in the promoted store that do not hash to their address are
-  missing however the store would copy them, and for the delete after COMMIT, which
+  missing copy, read in the step a piece at a time, so bytes in the promoted store that do not hash to their
+  address are missing however the store would copy them, and for the delete after COMMIT, which
   keeps the promoted copy where `deleted/<hash>` is not there, and for the pass at open, which
   settles a record not settled the same way. A delete
   after COMMIT that fails, its lock not taken in time, a lookup of what holds the address or the

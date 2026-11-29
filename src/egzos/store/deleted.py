@@ -128,13 +128,11 @@ def held(backend: Any, sha: str, *, but: str | None = None) -> bool:
     return _holds(backend, _naming(backend, sha), but, {})
 
 
-def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None,
-              quiet: bool = False) -> bool:
+def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None) -> bool:
     """Whether bytes at `sha` may go: nothing holds the address and, with `removing`, the artifact
     being removed is an agent's file naming it. Asked under the lock, with the place there. Any
     failure, a lookup's or a document the walk cannot read, keeps the bytes: it is logged once, by
-    its kind alone, and answered False; with `quiet`, as a read before the block asks it, whose
-    block asks again, it is not logged."""
+    its kind alone, and answered False."""
     try:
         naming, uploads = _naming(backend, sha), {}
         if removing is not None and not (
@@ -143,9 +141,7 @@ def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None,
             return False
         return not _holds(backend, naming, None if removing is None else removing.id, uploads)
     except Exception as e:
-        if not quiet:
-            log.warning("bytes were kept: what holds their address could not be read (%s)",
-                        _kind(e))
+        log.warning("bytes were kept: what holds their address could not be read (%s)", _kind(e))
         return False
 
 
@@ -156,24 +152,21 @@ def purge_after(ts: str) -> str:
 
 
 def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
-         tombstone: Mapping[str, Any], checked: tuple[str, Any] | None = None) -> bool:
+         tombstone: Mapping[str, Any]) -> bool:
     """Inside the block of `item`'s removal, after its `item.tombstone` entry (`tombstone`) and
     once `deletable` has said its bytes may go (storage.md §4): copy the bytes at `sha` whole to
     the place for deleted bytes, record the address, and append `blob.delete` as the remover.
     `purge_after` is `PURGE_DAYS` after the removal's own `ts`. A record not purged means the
     copy is there already: only its time and its latest removal change, and it is no longer
     settled. Bytes the promoted store has lost, or that do not hash to `sha`, are missing: read
-    through `get`, whatever the store's own copy would answer, so nothing moves and nothing is
-    appended, and the removal proceeds; where `checked` is `sha` and the mark its caller's read
-    before the block took (`Uploads.checked`), and the store marks the file so still, `get` is not
-    asked again. Any failure raises `StorageBusy`, so the removal rolls back. True where the
-    address is recorded."""
+    a piece at a time through `_intact`, which answers what `get` answers, whatever the store's
+    own copy would answer, so nothing moves and nothing is appended, and the removal proceeds.
+    Any failure raises `StorageBusy`, so the removal rolls back. True where the address is
+    recorded."""
     try:
         record = backend.get_deleted(sha)
         if record is None or record["purged"]:
-            seen = (checked is not None and checked[0] == sha and checked[1] is not None
-                    and blobs._mark(sha) == checked[1])
-            if (not seen and blobs.get(sha) is None) or not blobs.set_aside(sha):
+            if not blobs._intact(sha) or not blobs.set_aside(sha):
                 return False
         actor, principal = tombstone["actor"], tombstone["principal"]
         after = purge_after(tombstone["ts"])

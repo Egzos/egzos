@@ -961,10 +961,6 @@ def create_app(
             d.probe(token, item_id)  # one who may not act here never makes the door read a body
             return refusal()
         proof = presented(await optional_body(request))
-        # storage.md §4: bytes this removal would set aside are checked here, on a worker thread
-        # outside the lock, so its block does not read them; the block decides all of it again.
-        hint = c.uploads.aside(token, item_id)
-        checked = hint and await asyncio.to_thread(c.uploads.checked, hint)
         leg, gone = None, None
         with c.backend.atomic():
             item = c.store.get(item_id)  # as it stands under the lock (a6 on #289)
@@ -977,7 +973,7 @@ def create_app(
                         delta=[], origin=origin) is not None)):
                 leg = item
             else:  # never promoted, a `confirm` with it ignored; or confirmed
-                gone = c.uploads.tombstone(token, item_id, checked=checked)
+                gone = c.uploads.tombstone(token, item_id)
         if leg is not None:
             return tombstone_leg(token, leg, origin)
         if gone is None:

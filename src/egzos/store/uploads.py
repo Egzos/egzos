@@ -704,39 +704,8 @@ class Uploads:
         node = self.backend.get_node(item.scope)
         return node is not None and self.store.covers is not None and self.store.covers(token, node)
 
-    def _aside(self, item: ContextItem, sha: Any, staged: bool, *, quiet: bool = False) -> bool:
-        """storage.md §4: whether a removal of `item`, whose bytes at `sha` are `staged` or not,
-        sends them to the place for deleted bytes: an agent's kept file no person promoted, its
-        address held by nothing else, where the place is there."""
-        return (not staged and isinstance(sha, str) and _DIGEST.fullmatch(sha) is not None
-                and self._place() and deletable(self.backend, sha, removing=item, quiet=quiet))
-
-    def aside(self, token: Token, item_id: str) -> str | None:
-        """Read now, outside the lock: the address whose bytes `token`'s removal of `item_id` would
-        send to the place for deleted bytes, for an item it may tombstone that no person promoted;
-        else None, a failure included. Only a hint for `checked`: the removal's block decides it
-        all again, and answers any failure as it would have."""
-        try:
-            item = self.backend.get(item_id)
-            if item is None or not self.tombstonable(token, item) or self.promoted(item):
-                return None
-            sha = item.content.get("sha256") if item.kind == "artifact" else None
-            if not self._aside(item, sha, False, quiet=True):
-                return None  # what stages it is read last: its scan is the longest
-            return None if item.id in self._staged_at(sha) else sha
-        except Exception:
-            return None
-
-    def checked(self, sha: str | None) -> tuple[str, Any] | None:
-        """`sha` and the file's mark where the promoted bytes there are there and hash to it, read
-        in pieces before the removal's block (`_intact`), else None: for `tombstone(..., checked=)`.
-        It touches the blob store alone, so a door runs it on a worker thread, off its loop and
-        outside the lock."""
-        mark = None if sha is None else self.blobs._intact(sha)
-        return None if mark is None else (sha, mark)
-
-    def tombstone(self, token: Token, item_id: str, *, unpromoted_only: bool = False,
-                  checked: tuple[str, Any] | None = None) -> ContextItem | None:
+    def tombstone(self, token: Token, item_id: str, *,
+                  unpromoted_only: bool = False) -> ContextItem | None:
         """Tombstone the item as it stands under the lock, with its `item.tombstone`, in one step;
         None, and nothing written, where `token` may not. An artifact whose bytes are still staged
         releases them, deleted unless another upload or staged item holds them (`_shared`), and
@@ -746,9 +715,7 @@ class Uploads:
         but for an agent's kept file no person promoted, whose bytes go to the place for deleted
         bytes in this step (`move`), the item's entry the same either way; a copy there that fails
         raises `StorageBusy`, and nothing is written. Its promoted copy goes after the COMMIT
-        (`settle`), which never fails the caller. Its upload then frees its slot (`holds`). Bytes
-        `checked` before the block are not read again in it where they are the ones it moves and
-        the store marks their file as the check did.
+        (`settle`), which never fails the caller. Its upload then frees its slot (`holds`).
         The confirm a promoted item needs is the caller's; with `unpromoted_only`, a promoted item
         raises `Promoted` under the lock and nothing is written.
         """
@@ -762,7 +729,8 @@ class Uploads:
             staged = isinstance(sha, str) and item.id in self._staged_at(sha)
             # storage.md §4: an agent's kept file no person promoted, its address held by nothing
             # else, sends its bytes to the place for deleted bytes, where the place is there.
-            aside = self._aside(item, sha, staged)
+            aside = (not staged and isinstance(sha, str) and _DIGEST.fullmatch(sha) is not None
+                     and self._place() and deletable(self.backend, sha, removing=item))
             if not (staged and not self._shared(sha, item=item.id)):
                 sha = None
             self.backend.tombstone(item.id)
@@ -777,7 +745,7 @@ class Uploads:
                                        scope=item.scope, **details)
             at = item.content.get("sha256")
             if aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
-                              tombstone=entry, checked=checked):  # its copy goes after COMMIT
+                              tombstone=entry):  # the promoted copy goes after the COMMIT
                 self.backend.after_commit(lambda: settle(self.backend, self.blobs, at))
         return item
 

@@ -100,12 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   door's end cancels it between records. A delete after a purge's COMMIT that does not take the
   lock in time now ends the pass after its record, as the lock not taken does anywhere in it. Where the place is not ready it does nothing, said once
   an open. The stdio door does not run it yet. On postgres, once the owner's schema step has run.
-- **A removal checks its bytes before its block** (`storage.md` §4; #405): where removing an
-  agent's kept file would send its bytes to the place for deleted bytes, the REST door reads them,
-  a piece at a time and on a worker thread, before it takes the write lock, and `egzos rm` before
-  its own block, so the block copies them without reading the file again and the door answers
-  other requests meanwhile. The block decides everything else as before; no answer or entry
-  changes.
+- **A removal checks its bytes a piece at a time** (`storage.md` §4; #405): a removal that sends
+  an agent's kept file's bytes to the place for deleted bytes checks them in its step a piece at a
+  time, holding none of them in memory. No answer or entry changes.
 - **A terminal may say what kind of machine it is** (`rest.md` §4.3, `identity.md` §8; #394):
   `POST /v1/terminals` takes an optional `machine` line beside the name, held to the name's rule
   and kept as the terminal's own claim. A terminal that gave one is listed with it
