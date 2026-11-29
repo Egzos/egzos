@@ -43,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The door takes an upload's body a piece at a time** (`rest.md` §4.4 item 2; `storage.md`
   §3.6, §4; #283): on both routes, an upload's body is read, hashed and written a piece at a time
   under its transfer's own name, so the door holds a few pieces of a body at once, whatever its
-  size; a body of the wrong length or hash is deleted at its end. No answer or entry changes.
+  size; a body of the wrong length or hash is deleted at its end. A request that is answered, on a
+  store that works, gets the answer and the entry it got before.
 
 ### Fixed
 

@@ -383,7 +383,7 @@ atomic()                                         -> context manager   # every wr
   append outside a block reads the head before it holds the lock.
 
 **A block's `BlobStore` calls run inside it, and its deletes after its COMMIT.** `put`, `stage`,
-`settle` and `promote`'s copy run inside the block, a transfer's own copy is written before it, a piece at a time (or whole, by `stage_as`; `rest.md` §4.4 item 2a). The staged copy a `promote` leaves behind, and the bytes a
+`settle` and `promote`'s copy run inside the block; a transfer's own copy is written before it, a piece at a time (or whole, by `stage_as`; `rest.md` §4.4 item 2a). The staged copy a `promote` leaves behind, and the bytes a
 `discard` removes, are deleted only once the outermost block has committed, each in a short block
 of its own that first re-checks that no live upload or staged item still holds the address, so a
 stage of the same bytes committed in between keeps them. A blob write is not a

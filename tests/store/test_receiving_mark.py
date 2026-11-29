@@ -517,8 +517,13 @@ INVALID, NOT_FOUND = b'{"error":"invalid_request"}', b'{"error":"not_found"}'
 
 
 @pytest.fixture
-def served(make_backend, blobs, tmp_path, clock, monkeypatch):
-    """The door's container on this test's backend and blob store, its uploads on `clock`."""
+def served(request, backend_name, blob_store_name, tmp_path, clock, monkeypatch):
+    """The door's container on this test's backend and blob store, its uploads on `clock`: every
+    store kind with sqlite, and with Postgres the directory store and a named object store, since
+    a transfer's record is written the same whichever kind of store holds its copy."""
+    if backend_name == "postgres" and blob_store_name not in ("fs", "opendal-s3"):
+        pytest.skip("with Postgres: the directory store and a named object store")
+    make_backend, blobs = (request.getfixturevalue(n) for n in ("make_backend", "blobs"))
     monkeypatch.setattr(HomeBinding, "open", lambda self: (make_backend(), blobs))
     c = Container(tmp_path)
     c.owner, c.uploads.clock = c.init(), clock
