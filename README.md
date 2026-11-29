@@ -65,14 +65,14 @@ egzoscore audit verify                            # walk the record of everythin
 
 ## Use it from an agent
 
-Run this in a terminal (it will not print its secret into a pipe or a script):
+Agents reach the container over MCP, the Model Context Protocol, the common way for AI agents to call tools. Run this in a terminal (it will not print its secret into a pipe or a script):
 
 ```bash
-egzoscore connect                                 # mints a token for Claude Code, prints the line to run
-egzoscore connect --apply                         # or registers it with Claude Code for you
+egzoscore connect                                 # mints a client token, prints the line that registers it
+egzoscore connect --apply                         # or registers it for you
 ```
 
-`connect` mints a client token for Claude Code, by default with the role contributor (it may read and write new items, nothing more), and gives you the `claude mcp add` line that starts `egzoscore serve --mcp` as an MCP server. The server refuses to run on your owner token, so an agent never holds yours. Any other MCP client that can start a local command works the same way: `egzoscore token create --client my-agent --role contributor` prints a token, and `egzoscore serve --mcp` reads it from `EGZOS_TOKEN`.
+`connect` mints a client token for Claude Code, its default client, with the role contributor unless you pass `--role` (a contributor may read and write new items, nothing more), and gives you the `claude mcp add` line that starts `egzoscore serve --mcp` as an MCP server. The server refuses to run on your owner token, so an agent never holds yours. Any other MCP client that can start a local command works the same way: `egzoscore token create --client my-agent --role contributor` prints a token, and `egzoscore serve --mcp` reads it from `EGZOS_TOKEN`.
 
 The agent then has these tools. Version 0.2.0, the current release, serves three:
 
@@ -92,11 +92,11 @@ On main, in the next release, eight more:
   <img alt="Inside the core: the container, six capabilities, one door, the ledger, the confirm." src="https://raw.githubusercontent.com/Egzos/egzos/main/docs/assets/inside.svg" width="100%">
 </p>
 
-**The container.** Everything lives in places: threads, projects, teams, orgs and exos, which you make when you need them (`egzoscore mk`); your personal root, the inbox and `global` come with every container. A place holds items of seven kinds (memories, preferences, rules, skills, files, integrations and aliases), stored in a SQLite file and a folder under `~/.egzos`, or in Postgres and an S3-compatible store.
+**The container.** Everything lives in places: threads, projects, teams, orgs and exos (a branch beside your org tree that inherits nothing from it), which you make when you need them (`egzoscore mk`); your personal root, the inbox and `global` come with every container. A place holds items of seven kinds (memories, preferences, rules, skills, files, integrations and aliases), stored in a SQLite file and a folder under `~/.egzos`, or in Postgres and an S3-compatible store.
 
 **Six capabilities.** A token carries capabilities, not a role name: `fetch` (read), `remember` (write new items), `organize` (move and structure), `publish` (widen who can see), `curate` (quarantine) and `admin` (settings and tokens). Promoting an item and saying yes to a widening are for a person only: no token can do them, an admin token included.
 
-**One door.** Every way in reaches the same container under the same checks: the command `egzoscore`, MCP over stdio (`egzoscore serve --mcp`) and over HTTP at `/mcp`, the REST door at `/v1/` (`egzoscore serve --http`), and the lifeboat, a local web page (`egzoscore web`) served on 127.0.0.1 only. At the REST door, a place that does not exist, one the token does not cover and one it may not act on all get the same answer, `404 {"error":"not_found"}`, so a refusal does not reveal what exists.
+**One door.** Every way in reaches the same container, with the same tokens and capabilities: the command `egzoscore`, MCP over stdio (`egzoscore serve --mcp`) and over HTTP at `/mcp`, the REST door at `/v1/` (`egzoscore serve --http`), and the lifeboat, a local web page (`egzoscore web`) served on 127.0.0.1 only. At the REST door, a place that does not exist, one the token does not cover and one it may not act on all get the same answer, `404 {"error":"not_found"}`, so a refusal does not reveal what exists.
 
 **The ledger.** Every read, write, move, approval and denial is an entry in a hash chain, and `egzoscore audit tail` shows the latest ones. `egzoscore audit verify` walks the chain from its first entry and fails at the first break; the chain is hashed, not signed.
 
