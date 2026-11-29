@@ -19,6 +19,7 @@ import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, urlencode
 
 from egzos._ids import ulid
@@ -37,7 +38,7 @@ class BlobStore:
 
     @staticmethod
     def digest(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()
+        return _HASH(data).hexdigest()
 
     def put(self, data: bytes) -> str:
         sha = self.digest(data)
@@ -116,6 +117,18 @@ class BlobStore:
         if not _is_digest(sha):
             return False
         return (self.root / "sha256" / sha).exists()
+
+    def _intact(self, sha: str) -> bool:
+        """What `get` answers about the promoted bytes at `sha`: whether they are there and hash
+        to it, read a `PIECE` at a time and kept by no one, for a removal's step (storage.md §4).
+        A read that fails raises, as `get`'s does."""
+        if not _is_digest(sha):
+            return False  # never a path built from a value that is not a digest
+        path = self.root / "sha256" / sha
+        if not path.exists():
+            return False
+        with open(path, "rb") as f:
+            return _hashed(f) == sha
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]): an orphan's discard or a staged
@@ -236,6 +249,18 @@ def put_url(origin: str, address: UploadAddress) -> str:
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+#: The one hash a content address is: `digest`'s of bytes held, `_hashed`'s of bytes read.
+_HASH = hashlib.sha256
+#: How much of a file `_hashed` holds at once.
+PIECE = 1 << 20
+
+
+def _hashed(f: BinaryIO) -> str:
+    """The content address of what `f` reads, as `digest` gives it, a `PIECE` at a time."""
+    h = _HASH()
+    while piece := f.read(PIECE):
+        h.update(piece)
+    return h.hexdigest()
 
 
 def _sync(path: Path) -> None:

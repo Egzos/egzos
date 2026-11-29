@@ -44,6 +44,7 @@ from egzos.store.blobs import (
     BlobStore,
     _check,
     _check_own,
+    _hashed,
     _is_digest,
     _is_own,
     grant_url,
@@ -164,6 +165,23 @@ class ObjectBlobStore:
 
     def exists(self, sha: str) -> bool:
         return _is_digest(sha) and self.op.exists(f"sha256/{sha}")
+
+    def _intact(self, sha: str) -> bool:
+        """The directory store's `_intact`, through the operator's reader, a `PIECE` at a time. A
+        key that is not there is False, as `get` answers it, whether the reader says so as the
+        operator does or as a file does; a read that fails on a key that is there raises."""
+        if not _is_digest(sha):
+            return False
+        key = f"sha256/{sha}"
+        try:
+            with self.op.open(key, "rb") as f:
+                return _hashed(f) == sha
+        except self._missing:
+            return False
+        except OSError:  # the reader's own error: a key gone, or a read that failed
+            if self.op.exists(key):
+                raise
+            return False
 
     def discard(self, sha: str) -> bool:
         """Delete STAGED bytes, never promoted ones ([0.3 · 44]); True if there were any. The
