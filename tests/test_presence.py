@@ -480,6 +480,57 @@ def test_a_failed_act_reverts_to_ready_with_the_error_line_and_a_lapse_says_noth
     assert "Sign and approve" in page and "class=note" not in page and "class=alarm" not in page
 
 
+def test_a_busy_store_on_the_tap_answers_503_on_the_same_page_and_stays_live():
+    import urllib.error
+    import urllib.request
+    from http.server import HTTPServer
+
+    from egzos._types import StorageBusy
+    from egzos.authz.presence import Tap
+
+    answers = [StorageBusy("driver text: lock held"), RuntimeError("no"), "done"]
+
+    def decide(outcome, windowed):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    tap = Tap(ACT, decide=decide)
+    httpd = HTTPServer(("127.0.0.1", 0), tap.handler())
+    host = f"127.0.0.1:{httpd.server_address[1]}"
+    url = f"http://{host}/tap/{tap.token}"
+
+    def press(step):  # one request through the loopback handler, as the browser sends it
+        t = threading.Thread(target=httpd.handle_request, daemon=True)
+        t.start()
+        req = urllib.request.Request(url, data=f"step={step}".encode(),
+                                     headers={"Origin": f"http://{host}"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                out = r.status, r.headers.get("Retry-After"), r.read().decode()
+        except urllib.error.HTTPError as e:
+            out = e.code, e.headers.get("Retry-After"), e.read().decode()
+        t.join(5)
+        return out
+
+    error = ("<p class=alarm role=status>That didn&#x27;t go through. Nothing changed. "
+             "Try again.</p>")
+    try:
+        press("arm")
+        status, retry, page = press("confirm")  # rest.md §3 `busy`, R9's row and words
+        assert (status, retry) == (503, "1") and error in page and "lock held" not in page
+        assert tap.outcome is None and "Sign and approve" in page and tap.live(f"/tap/{tap.token}")
+        press("arm")
+        status, retry, page = press("confirm")  # any other failure: 200, as before
+        assert (status, retry) == (200, None) and error in page
+        press("arm")
+        status, _, page = press("confirm")  # a later press goes through
+        assert status == 200 and "done" in page and tap.outcome == "approved"
+    finally:
+        httpd.server_close()
+
+
 def test_a_failed_act_is_on_the_chain_closes_its_window_and_prints_its_error_inert(box, capsys):
     p = Presence(box)
 

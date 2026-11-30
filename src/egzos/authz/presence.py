@@ -55,7 +55,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from egzos._term import safe
-from egzos._types import CONTAINER_CONFIG_DEFAULTS
+from egzos._types import CONTAINER_CONFIG_DEFAULTS, StorageBusy
 from egzos.authz import values
 from egzos.container import OWNER, Container
 from egzos.model import Token
@@ -722,13 +722,15 @@ class Tap:
 
     def _answer(self) -> tuple[int, str]:
         """The container's answer; or, if the act failed, R9's error row: back to ready, nothing
-        changed, the page still live so the person can try again."""
+        changed, the page still live so the person can try again. A busy store is rest.md §3's
+        `busy`: the same page and words with 503, and each host adds `Retry-After: 1`."""
         try:
             return 200, self.outcome_page(self._decided())
-        except Exception:
+        except Exception as e:
             self.outcome = None
             self.armed_until = 0.0
-            return 200, self.page(armed=False, error=TAP_COPY["act.error"])
+            status = 503 if isinstance(e, StorageBusy) else 200
+            return status, self.page(armed=False, error=TAP_COPY["act.error"])
 
     def _decided(self) -> str:
         if self.decide is not None:
@@ -800,6 +802,8 @@ def send_page(request: BaseHTTPRequestHandler, status: int, body: str) -> None:
     # `null`, and same_origin() refuses it, so the tap's own buttons would never land (#130).
     request.send_header("Referrer-Policy", "same-origin")
     request.send_header("X-Frame-Options", "DENY")
+    if status == 503:  # rest.md §3 `busy`: the store was busy, try again in a second
+        request.send_header("Retry-After", "1")
     request.send_header(
         "Content-Security-Policy",
         "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
