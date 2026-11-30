@@ -11,8 +11,8 @@ and `::test_reads_are_audited`.
 
 ## 1 · The vocabulary
 
-An appended event whose name is not in this list MUST be rejected. **Forty names are listed
-below**: thirty-one **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
+An appended event whose name is not in this list MUST be rejected. **Forty-one names are listed
+below**: thirty-two **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
 `authz.refuse`, `authz.reject`, `authz.render`, `authz.tally`, `authz.revoke_refuse` and
 `authz.grant`) are **decided, not running** — by the 0.3 freeze for the container's authorization
 server (`authorization-server.md` §5, §9.3, §11.9 and §12; [0.3 · 29, 31, 33, 36], #140, #144),
@@ -24,9 +24,10 @@ F5); `config.set` runs since
 `gate.pass.confirmed` and `item.copy` run with the REST door's confirm and copy (`rest.md` §4.2,
 v0.7 §V); `identity.credential` runs with the confirm's credentials (`rest.md` §4.3); and
 `upload.put` and `upload.discard` run with the artifact upload (`rest.md` §4.4); and `blob.delete`
-runs with the move to the place for deleted bytes, and `blob.purge` with its pass (`storage.md` §4). The typed
+runs with the move to the place for deleted bytes, and `blob.purge` with its pass (`storage.md` §4); and
+`node.remove` runs with the removal of an empty place (`rest.md` §4.8, v0.7 §AO). The typed
 vocabulary in this repository — `_types.py`'s `Event`, and the `EVENTS` tuple derived from it —
-carries **all forty**, the nine included: `AuditEntry.event` is typed `Event`, and each
+carries **all forty-one**, the nine included: `AuditEntry.event` is typed `Event`, and each
 emitter needs its member on the day it lands. So a validator written against `EVENTS` accepts an append
 under any of the nine today, and **nothing in this tree rejects one** — what is not running is the
 *emitter*: no code path serves an AS page or registers a client, so no such entry is ever
@@ -75,6 +76,7 @@ drift a reader resolves by guessing.
 | `upload.put` | an upload's bytes arrive: `outcome: staged`, or `refused` with `reason: length · hash · already`, `too_many_uploads` where an agent's bytes, or bytes an address delivers after its upload's hour, meet its person's 16, and `stalled · too_many_transfers`, on `rest.md` §4.4 item 2's route and on item 2a's, and `receiving` on item 2's alone | running |
 | `upload.discard` | an upload no item was written from is discarded, with its staged bytes unless another upload holds them: `bytes_deleted` (`rest.md` §4.4) | running |
 | `blob.delete` | an agent's kept file no person promoted is removed, in the tombstone's atomic step, and its bytes are in the place for deleted bytes with their record; the later deletion of its copy in the promoted store appends nothing, and the address may still resolve where a later write holds it. `subject` the `sha256`, `scope` the item's; `details`: `item`, `tombstone` (the `item.tombstone`'s `seq`), `purge_after` (UTC, 30 days after the removal; a later removal of the same address moves it) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run) | running |
+| `node.remove` | a person removes an empty place at once (`rest.md` §4.8, v0.7 §AO): `subject` the node, `scope` its parent; `details`: `type`, `name`, `made_by` (null where no agent's grant made it). Where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first: **decided, not running** until its code lands | running |
 | `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT. `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open and while the REST door or the lifeboat runs) | running |
 
 `blob.delete` names the remover as `item.tombstone` does. `blob.purge` is no person's act, and
@@ -96,12 +98,12 @@ name is:
 A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
 them.
 
-**Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**). These join the
-table above, its count and `_types.py`'s `Event` together, on the day code appends them:
+**Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**). This joins the
+table above, its count and `_types.py`'s `Event` together, on the day code appends it (`node.remove`
+joined it with the removal of an empty place):
 
 | name | appended when | `subject` · `scope` · `details` |
 |---|---|---|
-| `node.remove` | a person removes a place, or one under it in the same step; where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first (`rest.md` §4.8) | the node · its parent · `type`, `name`, `made_by` |
 | `node.keep` | a person keeps a place an agent made | the node · its parent · `made_by`, the agent that made the place |
 
 A `name` is untrusted display data, as `node.create`'s is; every reader escapes it.

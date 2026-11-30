@@ -47,6 +47,7 @@ UPLOAD_EVENTS = ("upload.put", "upload.discard")
 # storage.md §4's move to the place for deleted bytes and its pass (v0.7 §AN), entering with
 # their code.
 DELETED_EVENTS = ("blob.delete", "blob.purge")
+PLACE_EVENTS = ("node.remove",)  # rest.md §4.8: the removal of an empty place
 
 # The nineteen names events.md §1 carried before this PR, unchanged and in place.
 PRIOR_EVENTS = (
@@ -75,9 +76,9 @@ PRIOR_EVENTS = (
 def test_event_is_the_prior_nineteen_then_authz_owner_state_rest_identity_confirm_upload_deleted():
     assert t.EVENTS == (
         PRIOR_EVENTS + AUTHZ_EVENTS + OWNER_STATE_EVENTS + REST_EVENTS + IDENTITY_EVENTS
-        + CONFIRM_EVENTS + UPLOAD_EVENTS + DELETED_EVENTS
+        + CONFIRM_EVENTS + UPLOAD_EVENTS + DELETED_EVENTS + PLACE_EVENTS
     )
-    assert len(t.EVENTS) == len(set(t.EVENTS)) == 40
+    assert len(t.EVENTS) == len(set(t.EVENTS)) == 41
 
 
 def test_authz_family_is_exactly_the_nine():

@@ -320,9 +320,11 @@ an agent's grant (§4.8) makes a place only where it holds `organize` and `fetch
 answers it otherwise (**decided**, v0.7 §AO; #479; **not running** until its code lands, and until
 then an agent's grant, too, needs only coverage of the parent);
 a create above the floor without `admin` is §3's refusal, not the CLI's "needs admin" text (#155).
-The two rows `DELETE /v1/scopes/{id}` and `POST /v1/scopes/{id}/keep` are **decided** (v0.7 §AO;
-#479), and **not running** until their code lands: until then each is §3's refusal, as a path no
-route declares.
+The row `DELETE /v1/scopes/{id}` is **decided** (v0.7 §AO, §AP; #479), and **running** for an
+empty place, which goes at once (§4.8); every other place the caller covers answers its `409`
+`{"error": "not_empty"}` until the rest of §4.8 lands (**not running**). The row
+`POST /v1/scopes/{id}/keep` is **decided** (v0.7 §AO; #479), and **not running** until its code
+lands: until then it is §3's refusal, as a path no route declares.
 
 **Lists are viewer-scoped and complete.** `fetch`, `find`, `inbox`, `scopes` and `pending` return
 what the token may see and nothing else: no count of what was withheld, no marker where something
@@ -846,8 +848,8 @@ the CLI or the lifeboat (`identity.md` §4).
     it. The door takes each place as an id alone (above; **running**), and finds it at each leg:
     one that names no node the caller covers is §3's refusal; and a place that has left the caller's coverage is §3's refusal by the bound. In each
     case nothing is registered. No route or command moves a place (**running**), and a person
-    removes a place only as §4.8 has it (**decided**, v0.7 §AO, §AP; **not running** until its
-    code lands, and until then no route or command removes a place),
+    removes a place only as §4.8 has it (**decided**, v0.7 §AO, §AP; **running** for an empty
+    place, and **not running** for the rest until its code lands),
     and a place is renamed only as §4.5 has it (**not running** until its code lands); these
     answers do not turn on which act changed it. Two rules are owed before
     any door removes a place, and are **running**: that a scope is read as an id alone (above); and
@@ -1896,12 +1898,14 @@ gate entry. **decided**, and
 **Where a write lands.** Every write that lands an item or a place in a place (a move, a copy, a
 confirmed move, an approved proposal, a save, an upload's finish, a place made) finds that place
 again, by its id, under the write lock in which it lands, and lands nothing where the place is
-gone. **a1p**, and **not running** until its code lands.
+gone. **a1p**, **running**.
 
 **Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}`: an
 empty one at once, as v0.7 §AO has it; and one that holds things with what it holds, after a
 notice of the counts and the person's yes, never where it holds another person's things (the
-Chief, v0.7 §AP). **decided**, and **not running** until its code lands. The rest of this
+Chief, v0.7 §AP). **decided**; the removal of an empty place and the places never removed
+**run**, and the rest is **not running** until its code lands, a covered place that is not empty
+answering the `409` below until then. The rest of this
 paragraph binds that ruling; where a clause is the operator's and not the Chief's it is marked
 **a1p**.
 
@@ -1918,7 +1922,8 @@ another person's does.
 - **An empty place goes at once, and only an empty one** (v0.7 §AO; **decided**): no live item is
   in it; no live place is under it; no held or orphaned upload names it; no open proposal names
   it; and no artifact removed from it has its bytes in the place for deleted bytes within their 30
-  days (`storage.md` §4). It answers `{"result": "removed"}` and appends `node.remove`.
+  days (`storage.md` §4). It answers `{"result": "removed"}` and appends `node.remove`
+  (**running**).
 - **A place that is not empty holds things, and goes for the person who made it, with the
   confirm** (§4.2; **decided**). The first request removes nothing. Its first
   leg answers `newly: []` and names what would go, `"removes": {"node", "type", "name", "places",
@@ -1969,7 +1974,8 @@ The removal runs under the same write lock as the writes that land in a place, w
 caller holds on the place, who made each place, whose each item is, and every grant, registration
 or token serving anyone but the caller that names the place or a place under it read again under
 it. No read finds a removed node, and a grant, a registration or a token that names one covers
-nothing there. **decided**, and **not running** until its code lands.
+nothing there. **decided**; **running** for an empty place and for every read of a removed node,
+and **not running** for the rest until its code lands.
 
 **Removing a place another's access names.** A place that no grant, registration or token
 serving anyone but the caller names, and under which no place is so named, is removed as above.

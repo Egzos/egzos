@@ -56,14 +56,15 @@ under it (R11). **running.**
 A person removes an empty `project` or `thread` at once, and one that holds things, where they
 made it, with the confirm, with every place and item in it, never where another person's place
 or item is in it or under it (`rest.md` §4.8); `init`'s nodes are never
-removed. A removed node is marked, never read again, and covers nothing. **decided, not running**
-(v0.7 §AO, §AP).
+removed. A removed node is marked, never read again, and covers nothing. **decided** (v0.7 §AO,
+§AP): **running** for an empty place, for `init`'s nodes and for a removed node; **not running**
+for a place that holds things.
 
 ### Paths are computed, never stored
 
 A node persists `{id, type, name, parent, created_at}`, with `made_by`, `named_by` and `made_for`
 where an agent made or named it (`rest.md` §4.8; **decided, not running**, v0.7 §AO) and
-`removed_at` once a person removed it (**a1p**, **not running**): **the parent pointer is the only
+`removed_at` once a person removed it (**a1p**, **running**): **the parent pointer is the only
 location state**, and the path is derived by walking it (`NodeService.path`). Moving a node is a
 metadata update — zero bytes move (v0.4 §16). Each ancestor renders root-first as `type:name`,
 except `global`, which renders bare: `user:self/org:acme/project:p`. **running.** `resolve_ref` accepts **either a node id or a path tail** — `project:health`,

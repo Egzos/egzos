@@ -795,7 +795,17 @@ class TrustEngine:
         item.trust = {"status": "unverified"}
         return True
 
+    def _landing(self, to: Node) -> Node:
+        """The destination as it stands under the caller's write lock (rest.md §4.8, "Where a write
+        lands"): a place that is gone, removed included, takes nothing, the same answer as one
+        that never was."""
+        current = self.backend.get_node(to.id)
+        if current is None:
+            raise TrustError("not found")
+        return current
+
     def _do_move(self, item: ContextItem, to: Node, actor: str, principal: str) -> None:
+        to = self._landing(to)
         frm = item.scope
         item.scope = to.id
         item.visibility["ring"] = to.type
@@ -809,6 +819,7 @@ class TrustEngine:
         """A new item at `to`: a fresh id, unverified (a copy is a new write), derived from the
         source, so quarantining the source reaches the copy too. An artifact's bytes are not
         duplicated: the copy names the same `content.sha256` ([0.3 · 41]'s dedup)."""
+        to = self._landing(to)
         now = now_iso()
         new = ContextItem.from_dict(item.to_dict())
         new.id = ulid()
