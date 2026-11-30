@@ -177,28 +177,31 @@ def test_a_session_ended_during_its_commit_is_not_busy(backend, where, every_log
 
 def test_a_database_away_fails_that_use_and_the_next_connects(backend, where, every_log,
                                                               monkeypatch):
+    from egzos.backends.postgres import CONNECT_TIMEOUT
     backend.put_node(_node("a"))
-    connect, calls = backend._connect, []
+    connect, calls, now = backend._connect, [], [0.0]
 
     def away_once():
         calls.append(1)
         if len(calls) % 2:
+            now[0] += CONNECT_TIMEOUT  # a server that never answers takes the attempt's whole bound
             raise psycopg.OperationalError(f"{where.conninfo} refused")  # libpq's can name it
         return connect()
 
     monkeypatch.setattr(backend, "_connect", away_once)
+    monkeypatch.setattr(backend, "_clock", lambda: now[0])
     _end(backend, where)
     with pytest.raises(psycopg.OperationalError) as read:
         backend.get_node("a")
     assert not isinstance(read.value, StorageBusy) and len(calls) == 1
     with pytest.raises(psycopg.OperationalError):  # inside the pause: no attempt
         backend.get_node("a")
-    _pause_ends(backend, monkeypatch)
+    now[0] += 60
     assert backend.get_node("a") == _node("a") and len(calls) == 2
     _end(backend, where)
     with pytest.raises(StorageBusy) as busy:  # a block: nothing was sent, so nothing written
         backend.put_node(_node("b"))
-    _pause_ends(backend, monkeypatch)
+    now[0] += 60
     backend.put_node(_node("c"))
     assert len(calls) == 4 and backend.get_node("b") is None
     assert backend.get_node("c") == _node("c")

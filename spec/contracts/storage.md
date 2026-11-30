@@ -492,9 +492,9 @@ and how a container names its own.
     so a database restored to an earlier point without its home stops: its counters and revocations
     would be older than the home's (§3.1; `identity.md` §4). A connection the backend opens later is
     checked as the open checks before anything is read through it, against the first entry's hash
-    and the newest entry this container knows was committed (a server in recovery is a failed
-    attempt); one that fails stops the container's use of the database for the life of the process,
-    and a clean close then records nothing. **a1p** (#420), running on postgres.
+    and the newest entry this process knows was committed (a standby is a failed attempt); one
+    that fails, or finds a chain the process was never given to check, stops its use of the
+    database for good, and a clean close records nothing. **a1p** (#420), running on postgres.
 
   The operator restores the home, or rebinds it on the host, an act whose shape enters with its
   code (`TODO(a1p)`, #283, with the hosted home's provisioning). What the binding cannot catch is

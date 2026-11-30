@@ -298,8 +298,8 @@ class HomeBinding:
         except self._error:
             return
         seen = backend.seen
-        if last is not None and (seen is None or last["seq"] > seen[0]
-                                 or (last["seq"], last["hash"]) == seen):
+        if last is not None and seen is not None and (
+                last["seq"] > seen[0] or (last["seq"], last["hash"]) == seen):
             self._write(self.first, last)
 
     def _write(self, first: str, last: dict[str, Any]) -> None:

@@ -413,6 +413,20 @@ def test_a_database_restored_without_its_home_stops(db, tmp_path):
     _stops("restored", tmp_path, place.password, place.url)
 
 
+def test_a_process_opened_before_its_home_was_made_stops_on_a_later_connection(db, tmp_path):
+    from egzos.backends.postgres import DatabaseStopped
+    db.use(db.place())
+    a = db.open(tmp_path)  # opened on an unmade home: never bound
+    db.open(tmp_path).init()  # another process makes it
+    before, pid = (tmp_path / BINDING_FILE).read_bytes(), a.backend.db.info.backend_pid
+    db.owner.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    assert any(not db.owner.execute("SELECT 1 FROM pg_stat_activity WHERE pid = %s",
+                                    (pid,)).fetchone() for _ in range(5000))
+    pytest.raises(DatabaseStopped, a.backend.audit_last)
+    a.close()
+    assert (tmp_path / BINDING_FILE).read_bytes() == before
+
+
 @pytest.mark.parametrize(("case", "put_back"), [
     ("restored", "DELETE FROM {0}.audit WHERE seq > 1"),
     ("mismatch", "UPDATE {0}.audit SET hash = 'theirs' WHERE seq = 1")])

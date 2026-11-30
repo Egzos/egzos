@@ -53,6 +53,9 @@ from egzos.store.deleted import kept_by_agent_id
 log = logging.getLogger(__name__)
 
 
+UNBOUND = "the container stops (unbound): the database holds a chain made since it was opened"
+
+
 class DatabaseStopped(RuntimeError):
     """A later connection failed the binding's checks (storage.md §3.7): nothing more is read or
     written for the life of the process. Never `StorageBusy`: the door answers `internal`."""
@@ -430,14 +433,14 @@ class PostgresBackend:
         self._after: list[Callable[[], object]] = []  # what waits for that commit
         # The binding's (§3.7): the first entry's hash, the newest entry this process knows was
         # committed, `(seq, hash)`, the stops' words, and the stop a later connection met, for good.
-        self._first, self.seen, self._words, self.stopped = None, None, {}, None
+        self._first, self.seen, self._words, self.stopped = None, None, {"unbound": UNBOUND}, None
 
     def __repr__(self) -> str:
         return f"<PostgresBackend schema={self._schema!r}>"  # never the connection string
 
     def bind(self, first: str, last: dict[str, Any], words: dict[str, str]) -> None:
         """Set by the home's binding once its checks pass, for `_vet` to check against."""
-        self._first, self.seen, self._words = first, (last["seq"], last["hash"]), words
+        self._first, self.seen, self._words = first, (last["seq"], last["hash"]), dict(words)
 
     def _advance(self, seq: int, hash: str) -> None:
         """Only on certainty (a COMMIT that went through, or a read outside any block), forward."""
@@ -463,15 +466,15 @@ class PostgresBackend:
             raise DatabaseStopped(self._words[self.stopped])
         if self._failed_at is not None and self._clock() - self._failed_at < RETRY_PAUSE:
             return False  # no network inside the pause
-        self._failed_at = self._clock()
         try:
             fresh = self._connect()
+            try:
+                case = self._vet(fresh)
+            except psycopg.Error:  # its read failed: a failed reconnect, as an unreachable database
+                fresh.close()
+                raise
         except psycopg.Error:
-            return False
-        try:
-            case = self._vet(fresh)
-        except psycopg.Error:  # its read failed: a failed reconnect, as an unreachable database
-            fresh.close()
+            self._failed_at = self._clock()  # from the failure, however long the attempt took
             return False
         self._failed_at = None
         if case:
@@ -488,8 +491,8 @@ class PostgresBackend:
         recovery, a standby, is a failed attempt: a failover in progress ends on its own."""
         if db.execute("SELECT pg_is_in_recovery()").fetchone() != (False,):
             raise psycopg.OperationalError("the server is in recovery")
-        if self._first is None or self.seen is None:  # given nothing: a home being made
-            return None
+        if self._first is None or self.seen is None:  # given nothing: an unchecked chain stops
+            return "unbound" if db.execute("SELECT 1 FROM audit LIMIT 1").fetchone() else None
         at = lambda seq: db.execute(  # noqa: E731
             "SELECT hash FROM audit WHERE seq = %s", (seq,)).fetchone()
         if at(1) != (self._first,):
