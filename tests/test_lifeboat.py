@@ -924,3 +924,18 @@ def test_the_promoted_line_sits_with_the_stamp_unlabelled(lb):
     assert "<dt>promoted</dt>" not in page
     assert re.search(r'stamp--verified">verified</span> promoted \d\d:\d\d:\d\d · manifest sha256 ',
                      page)
+
+
+def test_an_item_stored_with_a_lossy_inline_shows_no_lossy_text(lb, tmp_path):
+    """#407: a small text file an older container stored with a lossy `inline` shows no body;
+    its bytes are the download's, and the record is not rewritten by the read."""
+    boat, client, _ = lb
+    t = boat.c.require_token()
+    (tmp_path / "old.txt").write_bytes(b"caf\xe9 lossy body")
+    item = boat.c.store.add(file=tmp_path / "old.txt", token=t, actor=OWNER,
+                            principal="interactive")
+    item.content["inline"] = "caf\ufffd lossy body"
+    boat.c.backend.put(item)
+    page = client.get(f"/items/{item.id}").text
+    assert "lossy body" not in page and "\ufffd" not in page
+    assert boat.c.backend.get(item.id).content["inline"] == "caf\ufffd lossy body"

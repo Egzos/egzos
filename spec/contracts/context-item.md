@@ -73,6 +73,11 @@ artifact sets `filename` and nothing else. **a1p** (v0.7 §AK), **not running.**
 - `inline` carries the bytes on the item **only** when **both** hold: `size` is at or below
   `blobs.inline_max_bytes`, **and** `mime` matches `text/*`. Otherwise `inline` is absent.
   **running** (the skeleton's threshold is the constant 64 KiB).
+- A third condition holds too: the bytes are valid UTF-8, so that `inline` encoded as UTF-8 hashes
+  to `sha256`; otherwise `inline` is absent and a read carries a grant (`rest.md` §6 item 2). A
+  reader meets no `inline` that is not exact, for items written before this clause too: a read
+  leaves off a stored `inline` whose UTF-8 encoding does not hash to `sha256`, and never rewrites
+  the record. **a1p** (#407, running).
 - The threshold is container configuration — `blobs.inline_max_bytes`, default 64 KiB. The config
   object is defined in `container.md`; this document only references it. **decided, not running**
   (the skeleton has no config surface; the value is a constant).

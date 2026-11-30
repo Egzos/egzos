@@ -73,7 +73,7 @@ from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, surv
 from egzos.places import remove as remove_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
-from egzos.serving import readable
+from egzos.serving import readable, without_lossy_inline
 from egzos.store.blobs import ADDRESS_QUERY, PIECE, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
@@ -137,7 +137,7 @@ def pending_body(c: Container, token: Token) -> dict[str, list[dict[str, Any]]]:
             created = calendar.timegm(time.strptime(i.lifecycle["created_at"],
                                                     "%Y-%m-%dT%H:%M:%SZ"))
             old = i.id in waiting and created <= cutoff
-            (staged if old else items).append(i.to_dict())
+            (staged if old else items).append(without_lossy_inline(i.to_dict()))
     proposals = [p for p in queue["proposals"] if c.trust.decides_over(token, p)]
     wire = [{("from" if k == "from_" else k): v for k, v in p.items()} for p in proposals]
     orphans = c.uploads.orphans(token, admin=token.has("admin") and "*" in token.scopes)
@@ -385,8 +385,8 @@ class Door:
         return place(self.c, node)
 
     def entry(self, item: dict[str, Any], node: Node, shadowed_by: str | None = None) -> dict:
-        return {"item": item, "layer": self.c.nodes.path(node), "layer_type": node.type,
-                "shadowed_by": shadowed_by}
+        return {"item": without_lossy_inline(item), "layer": self.c.nodes.path(node),
+                "layer_type": node.type, "shadowed_by": shadowed_by}
 
     def readable(self, token: Token, item, node: Node) -> bool:
         """Whether `GET /v1/items/{id}` serves the item to this token (§3's list)."""
@@ -546,8 +546,10 @@ def create_app(
     def with_pull(token: Token, entry: dict[str, Any]) -> dict[str, Any]:
         """§6: an artifact whose bytes do not ride inline carries Trust's grant and its URL beside
         the item (§4.1), or nothing. Decided on the item as served: one small and `text/*` enough
-        to ride inline that does not (an agent's, promoted after its write) is asked about too."""
-        item = entry["item"]
+        to ride inline that does not (an agent's, promoted after its write) is asked about too,
+        and so is one whose stored `inline` is not exact (#407): it is served without it."""
+        item = without_lossy_inline(entry["item"])
+        entry = {**entry, "item": item}
         if item["kind"] != "artifact" or "inline" in item["content"]:
             return entry
         grant = c.trust.authorize_pull(token, ContextItem.from_dict(item))
@@ -941,7 +943,7 @@ def create_app(
                 return _json(200, {"result": "pending", "proposal": r["proposal"]["id"]})
             landed = c.store.get(item.id) if act == "move" else r["item"]
             return _json(200, {"result": "moved" if act == "move" else "copied",
-                               "item": landed.to_dict()})
+                               "item": without_lossy_inline(landed.to_dict())})
         if proof is None:
             return first_leg(
                 token, act=act, subject=item.id, destination=to.id, delta=delta, origin=origin
@@ -973,7 +975,7 @@ def create_app(
                 token, act=act, subject=item.id, destination=to.id, delta=delta, origin=origin
             )
         return _json(200, {"result": "moved" if act == "move" else "copied",
-                           "item": landed.to_dict()})
+                           "item": without_lossy_inline(landed.to_dict())})
 
     @app.post("/v1/items/{item_id}/move")
     async def move(request: Request, item_id: str):
@@ -1034,7 +1036,8 @@ def create_app(
             # A move's item is where it went; a copy's is the new one, not its source.
             made = result.get("copies") or p["items"]
             landed = c.store.get(made[0])
-            return _json(200, {"result": "executed", "item": landed.to_dict() if landed else None})
+            return _json(200, {"result": "executed",
+                               "item": without_lossy_inline(landed.to_dict()) if landed else None})
         return _json(200, {"result": outcome})
 
     @app.post("/v1/pending/{proposal_id}/approve")
@@ -1187,7 +1190,8 @@ def create_app(
             return first_leg(
                 token, act="promote", subject=item.id, destination=None, delta=[], origin=origin
             )
-        return _json(200, {"result": "promoted", "item": promoted.to_dict()})
+        return _json(200, {"result": "promoted",
+                           "item": without_lossy_inline(promoted.to_dict())})
 
     # -- what this door serves (§4.6) -----------------------------------------------------------
     @app.get("/v1/limits")

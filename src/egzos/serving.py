@@ -7,10 +7,12 @@ here too (§3, §4.7), so the tool serves no item its route would not."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from egzos._types import CONTRACT_VERSION, DoorFeature
 from egzos.model import VERIFIED_ONLY_KINDS, ContextItem, Node, Token
+from egzos.store.blobs import BlobStore
 from egzos.store.find import shown
 from egzos.store.uploads import AGENT_BYTELESS_MAX, FILE_CALL_MAX_BYTES, MAX_HELD
 
@@ -55,3 +57,29 @@ def readable(c: Container, token: Token, item: ContextItem, node: Node) -> bool:
     if item.kind in VERIFIED_ONLY_KINDS and item.status != "verified":
         return False
     return token.has("fetch") and c.trust.covers(token, node) and shown(c, token, item, node)
+
+
+def exact_inline(content: Mapping[str, Any]) -> str | None:
+    """`inline` only when exact (context-item.md §3; #407): its UTF-8 encoding hashes to
+    `content.sha256`, so a lossy copy an older container stored reads as bytes by grant. `None`
+    is "none"; `""` is an empty file's. Hashes at most `blobs.inline_max_bytes`, caching nothing."""
+    text = content.get("inline")
+    if not isinstance(text, str):
+        return None
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate: no bytes it could be
+        return None
+    if content.get("size") not in (None, len(data)):
+        return None  # the cheap check first; the digest decides
+    return text if BlobStore.digest(data) == content.get("sha256") else None
+
+
+def without_lossy_inline(item: dict[str, Any]) -> dict[str, Any]:
+    """The item as served: an `inline` not exact is left off in a new `content` (rest.md §6)."""
+    content = item.get("content") or {}
+    if item.get("kind") != "artifact" or "inline" not in content:
+        return item
+    if exact_inline(content) is not None:
+        return item
+    return {**item, "content": {k: v for k, v in content.items() if k != "inline"}}

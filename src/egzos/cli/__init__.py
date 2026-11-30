@@ -30,6 +30,7 @@ from egzos.backends.base import malformed
 from egzos.container import OWNER, Container, HomeBindingError
 from egzos.identity import ConfigError, LastAdmin
 from egzos.model import Node
+from egzos.serving import without_lossy_inline
 from egzos.store.items import StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
 from egzos.trust import TrustError
@@ -295,7 +296,7 @@ def ls(
         withheld=held - len(rows),  # what the serving policy kept back, as the door records it
     )
     _out(
-        [{"scope": c.nodes.path(n), **i.to_dict()} for n, i in rows],
+        [{"scope": c.nodes.path(n), **without_lossy_inline(i.to_dict())} for n, i in rows],
         "\n".join(
             f"{i.id}  {i.kind:<10} {i.status:<10} {c.nodes.path(n)}  "
             f"“{i.content.get('auto_title', '')}”"
@@ -336,7 +337,9 @@ def fetch(
         )
     if r["withheld"]:
         lines.append(f"  ({r['withheld']} item(s) not served under the layer policies)")
-    _out(r, "\n".join(lines))
+    # as the door serves an entry: no `inline` that is not exact (context-item.md §3, #407)
+    served = [{**e, "item": without_lossy_inline(e["item"])} for e in r["items"]]
+    _out({**r, "items": served}, "\n".join(lines))
 
 
 @app.command()
@@ -372,7 +375,7 @@ def find(
     )
     _out(
         [
-            {"n": i + 1, "scope": c.nodes.path(n), **item.to_dict()}
+            {"n": i + 1, "scope": c.nodes.path(n), **without_lossy_inline(item.to_dict())}
             for i, (n, item) in enumerate(hits)
         ],
         "\n".join(
@@ -567,8 +570,9 @@ def _decide(c: Container, token, ref: str, *, asked: str = "approve") -> None:
                 return TAP_COPY["tap.invalid"]
             item = c.trust.promote(item, token=token, actor=OWNER)
             by = item.provenance["approved_by"]
-            result["out"] = (item.to_dict(), f"{item.id} → verified  (approved_by {by}, "
-                                             f"manifest {item.trust['manifest'][:12]}…)")
+            result["out"] = (without_lossy_inline(item.to_dict()),
+                             f"{item.id} → verified  (approved_by {by}, "
+                             f"manifest {item.trust['manifest'][:12]}…)")
             return outcome_text(act, "approved", closes=closes)
         except TrustError as e:
             result["error"] = str(e)

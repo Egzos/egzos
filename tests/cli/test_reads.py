@@ -94,6 +94,27 @@ def _ls_answers(c, capsys, monkeypatch, token):
     return seen
 
 
+def test_ls_fetch_and_find_show_no_inline_that_is_not_exact(home, capsys, tmp_path):
+    """context-item.md §3 (#407): a lossy `inline` an older container stored is left off in
+    `--json`, as the door leaves it off; an exact one stays."""
+    c = Container(home)
+    owner = c.auth.interactive_token()
+    a = c.nodes.create("project", "alpha", c.nodes.user_root(), token=owner, **KW)
+    (tmp_path / "old.txt").write_bytes(b"caf\xe9")
+    (tmp_path / "new.txt").write_bytes("café".encode())
+    old = c.store.add(file=tmp_path / "old.txt", scope=a, token=owner, **KW)
+    new = c.store.add(file=tmp_path / "new.txt", scope=a, token=owner, **KW)
+    old.content["inline"] = b"caf\xe9".decode("utf-8", errors="replace")  # as stored before #407
+    c.backend.put(old)
+    c.close()
+    _, listed = _json(capsys, ["ls", "--scope", "project:alpha"])
+    _, fetched = _json(capsys, ["fetch", "project:alpha"])
+    _, found = _json(capsys, ["find", "kind:artifact"])
+    for rows in (listed, [e["item"] for e in fetched["items"]], found):
+        by_id = {r["id"]: r["content"] for r in rows}
+        assert "inline" not in by_id[old.id] and by_id[new.id]["inline"] == "café"
+
+
 def test_ls_answers_a_token_without_fetch_as_one_that_covers_nothing(home, capsys, monkeypatch):
     c = Container(home)
     owner = c.auth.interactive_token()

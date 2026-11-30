@@ -1752,7 +1752,8 @@ means no tool saves that file, and the caller tells its person the size and the 
 address after a wait, once its own or its person's other transfers end (`too_many_transfers`) or
 its person frees a slot (`too_many_uploads`); `too_many_bytes` means its person makes room by
 removing or promoting its files; `egzos_get` returns a text file up to
-`inline_max_bytes` in `content`, with no `download`, and a `download.url` is fetched once by the
+`inline_max_bytes` whose bytes are UTF-8 (#407) in `content`, with no `download`, and a
+`download.url` is fetched once by the
 caller's own code with no bearer; a file answered `"served": false` is kept, waits for its person
 and is served back once its person promotes it; and whether an agent's file is kept at once on this
 container or waits for its person. The tools that hand out `put_url` also say that it
@@ -2108,6 +2109,11 @@ So do §4.5's `item.rename` and `node.rename`, named meanwhile beneath `events.m
 
 1. When a read in §4 serves an `artifact` item, `inline` carries the bytes only when the size is at
    or below `blobs.inline_max_bytes` **and** `mime` matches `text/*`.
+   **a1p** (#407, running): a third condition holds too, the bytes are valid UTF-8, so that
+   `inline` encoded as UTF-8 hashes to `content.sha256`; otherwise `inline` is absent and item 2
+   applies. No answer of this door carries an `inline` that is not exact, for items written before
+   this sentence too: a list, an item, `GET /v1/pending`, and the item a move, a copy, an approve
+   or a promote answers with (`context-item.md` §3).
 2. Otherwise (**a1p**: whenever `inline` does not carry the bytes) the door asks Trust:
    `Trust.authorize_pull(token, item) -> BlobGrant | silence`. Trust applies the same capability,
    coverage and serving check as a fetch: **artifact download IS fetch**. A minted grant appends

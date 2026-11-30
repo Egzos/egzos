@@ -821,9 +821,11 @@ class TrustEngine:
         """A new item at `to`: a fresh id, unverified (a copy is a new write), derived from the
         source, so quarantining the source reaches the copy too. An artifact's bytes are not
         duplicated: the copy names the same `content.sha256` ([0.3 · 41]'s dedup)."""
+        from egzos.serving import without_lossy_inline  # a copy stores no lossy `inline` (#407)
+
         to = self._landing(to)
         now = now_iso()
-        new = ContextItem.from_dict(item.to_dict())
+        new = ContextItem.from_dict(without_lossy_inline(item.to_dict()))
         new.id = ulid()
         new.scope = to.id
         new.trust = {"status": "unverified"}
