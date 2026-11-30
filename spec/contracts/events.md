@@ -37,7 +37,7 @@ drift a reader resolves by guessing.
 | event | emitted when | status |
 |---|---|---|
 | `container.init` | a container is initialised | running |
-| `node.create` | a container node is created (`auto: true` for pure-capture threads) | running |
+| `node.create` | a container node is created (`auto: true` for pure-capture threads; `made_by` where an agent's grant made it or a capture opened it for one, **decided, not running**, v0.7 §AO) | running |
 | `item.add` | an item is written — always at `status: unverified` | running |
 | `blob.put` | blob bytes are stored | running |
 | `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
@@ -95,6 +95,16 @@ name is:
 
 A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
 them.
+
+**Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**). These join the
+table above, its count and `_types.py`'s `Event` together, on the day code appends them:
+
+| name | appended when | `subject` · `scope` · `details` |
+|---|---|---|
+| `node.remove` | a person removes an empty place; where another's access names it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts (`rest.md` §4.8) | the node · its parent · `type`, `name`, `made_by` |
+| `node.keep` | a person keeps a place an agent made | the node · its parent · `made_by`, the agent that made the place |
+
+A `name` is untrusted display data, as `node.create`'s is; every reader escapes it.
 
 **`gate.pass.silent` is silent to the user, never to the log.** A zero-delta move is not an
 unaudited move; it is an audited move that does not interrupt anyone.

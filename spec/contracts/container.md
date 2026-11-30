@@ -53,12 +53,18 @@ compares it outward, or offers it in a container-type menu is wrong against this
 case. `init` creates it and there is one; pure capture opens an auto-created, auto-titled `thread`
 under it (R11). **running.**
 
+A person removes an empty `project` or `thread` (`rest.md` §4.8); `init`'s nodes are never
+removed. A removed node is marked, never read again, and covers nothing. **decided, not running**
+(v0.7 §AO).
+
 ### Paths are computed, never stored
 
-A node persists `{id, type, name, parent, created_at}`: **the parent pointer is the only location
-state**, and the path is derived by walking it (`NodeService.path`). Moving a node is a metadata
-update — zero bytes move (v0.4 §16). Each ancestor renders root-first as `type:name`, except
-`global`, which renders bare: `user:self/org:acme/project:p`. **running.** `resolve_ref` accepts **either a node id or a path tail** — `project:health`,
+A node persists `{id, type, name, parent, created_at}`, with `made_by`, `named_by` and `made_for`
+where an agent made or named it (`rest.md` §4.8; **decided, not running**, v0.7 §AO) and
+`removed_at` once a person removed it (**a1p**, **not running**): **the parent pointer is the only
+location state**, and the path is derived by walking it (`NodeService.path`). Moving a node is a
+metadata update — zero bytes move (v0.4 §16). Each ancestor renders root-first as `type:name`,
+except `global`, which renders bare: `user:self/org:acme/project:p`. **running.** `resolve_ref` accepts **either a node id or a path tail** — `project:health`,
 `user:self/project:health`, or the bare `health`. A tail matches when each segment equals the full
 `type:name` label or the name alone, against the same number of trailing path segments. **running.**
 
@@ -306,6 +312,12 @@ DECIDED sentence (v0.3 §5); a seventh `structure` capability would break it and
 structural power without the `admin` warning attached. `token ls` stays six columns
 (`capabilities.md` §1). `inbox` and `global` are **never created** through this path — they exist
 from `init`, and `create` refuses both, as it refuses `uxo` (§1). **running.**
+
+For an agent's grant (`rest.md` §4.8) the floor is not all: it creates a container only holding
+`organize` and `fetch` at that parent (**decided, not running**, v0.7 §AO), and only a `thread` in
+a `project` or a `project` in a `project` or the personal root (**a1p**, **not running**), within
+its bound (**decided, not running**). The floor is unchanged for a person and for a container
+token.
 
 TODO(a1p): the skeleton checks `token.has("admin")` but **not** that the token *covers the parent
 node*, while its own error reads "needs admin at the parent scope". The clause above says **at that

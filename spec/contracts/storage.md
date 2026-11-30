@@ -184,6 +184,10 @@ fixes only how those shapes are **persisted**.
 name, as moving a node is a metadata update (`container.md` §2), and adds no method or field.
 **a1p**, **not running.**
 
+**A removal of a place** (`rest.md` §4.8; v0.7 §AO) is a `put_node` of the same id with
+`removed_at` set, and adds no method: `get_node`, `list_nodes` and `find_root` never return a
+removed node. **a1p**, **not running.**
+
 ## 3.1 · The door's throttle state — `ThrottleState`
 
 **Status of this section: contract v1.1** (`identity.md` §9). It replaced the draft binding #173 added
