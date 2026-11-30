@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (still rounded up to whole minutes), else the 300 s default. `EGZOS_STEP_UP_WINDOW_SECONDS`, set
   to a number, now only shortens that window for one process (it used to replace the default, so a
   value above 300 now gives 300); nothing writes it and `config get` does not show it. No window
-  opens when the page pressed on (the tap's or the lifeboat's) said none would.
+  opens when the page pressed on (the tap's or the lifeboat's) said none would, and one that
+  opens lasts no longer than that page said.
 - **An approved agent's file is kept at once** (`rest.md` §4.4 item 3, §4.7, §6; `storage.md` §4;
   #405): an agent's or a client container `Token`'s file is promoted with its item, `blob.put`
   appended, and stays unverified and the agent's; it holds no slot of its person's 16 and counts

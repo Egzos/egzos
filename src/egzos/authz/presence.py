@@ -75,11 +75,11 @@ def window_seconds(container: Container | None = None) -> int:
     The container's key as it stands now (a plain read each call: a `config set` takes effect on
     the next act), else the typed default when no container is in reach.
     `EGZOS_STEP_UP_WINDOW_SECONDS`, set to a number, can only SHORTEN that for this process: the
-    window is the smaller of the two, never longer than what the owner stored."""
+    window is the smaller of the two, never longer than what the owner stored. Never longer than
+    the default either, whatever is stored: the bound holds where the window is read."""
+    seconds = DEFAULT_WINDOW_SECONDS
     if container is not None:
-        seconds = max(0, int(container.config_value("step_up.window_seconds")))
-    else:
-        seconds = DEFAULT_WINDOW_SECONDS
+        seconds = min(seconds, max(0, int(container.config_value("step_up.window_seconds"))))
     raw = os.environ.get("EGZOS_STEP_UP_WINDOW_SECONDS")
     if raw is not None and raw != "":
         seconds = min(seconds, max(0, int(raw)))
@@ -320,10 +320,14 @@ class Presence:
         outcome: str,
         windowed: bool = False,
         actor: str = OWNER,
+        shown: int | None = None,
     ) -> str | None:
-        """One `step_up` per presence check, whatever the outcome. Returns the window's close."""
+        """One `step_up` per presence check, whatever the outcome. Returns the window's close.
+        `shown` is the window the pressed page stated, in seconds: the one opened is no longer."""
         closes = None
         seconds = window_seconds(self.c)
+        if shown is not None:  # the key may have moved since the page was drawn (#117)
+            seconds = min(seconds, shown)
         if outcome == "approved" and windowed and seconds:
             closes = _iso(_now() + seconds)
         self.c.ledger.append(
@@ -355,7 +359,8 @@ class Presence:
         httpd = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
         host = f"127.0.0.1:{httpd.server_address[1]}"
         def decided(outcome: str, windowed: bool) -> str:
-            closes = self.record(act, via="tap", outcome=outcome, windowed=windowed)
+            closes = self.record(act, via="tap", outcome=outcome, windowed=windowed,
+                                 shown=tap.window_shown)
             try:
                 if decide is not None:
                     return decide(outcome, windowed, closes)
@@ -553,7 +558,7 @@ class Tap:
         # The window's read: the host hands its container's (#117); alone, the default, which the
         # variable can only shorten.
         self.window = window
-        self.window_shown = 0  # the window the last page rendered: none opens past what it said
+        self.window_shown = 0  # the window the last page rendered: none opens, or lasts, past it
         self.stylesheet = stylesheet
         # The host's callback: performs the decision and returns the container's outcome line, so
         # the page never shows an outcome before the container has answered (lifeboat.md §15).
@@ -725,7 +730,7 @@ class Tap:
     def _decided(self) -> str:
         if self.decide is not None:
             return self.decide(self.outcome, self.windowed)
-        seconds = self.window()
+        seconds = min(self.window(), self.window_shown)
         closes = (_iso(_now() + seconds)
                   if self.outcome == "approved" and self.windowed and seconds else None)
         return outcome_text(self.act, self.outcome or "", closes=closes)

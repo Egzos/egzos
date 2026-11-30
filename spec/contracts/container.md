@@ -343,7 +343,9 @@ make the gate stricter than the default, never weaker (the upper bound is this r
 freeze's). **a1p** (#117, running): setting it is an admin's act by the owner's token, recorded
 by `config.set` as every key here is, and is not itself confirmed, so putting the default back
 after `0` needs no presence proof. **a1p** (#117, running): the step-up window and the confirm's
-challenge read it as it stands at each act. Contract
+challenge read it as it stands at each act, and a window a press opens lasts no longer than the
+page pressed on stated, nor than the key as it stands at the press: a key raised between the page
+and the press opens nothing the person was not shown. Contract
 v1.1 adds the provider's five, the container's public origin and the confirm's one
 (`identity.md` §2) and the upload's `blobs.upload_max_bytes` and `blobs.agent_kept_max_bytes`
 (`rest.md` §4.4), and those **run**:

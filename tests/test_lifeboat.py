@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -673,9 +674,36 @@ def test_a_refused_pending_approval_is_on_the_chain_and_closes_the_window(lb, mo
     assert boat.presence.window_status() is None  # the signature's window closed with the refusal
 
 
-@pytest.mark.parametrize("shown", [0, 300])
+def _window_left(boat) -> float | None:
+    """Seconds until the newest `step_up`'s window closes; None when it opened none."""
+    step = [e["details"] for e in boat.c.ledger.tail(20) if e["event"] == "step_up"][-1]
+    assert step["outcome"] == "approved"
+    if step["window_closes"] is None:
+        return None
+    closes = datetime.strptime(step["window_closes"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    return (closes - datetime.now(UTC)).total_seconds()
+
+
+def test_a_tapped_promote_opens_a_window_no_longer_than_its_page_said(lb, monkeypatch):
+    """#117: the tap page stated 60 s; the key is 300 by the confirm: the window lasts 60 s."""
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    boat, client, item = lb
+    t = boat.c.require_token()
+    boat.c.set_config("step_up.window_seconds", 60, token=t)
+    url = f"/items/{item.id}/promote"
+    arm = re.search(r'name="arm" value="([^"]+)"',
+                    post(client, boat, url, {"version": 1}).text).group(1)
+    tap_url = post(client, boat, url, {"version": 1, "arm": arm}).headers["location"]
+    assert "1-minute window" in post(client, boat, tap_url, {"step": "arm"}, csrf=False).text
+    boat.c.set_config("step_up.window_seconds", 300, token=t)
+    post(client, boat, tap_url, {"step": "confirm"}, csrf=False)
+    assert 0 < _window_left(boat) <= 61
+
+
+@pytest.mark.parametrize("shown", [0, 60, 300])
 def test_a_pending_approve_opens_a_window_only_when_its_page_showed_one(lb, monkeypatch, shown):
-    """#117: armed with the key at `shown`, 300 at the confirm: a window opens only if shown."""
+    """#117: armed with the key at `shown`, 300 at the confirm: a window opens only if shown, and
+    lasts no longer than the armed page said."""
     monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
     boat, client, _ = lb
     t = boat.c.require_token()
@@ -692,9 +720,8 @@ def test_a_pending_approve_opens_a_window_only_when_its_page_showed_one(lb, monk
     form = dict(re.findall(r'name="(arm|mode)" value="([^"]+)"', armed))
     boat.c.set_config("step_up.window_seconds", 300, token=t)
     post(client, boat, f"/pending/{pid}", {"step": "confirm", **form})
-    steps = [e["details"] for e in boat.c.ledger.tail(20) if e["event"] == "step_up"]
-    assert steps[-1]["outcome"] == "approved"
-    assert (steps[-1]["window_closes"] is not None) == bool(shown)
+    left = _window_left(boat)
+    assert (left is not None) == bool(shown) and (left or 0) <= shown + 1
 
 
 def test_a_promote_of_an_item_no_longer_pending_is_refused_on_the_chain(lb):
