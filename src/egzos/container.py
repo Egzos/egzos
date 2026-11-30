@@ -45,6 +45,9 @@ log = logging.getLogger(__name__)
 PASS_EVERY_SECONDS = 12 * 60 * 60
 #: and wakes this often to read the wall clock, which counts the time a machine sleeps.
 PASS_LOOKS_EVERY_SECONDS = 10 * 60
+#: The longest the pass rests between two records: after each it hands the loop back for as long
+#: as the record held it, up to this, so the door's own requests take at least half the loop.
+PASS_REST_SECONDS = 1.0
 
 __all__ = ["OWNER", "Container", "HomeBindingError", "default_home", "passing"]
 
@@ -111,6 +114,7 @@ class Container:
             window_seconds=lambda: _step_up_window(self), salt=self._salt,
         )
         self._passing = threading.Lock()  # one pass for deleted bytes at a time here
+        self._waker: Callable[[], None] | None = None  # set while a door's `passing` runs
         self._sweep()
         self._deleted()
 
@@ -141,6 +145,14 @@ class Container:
             log.warning("the pass for deleted bytes did not run (%s)", type(e).__name__)
         finally:
             self._passing.release()
+
+    def wake(self) -> None:
+        """Ask the door's pass for deleted bytes to run now (`passing`), as a removal does once it
+        has committed files for the pass to copy (storage.md §4). Where no door's pass runs here
+        it does nothing, and the pass at the next open does the work."""
+        if self._waker is not None:
+            with contextlib.suppress(RuntimeError):  # a door that is ending has no loop to wake
+                self._waker()
 
     def _salt(self) -> str:
         """Per container and fixed for its life: the personal root's id. With no root there is
@@ -258,31 +270,54 @@ class Container:
 async def passing(c: Container, *, sleep: Callable[[float], Awaitable[Any]] | None = None,
                   clock: Callable[[], float] | None = None) -> AsyncIterator[None]:
     """storage.md §4: while a door runs, the pass for deleted bytes once `PASS_EVERY_SECONDS` have
-    gone by on the wall clock since the door began or its last pass, a machine's sleep counted, on
-    the door's own event loop and so on its one backend connection, as a task apart from any other
-    the door runs. It hands the loop back after each record's blocks, never inside one, so a pass
-    holds the door's other work up for one record at most; a pass that fails is logged and runs
-    again at the next turn. When the door ends the task is cancelled there, between records."""
+    gone by on the wall clock since the door began or its last pass, a machine's sleep counted, and
+    at once when the container is woken (`Container.wake`), on the door's own event loop and so on
+    its one backend connection, as a task apart from any other the door runs. It hands the loop back
+    after each record's blocks, never inside one, so a pass holds the door's other work up for one
+    record at most, and rests as long as that record took, up to `PASS_REST_SECONDS`, before the
+    next; a wake while a pass runs runs another after it; a pass that fails is logged and
+    runs again at the next turn. When the door ends the task is cancelled there, between records."""
     nap, now = sleep or asyncio.sleep, clock or time.time
+    woken = asyncio.Event()
+
+    async def wait() -> None:
+        napping = asyncio.ensure_future(nap(min(PASS_LOOKS_EVERY_SECONDS, PASS_EVERY_SECONDS)))
+        waking = asyncio.ensure_future(woken.wait())
+        try:
+            await asyncio.wait({napping, waking}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            napping.cancel()
+            waking.cancel()
 
     async def turns() -> None:
         last = now()
         while True:
-            await nap(min(PASS_LOOKS_EVERY_SECONDS, PASS_EVERY_SECONDS))
-            if 0 <= now() - last < PASS_EVERY_SECONDS:  # a clock set back past `last` runs it now
+            if not woken.is_set():
+                await wait()
+            if woken.is_set():
+                woken.clear()  # before the pass reads its lists, so a later wake runs another
+            elif 0 <= now() - last < PASS_EVERY_SECONDS:  # a clock set back past `last` runs now
                 continue
-            last = now()
+            else:
+                last = now()
             records = c.passes()
             try:
+                began = time.perf_counter()
                 for _ in records:
-                    await nap(0)
+                    # as long again as the record took, so the door's other work runs between
+                    took = time.perf_counter() - began
+                    await asyncio.sleep(min(max(took, 0.0), PASS_REST_SECONDS))
+                    began = time.perf_counter()
             finally:
                 records.close()
 
+    loop = asyncio.get_running_loop()
+    c._waker = lambda: loop.call_soon_threadsafe(woken.set)  # from any thread the door runs on
     task = asyncio.create_task(turns())
     try:
         yield
     finally:
+        c._waker = None
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task

@@ -1362,6 +1362,14 @@ AN. AMENDMENT — THE BYTES OF AN AGENT'S REMOVED FILE GO TO A PLACE FOR
             through the delete, as a promote's staged copy is; that
             block appends nothing. A pass finishes what a crash left,
             from the records, never by listing the promoted store.
+            A place's removal copies nothing in its step: it records
+            each such address as not yet copied, with its purge_after
+            and blob.delete, and the pass, woken once the step has
+            committed, copies the bytes, then deletes the promoted
+            copy as above; a copy that fails waits for the next pass;
+            bytes missing at that copy are copied nowhere and the
+            record is closed; bytes never copied are deleted from the
+            promoted store when their 30 days end (a1p, #482).
           - One record per address. Removed again while it waits, the
             address copies nothing; its purge_after moves to 30 days
             from the latest removal. Times are the host's UTC clock
@@ -1374,7 +1382,9 @@ AN. AMENDMENT — THE BYTES OF AN AGENT'S REMOVED FILE GO TO A PLACE FOR
             on a decision and these bytes a person has decided to
             remove. A pass at open and at least once a day appends
             blob.purge and deletes them from the place only, no earlier
-            than their purge_after. The 30 days are fixed: no key
+            than their purge_after, or, where a place's removal left
+            them never copied, from their kept address where nothing
+            holds it (a1p, #482). The 30 days are fixed: no key
             lengthens or shortens them.
           - blob.delete names the remover. blob.purge has no caller,
             and principal none is closed to six events, so it carries

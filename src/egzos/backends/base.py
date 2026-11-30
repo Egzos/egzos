@@ -127,6 +127,12 @@ PUT_DELETED = ("INSERT INTO deleted_blobs (sha256, purge_after, settled, purged,
                " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (sha256) DO UPDATE SET"
                " purge_after = excluded.purge_after, settled = excluded.settled,"
                " purged = excluded.purged, doc = excluded.doc")
+#: `PUT_DELETED` for several records in one statement, one array per column, on Postgres.
+PUT_DELETED_ALL = ("INSERT INTO deleted_blobs (sha256, purge_after, settled, purged, doc)"
+                   " SELECT * FROM unnest(%s::text[], %s::text[], %s::boolean[], %s::boolean[],"
+                   " %s::text[]) ON CONFLICT (sha256) DO UPDATE SET"
+                   " purge_after = excluded.purge_after, settled = excluded.settled,"
+                   " purged = excluded.purged, doc = excluded.doc")
 #: The order the records due are read in, their time then their address, and the columns of the
 #: index that serves it (storage.md §3.8), so that records due in the same second come back in one
 #: fixed order, which a read need not sort.

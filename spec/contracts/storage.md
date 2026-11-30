@@ -549,6 +549,7 @@ its substrate and never delegated (F3), out of §1's three contracts and the doo
 deleted_ready(role=None)                         -> bool                  # every object the place needs is there, as defined, and usable
 get_deleted(sha256)                              -> DeletedRecord | None
 put_deleted(record)                              -> None                  # insert or replace on sha256; none is ever deleted
+put_deleted_all(records)                         -> None                  # put_deleted for each record, in their order, at once
 deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, by time then address, from an index
 deleted_unsettled()                              -> list[DeletedRecord]   # not settled, from an index
 copy_entry(item_id, made=False)                  -> AuditEntry | None     # the item's earliest entry, where it is its item.copy (made: item.add, item.copy or node.create)
@@ -601,6 +602,13 @@ copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy
   as `copy_entry` finds it; an item it would answer None for is not in the map. **a1p** (#482);
   running as `copy_entry` is, used today by a place's removal to read who made each place and
   whose each item is.
+- **`put_deleted_all` writes what `put_deleted` writes for each record**, in their order, as
+  `put_items` does for `put` (§2): an address given twice is written once, as its last, and a
+  record `put_deleted` refuses is refused for the whole call, before anything is written. On
+  Postgres it is one statement; sqlite runs `put_deleted`'s statement for each in one call. It
+  writes under the lock (§3.6), joining a block it runs in. **a1p** (#482); running on sqlite, and
+  on Postgres once the owner's schema step has run, used by a place's removal to record its
+  agents' kept files.
 - **Every index of the place orders its text byte-wise**, as every column the container orders,
   ranges or matches does: sqlite's own order, and on Postgres `COLLATE "C"` on each text key the
   step defines (the records' columns and the items' documents are byte-wise already), so that no
@@ -751,7 +759,9 @@ store's `promote` keeps its name).
   later change specifies it. **running** for the location, which both stores keep, and for `get`
   and `exists`, which address only `sha256/` on both (`test_deleted_blobs.py`).
 - **Which bytes.** The bytes of an artifact item go there in the act that tombstones it (`rest.md`
-  §4) where (a) it was kept from an upload an agent's `Token` opened, the upload's record saying so
+  §4), or by the pass after it where a place's removal tombstones it (the move, below; **a1p**
+  (#482)), where (a) it was kept from an upload an agent's `Token` opened, the upload's record
+  saying so
   (§4 above), or it is a copy an agent made whose chain of sources first reaches such a record, as
   Trust reads it (`rest.md` §6 item 2), an agent's copy being one whose own `item.copy` entry has
   principal `client`, an actor `agent:<client_id>` and the person it acted for (`details.for`),
@@ -778,7 +788,20 @@ store's `promote` keeps its name).
   container's own state records the address and its `purge_after`; and `blob.delete` is appended
   (`events.md` §1). A copy that fails fails the removal, which rolls back and is answered as §3.6's
   `StorageBusy`. Where the copy in the promoted store is missing, nothing moves and no
-  `blob.delete` is appended, and the tombstone proceeds. The copy in the promoted store is deleted
+  `blob.delete` is appended, and the tombstone proceeds. A place's removal (`rest.md` §4.8) makes
+  no storage request for such a file: its step records the address and its `purge_after` as not
+  yet copied and appends `blob.delete`, which then records that the address's bytes go by way of
+  the place; once the step has committed the door's pass (below) is woken, and takes each record
+  not copied in short blocks of its own: it checks the bytes in the promoted store whole as the
+  move does, copies them to `deleted/<hash>` and marks the record copied, a copy already there
+  being marked copied as it is, then deletes the promoted copy as the delete after COMMIT does. A
+  copy that fails leaves the record not copied, the bytes where they were, for the next pass; a
+  door that runs no pass leaves it to the pass at the next open. Bytes missing at that copy, or
+  not hashing to their address, are copied nowhere and the record is closed, settled, saying they
+  were missing, and appends nothing; the `blob.delete` stays. A record not copied is settled only
+  by that copy or that closing, and one whose `purge_after` comes before its copy is copied
+  nowhere and settled for the purge. **a1p** (#482); running on sqlite, and on Postgres once the
+  owner's schema step has run. The copy in the promoted store is deleted
   after COMMIT, as §3.6 deletes a
   `promote`'s staged copy, in a short block that holds the lock from its re-check that nothing holds
   the address through the delete, so a write of the same bytes lands either before the re-check,
@@ -787,7 +810,9 @@ store's `promote` keeps its name).
   crash before COMMIT leaves an unrecorded copy in `deleted/`, which is never read; a crash after it
   leaves a record not settled, which the pass below settles the same way, finding it only from the
   records, never by listing `sha256/`. No copy in the promoted store is deleted before its deleted
-  copy is whole. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run,
+  copy is whole, but by the purge of a record whose bytes never reached the place (below)
+  (**a1p** (#482)). **a1p**; running on sqlite, and on Postgres once the owner's schema step has
+  run,
   for the copy, the record and `blob.delete` inside the step, a failed copy's `StorageBusy`, and a
   missing copy, read in the step a piece at a time, so bytes in the promoted store that do not
   hash to their address are missing however the store would copy them, and for the delete after
@@ -815,7 +840,10 @@ store's `promote` keeps its name).
   at open and at least once a day while the container runs, under the lock, settles any record not
   settled, then marks each record past its `purge_after` purged, appends `blob.purge`, and after
   COMMIT deletes `deleted/<hash>` in a short block that holds the lock from its re-check that the
-  record is still purged through the delete, so a removal in between keeps its copy. The bytes go no
+  record is still purged through the delete, so a removal in between keeps its copy. Where the
+  record says its bytes never reached the place, the purge's own block deletes them from the
+  promoted store instead, last, where nothing holds the address, so a failure there leaves the
+  record due (**a1p** (#482)). The bytes go no
   earlier than `purge_after`, and may go later by the time the container did not run. The pass
   takes each record in a short block of its own, read again there, never the lock across the whole
   list; a record that cannot be settled is never due, so it is never purged, and one that fails is
@@ -827,8 +855,12 @@ store's `promote` keeps its name).
   the owner's schema step has run, for the pass at open: the settle, the purge with `blob.purge`,
   and the delete after its COMMIT; and for the pass at least once a day while the REST door
   (`/mcp` with it) or the lifeboat runs: each time 12 hours have gone by on the wall clock, a
-  machine's sleep counted, on the door's own event loop, a task apart from the door's other work,
-  which it holds up for one record's blocks at most, never two passes at once in one container,
+  machine's sleep counted, and at once when a place's removal has committed records for it to
+  copy, again after a pass that such a removal committed during (**a1p** (#482)), on the door's
+  own event loop, a task apart from the door's other work, which it holds up for one record's
+  blocks at most, resting after each as long as it took, up to a second (a record's blocks read and
+  copy its whole file, so the longest hold is one read and copy of the largest upload,
+  `blobs.upload_max_bytes`; **a1p** (#482)), never two passes at once in one container,
   one that fails logged by its kind and run again at the next turn, and cancelled between records
   when the door ends; where the place is not there it does nothing,
   and `deleted_ready`'s one line says so once for an open (§3.8); not running while only the
@@ -841,7 +873,8 @@ store's `promote` keeps its name).
   which `events.md` §2 closes to six events; it puts back, at the address a live holder's own
   entries already name, bytes checked against that address, whose `blob.put` the chain holds
   from when they first arrived, so it serves nothing that was not already the holder's.
-  The bytes go only from `deleted/`, never from `sha256/` or `staging/`. **a1p**; not running for
+  That deletion takes bytes only from `deleted/`, never from `sha256/` or `staging/` (**a1p**
+  (#482)). **a1p**; not running for
   the copies no unpurged record names, nor for their repair.
 - **What the chain keeps.** Every entry naming the address stays, and `audit verify` passes
   unchanged: the chain hashes entries, never bytes (`events.md` §3, §4 invariant 4). Unless the same

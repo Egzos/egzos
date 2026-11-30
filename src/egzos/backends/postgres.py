@@ -38,6 +38,7 @@ from egzos._types import (
 from egzos.backends.base import (
     DUE_ORDER,
     PUT_DELETED,
+    PUT_DELETED_ALL,
     ChainConflict,
     PlaceSaid,
     deleted_row,
@@ -784,6 +785,12 @@ class PostgresBackend:
         values = deleted_row(record)
         self._place()
         self._write(PUT_DELETED, values)
+
+    def put_deleted_all(self, records: Iterable[DeletedRecord]) -> None:
+        rows = last_of_each(deleted_row(r) for r in records)
+        if rows:
+            self._place()
+            self._write(PUT_DELETED_ALL, [list(c) for c in zip(*rows, strict=True)])
 
     def deleted_due(self, now: str) -> list[DeletedRecord]:
         utc(now)

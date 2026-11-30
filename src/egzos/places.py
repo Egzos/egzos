@@ -146,18 +146,19 @@ def makers(backend: Any, subjects: list[str]) -> dict[str, str | None]:
 
 
 #: The bound on one removal (rest.md §4.8), constants of the door as §4.4's are: the items and
-#: the places it removes, the place itself counted, and the files of agents and their bytes it may
-#: put in the place for deleted bytes (the bytes value provisional). The items and the places come
-#: from timing the second request of a removal of notes, the database about 7 ms away a round
-#: trip: 2,000 notes in 100 places took about 1.2 seconds, in 200 places close to two. The files
-#: are what one removal held when each costs its storage requests inside the step. The item
-#: bytes bound the documents one removal writes, each counted as the store writes it: 64 notes at
-#: their largest.
+#: the places it removes, the place itself counted, and the files of agents it may record for
+#: the place for deleted bytes. The items and the places
+#: come from timing the second request of a removal of notes, the database about 7 ms away a round
+#: trip: 2,000 notes in 100 places took about 1.2 seconds, in 200 places close to two. An agent's
+#: kept file costs no storage request in the step, its record written with the others' in one
+#: call: the door's pass copies it after the COMMIT, one file a turn. 200 of them took about 0.7
+#: seconds through the same relay and 500 about 1.3, growing about 2 ms a file. The item bytes
+#: bound the documents one removal writes, each counted as the store writes it: 64 notes at their
+#: largest.
 REMOVE_MAX_ITEMS = 2000
 REMOVE_MAX_ITEM_BYTES = 16 * 1024 * 1024
 REMOVE_MAX_PLACES = 100
-REMOVE_MAX_ASIDE_BYTES = 16 * 1024 * 1024
-REMOVE_MAX_ASIDE_FILES = 30
+REMOVE_MAX_ASIDE_FILES = 500
 #: How far the removal reads past the bound: a place with more places or items than these has
 #: its places and items listed and nothing more read of it, and is answered `409` with no counts
 #: (rest.md §4.8).
@@ -205,7 +206,6 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
                and (c.uploads.holds(r) or c.uploads.orphan(r)) and c.uploads.answers_to(token, r)]
     kept = [i for i in items if i.kind == "artifact"
             and i.provenance.get("principal") == "client" and not c.uploads.promoted(i)]
-    aside = sum(int(i.content.get("size") or 0) for i in kept)
     written = written_bytes(items)
     bound = {"node": node.id,
              "places": sorted(nodes),
@@ -216,8 +216,7 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
         "removes": {"node": node.id, "type": node.type, "name": node.name,
                     "places": len(under), "items": len(items)},
         "over": (len(items) > REMOVE_MAX_ITEMS or len(nodes) > REMOVE_MAX_PLACES
-                 or written > REMOVE_MAX_ITEM_BYTES
-                 or aside > REMOVE_MAX_ASIDE_BYTES or len(kept) > REMOVE_MAX_ASIDE_FILES),
+                 or written > REMOVE_MAX_ITEM_BYTES or len(kept) > REMOVE_MAX_ASIDE_FILES),
         "binding": hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest(),
     }
 
@@ -245,31 +244,24 @@ def _mark(c: Container, token: Token, node: Node, *, write: bool = True) -> None
 def remove_all(c: Container, token: Token, found: dict[str, Any]) -> None:
     """The second leg's removal, inside the caller's block (rest.md §4.8): each item as
     `DELETE /v1/items/{id}` removes one (`Uploads.tombstone_all`, handed the items and places
-    `found` read in this block), each of the caller's uploads `found` names as
-    `DELETE /v1/uploads/{id}` discards one, then each place marked removed with `node.remove`,
-    the places under it first and the place last, written with one `put_nodes`, the entries one
-    run on the chain. Any failure raises, the block rolls back, and bytes this removal put in the
-    place for deleted bytes with no record from before go too."""
-    fresh: set[str] = set()
+    `found` read in this block), but an agent's kept file only recorded for the place for deleted
+    bytes, each of the caller's uploads `found` names as `DELETE /v1/uploads/{id}` discards one,
+    then each place marked removed with `node.remove`, the places under it first and the place
+    last, written with one `put_nodes`, the entries one run on the chain. Any failure raises and
+    the block rolls back. Once the block commits the door's pass is woken (`Container.wake`), which
+    copies the files recorded; a container with no pass running copies them at its next open."""
     nodes = {n.id: n for n in [*found["under"], found["node"]]}
-    try:
-        with c.ledger.run():
-            if not c.uploads.tombstone_all(token, found["items"], nodes, fresh):
+    with c.ledger.run():
+        if not c.uploads.tombstone_all(token, found["items"], nodes):
+            raise Unremoved
+        for record in found["uploads"]:
+            if not c.uploads.discard(token, record["id"], admin=False):
                 raise Unremoved
-            for record in found["uploads"]:
-                if not c.uploads.discard(token, record["id"], admin=False):
-                    raise Unremoved
-            marked = [*found["under"], found["node"]]
-            for place in marked:
-                _mark(c, token, place, write=False)
-            c.backend.put_nodes(marked)
-    except BaseException:
-        for sha in fresh:
-            try:
-                c.blobs.purge(sha)
-            except Exception:  # noqa: BLE001 - the place's pass finds no record for it
-                pass
-        raise
+        marked = [*found["under"], found["node"]]
+        for place in marked:
+            _mark(c, token, place, write=False)
+        c.backend.put_nodes(marked)
+    c.backend.after_commit(c.wake)
 
 
 def remove(c: Container, token: Token, node_id: str) -> str | None:

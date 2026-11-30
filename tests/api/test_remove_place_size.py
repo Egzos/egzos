@@ -1,9 +1,10 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """A removal of a place that holds things (rest.md §4.8) costs a fixed number of store calls
-whatever the number of its notes; one removal puts at most a fixed number of an agent's files in
-the place for deleted bytes and writes at most a fixed number of bytes of items; and an item
-quarantined between the two requests stops it."""
+whatever the number of its notes; one removal records at most a fixed number of an agent's files
+for the place for deleted bytes, with no storage request, for the pass to copy, and writes at
+most a fixed number of bytes of items; and an item quarantined between the two requests stops
+it."""
 
 from __future__ import annotations
 
@@ -69,23 +70,35 @@ def _agent_files(c, door, sign, scope, n, start=0):
             "upload": upload, "scope": scope, "kind": "artifact"}).status_code == 200
 
 
-def test_one_removal_puts_at_most_thirty_of_an_agents_files_aside(
+def test_one_removal_records_a_bounded_number_of_an_agents_files_and_the_pass_sets_them_aside(
         c, door, alice, sign, monkeypatch):
-    monkeypatch.setattr(places, "REMOVE_MAX_ITEMS", 100)
     top = holds._make(door, alice, "top")
     sub = holds._make(door, alice, "sub", top)
     _agent_files(c, door, sign, top, 30)
     _agent_files(c, door, sign, sub, 1, start=30)
+    monkeypatch.setattr(places, "REMOVE_MAX_ASIDE_FILES", 30)
     r = _rm(door, alice, top)
     assert (r.status_code, r.json()["removes"]["items"]) == (409, 31)
-    assert _events(c, "context.fetch")[-1]["details"]["removes"]["items"] == 31
-    assert not _events(c, "item.tombstone")
-    first = _rm(door, alice, sub).json()
-    assert _yes(door, alice, sub, first).json() == {"result": "removed"}
+    monkeypatch.setattr(places, "REMOVE_MAX_ASIDE_FILES", 31)
     first = _rm(door, alice, top).json()
-    assert first["removes"]["items"] == 30
+    assert first["removes"]["items"] == 31
+    asked: list[str] = []
+
+    def counted(name, real):
+        return lambda *a: asked.append(name) or real(*a)
+    for name in ("get", "_intact", "set_aside", "_deleted_has", "_unpromote"):
+        monkeypatch.setattr(c.blobs, name, counted(name, getattr(c.blobs, name)))
     assert _yes(door, alice, top, first).json() == {"result": "removed"}
-    assert len(_events(c, "blob.delete")) == 31 and c.ledger.verify()["ok"]
+    assert asked == []  # no storage request in the step, and no pass runs without a door's turn
+    records = [c.backend.get_deleted(e["subject"]) for e in _events(c, "blob.delete")]
+    assert len(records) == 31 and all(r["copied"] is False and not r["settled"] for r in records)
+    c._deleted()  # the pass at the next open copies and settles them
+    assert asked.count("set_aside") == 31 and asked.count("_unpromote") == 31
+    records = [c.backend.get_deleted(r["sha256"]) for r in records]
+    assert all(r["copied"] is True and r["settled"] for r in records)
+    assert all(c.blobs._deleted_has(r["sha256"]) and c.blobs.get(r["sha256"]) is None
+               for r in records)
+    assert c.ledger.verify()["ok"]
 
 
 def test_one_removal_writes_at_most_a_fixed_number_of_bytes_of_items(c, door, alice, monkeypatch):
