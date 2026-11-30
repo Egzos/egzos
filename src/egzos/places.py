@@ -10,6 +10,7 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Any
 
+from egzos.backends.base import item_row, tombstoned
 from egzos.model import ContextItem, Node, Token, now_iso
 
 if TYPE_CHECKING:
@@ -205,7 +206,7 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
     kept = [i for i in items if i.kind == "artifact"
             and i.provenance.get("principal") == "client" and not c.uploads.promoted(i)]
     aside = sum(int(i.content.get("size") or 0) for i in kept)
-    written = sum(len(json.dumps(i.to_dict())) for i in items)
+    written = written_bytes(items)
     bound = {"node": node.id,
              "places": sorted(nodes),
              "items": sorted([i.id, i.lifecycle.get("version"), i.scope, i.status] for i in items),
@@ -219,6 +220,13 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
                  or aside > REMOVE_MAX_ASIDE_BYTES or len(kept) > REMOVE_MAX_ASIDE_FILES),
         "binding": hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest(),
     }
+
+
+def written_bytes(items: list[ContextItem]) -> int:
+    """The bytes of the documents a removal of `items` writes (rest.md §4.8): each item's record
+    as its tombstone leaves it, in the store's own text for a document (`item_row`), encoded."""
+    now = now_iso()
+    return sum(len(item_row(tombstoned(i, now))[-1].encode()) for i in items)
 
 
 class Unremoved(Exception):

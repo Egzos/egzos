@@ -102,6 +102,18 @@ def test_one_removal_writes_at_most_a_fixed_number_of_bytes_of_items(c, door, al
     assert len(_events(c, "item.tombstone")) == 3
 
 
+def test_the_bytes_of_items_are_those_of_each_document_as_the_store_writes_it(c, door, alice):
+    # rest.md §4.8: text outside ASCII counts as the bytes its document takes, never as characters.
+    top = holds._make(door, alice, "top")
+    item = c.store.get(holds._save(door, alice, top, "\u65e5\u672c\u8a9e \U0001f600 " * 40)["id"])
+    counted = places.written_bytes([item])
+    with c.backend.atomic():
+        c.backend.tombstone(item.id)
+    (stored,) = c.backend.db.execute("SELECT doc FROM items WHERE id = ?", (item.id,)).fetchone()
+    assert counted == len(stored.encode())
+    assert counted > 4 * len(item.content["body"])
+
+
 def test_an_item_quarantined_between_the_requests_answers_409_and_spends_nothing(c, door, alice):
     top, sub, items = holds._tree(door, alice)
     first = _rm(door, alice, top).json()
