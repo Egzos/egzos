@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value above 300 now gives 300); nothing writes it and `config get` does not show it. No window
   opens when the page pressed on (the tap's or the lifeboat's) said none would, and one that
   opens lasts no longer than that page said.
+- **A token that lacks the capability is refused as a scope that is absent** (`capabilities.md` §6
+  clause 1; #169): `Store.add` without `remember`, `NodeService.create` of a container above the
+  floor without `admin`, and the MCP tool `egzos_remember` without `remember` now answer "scope not
+  found", as for an absent or uncovered scope, instead of naming the capability. The command line
+  prints that text too.
 - **An approved agent's file is kept at once** (`rest.md` §4.4 item 3, §4.7, §6; `storage.md` §4;
   #405): an agent's or a client container `Token`'s file is promoted with its item, `blob.put`
   appended, and stays unverified and the agent's; it holds no slot of its person's 16 and counts

@@ -253,7 +253,7 @@ def test_a_caller_without_fetch_gets_the_absent_answer_wherever_it_asks(c, sign)
     c.identity.grant_user("bob", name="bob", capabilities=["organize"], scopes=["*"], **KW)
     _, refused = _session(c, sign("bob"), [
         ("egzos_remember", {"text": "x", "scope": r}) for r in refs[:4]])
-    assert refused == [{"ok": False, "reason": "token lacks `remember`"}] * 4
+    assert refused == [absent] * 4  # as a scope that does not exist (capabilities.md §6 clause 1)
     assert [e["actor"] for e in _events(c, "context.fetch")[len(reads):]] == ["user:bob"] * 4
 
 

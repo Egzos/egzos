@@ -188,11 +188,15 @@ every surface: CLI, both MCP transports, REST, the lifeboat and the authorizatio
      found" when a token does not cover the target: the required behaviour, not a mislabelled
      error).
    - **decided, not running** for the lacking-capability case. These running surfaces still answer
-     it with their own text: `store/items.py`'s remember refusal in `Store.add` ("token lacks `remember`");
-     `trust.py`'s "quarantine needs `curate`" and its `_MOVE_REFUSED` floor text; and the CLI's
-     "needs `admin`" refusals on `token create`, `token revoke` and `connect`. The running not-found
-     texts also differ from each other ("not found", "scope not found", "scope not found: <ref>").
-     Bringing them into line is #155.
+     it with their own text: `trust.py`'s "quarantine needs `curate`" and its `_MOVE_REFUSED` floor
+     text; and the CLI's "needs `admin`" refusals on `token create`, `token revoke` and `connect`.
+     The running not-found texts also differ from each other ("not found", "scope not found",
+     "scope not found: <ref>").
+     Bringing them into line is #155. **a1p** (#169, running): the Store's two refusals (`Store.add`
+     without `remember`, `NodeService.create` without `admin`) and the MCP tool `egzos_remember`'s
+     now answer as not-found (`tests/store/test_one_refusal.py`, `tests/mcp/test_mcp_http.py`). The
+     CLI's list above is not whole: every command behind its one `admin` check names `admin` in
+     its refusal, and those stand with the three for #155.
    - **How this fits `container.md` §6's floor-before-delta refusal.** That clause fixes an
      **order**: the gate checks `organize` before it computes the delta, and both gate refusals carry
      one text, so no refusal depends on the branch the move would have taken. Clause 1 changes what
