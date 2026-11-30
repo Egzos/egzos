@@ -16,11 +16,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
 from egzos import identity
-from egzos._types import BLOB_GRANT_LIFETIME_SECONDS
+from egzos._types import BLOB_GRANT_LIFETIME_SECONDS, BlobGrant
 from egzos.api.app import Door, create_app
 from egzos.api.throttle import PER_TOKEN, RATE, WINDOW_SECONDS, Throttle
 from egzos.container import OWNER, Container
 from egzos.identity import Jwks
+from egzos.store.blobs import grant_url
 from egzos.trust import _after, grant_expiry
 
 NOT_FOUND = b'{"error":"not_found"}'
@@ -370,6 +371,68 @@ def test_a_new_key_voids_every_outstanding_grant_and_an_unusable_one_stops_downl
     throttle.close()
     (tally,) = _events(c, "rest.tally")
     assert tally["details"]["forged"] == 2
+
+
+# -- the MAC, the URL, and what a redemption never asks (#167, #168, #170) ----------------------
+def _grant(c, tmp_path) -> BlobGrant:
+    return c.trust.authorize_pull(c.owner, _artifact(c, tmp_path))
+
+
+@pytest.mark.parametrize("field", sorted(set(BlobGrant.__annotations__) - {"sig"}))
+def test_changing_any_field_but_sig_voids_the_grant(c, tmp_path, field):
+    grant = _grant(c, tmp_path)
+    assert c.trust.verify_grant(grant)
+    value = grant[field]
+    changed = {**grant, field: ("1" if value[0] != "1" else "2") + value[1:]}
+    assert not c.trust.verify_grant(changed)
+
+
+def test_the_message_signed_is_every_field_but_sig_so_a_new_field_is_covered(c, tmp_path):
+    grant, key, sign = _grant(c, tmp_path), c.trust._key(), c.trust._sign
+    assert sign(grant, key) == grant["sig"]
+    assert sign({**grant, "sig": "anything"}, key) == grant["sig"]
+    assert sign({**grant, "later": "x"}, key) != grant["sig"]
+    assert sign({**grant, "later": "y"}, key) != sign({**grant, "later": "x"}, key)
+
+
+def test_rendering_a_grants_url_needs_no_trust_and_appends_nothing(c, tmp_path):
+    grant = _grant(c, tmp_path)
+    before = len(c.ledger.tail(10_000))
+    assert grant_url(grant) == grant_url(dict(grant))  # the descriptor alone, nothing else
+    assert len(c.ledger.tail(10_000)) == before
+    plain: BlobGrant = {"sha256": "a" * 64, "item": "01ITEMITEMITEMITEMITEMITEM",
+                        "token": "agent:x&y=z:alice", "expires_at": "2026-11-29T00:00:00.000000Z",
+                        "sig": "b" * 64}
+    url = urlsplit(grant_url(plain))
+    assert url.path == f"/v1/blobs/{'a' * 64}"
+    assert parse_qsl(url.query) == [(k, plain[k]) for k in ("item", "token", "expires_at", "sig")]
+    assert "&y=z" not in url.query  # each value encoded
+
+
+def test_a_redemption_never_asks_whether_bytes_exist(c, door, tmp_path, monkeypatch):
+    ok, gone = _artifact(c, tmp_path), _artifact(c, tmp_path, "gone.bin")
+    ok_url, gone_url = _url(door, c.owner, ok), _url(door, c.owner, gone)
+    (c.home / "blobs" / "sha256" / gone.content["sha256"]).unlink()
+    asked = []
+
+    def exists(sha):
+        asked.append(sha)
+        raise AssertionError("a redemption asked whether bytes exist")
+
+    monkeypatch.setattr(c.blobs, "exists", exists)
+    monkeypatch.setattr(c.trust, "blob_exists", exists)
+    assert door.get(ok_url).status_code == 200
+    assert door.get(gone_url).content == NOT_FOUND and _check(c) == 8
+    assert asked == []
+
+
+def test_an_html_artifact_goes_out_under_the_six_headers_and_never_as_html(c, door, tmp_path):
+    page = b"<!doctype html><script>alert(1)</script>" + b" " * (64 * 1024)  # past inline
+    item = _artifact(c, tmp_path, "page.html", page)
+    assert item.content["mime"] == "text/html"
+    r = door.get(_url(door, c.owner, item))
+    assert r.status_code == 200 and r.content == page
+    assert dict(r.headers) == SIX
 
 
 # -- the throttle ---------------------------------------------------------------------------------

@@ -456,7 +456,7 @@ class ContainerConfig(TypedDict):
     node_policy_structure_floor: StructureFloor
     #: F5 — at or below this, and `text/*` only, a fetch carries the bytes inline.
     blobs_inline_max_bytes: int
-    #: R11 — staged blobs: 30 days cold, then purge.
+    #: R11 as v0.7 §Z amends it — staged blobs: 30 days, then ask; nothing is deleted on a timer.
     blobs_staging_retention_days: int
     #: R11 — per source→destination ring pair, manifest-shape bounded, org-configurable to ZERO.
     step_up_window_seconds: int
