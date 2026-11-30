@@ -1552,15 +1552,15 @@ AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
           §4, §4.1, §4.2 and §4.8 carry them.
 
           (a) Who made a place, and whose an item is, is read from the
-              entry that made it (rest.md §4.8), so what a person's own
-              terminals and agents made or saved counts as that
-              person's. In a container that has only ever served one
-              person, what the container itself made counts as that
-              person's. What has no maker stops a removal as another
-              person's does.
+              entry that made it (rest.md §4.8). What a person's own
+              terminals made or saved is that person's. What a person's
+              own agents made or saved for them counts as that person's
+              (put to the Chief on 2026-11-29; not yet answered). What
+              has no maker, the container's own included, stops a
+              removal as another person's does.
           (b) A place that holds things goes only for the person who
-              made it or for whom it was made (put to the Chief on
-              2026-11-29; not yet answered).
+              made it (put to the Chief on 2026-11-29; not yet
+              answered).
           (c) A place that holds an item the person cannot read is not
               removed. The notice counts every place and item that
               would go.
@@ -1576,7 +1576,9 @@ AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
               and are left. An empty place is empty as §AO has it.
           (f) A place another's access names, or under which it names
               one, goes only as §AO has it, with both lists in one
-              confirm.
+              confirm. One who covers the place and cannot end that
+              access is answered as for any place that cannot go, where
+              §AO answered the one refusal.
           (g) One removal is bounded; a larger one is refused, never
               done in parts. The bounds' values follow a measurement.
           (h) scopes.remove stays the feature word, named only once the

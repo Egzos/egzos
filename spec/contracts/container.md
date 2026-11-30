@@ -54,8 +54,8 @@ case. `init` creates it and there is one; pure capture opens an auto-created, au
 under it (R11). **running.**
 
 A person removes an empty `project` or `thread` at once, and one that holds things, where they
-made it or it was made for them, with the confirm, with every place and item in it, never where
-another person's place or item is in it or under it (`rest.md` §4.8); `init`'s nodes are never
+made it, with the confirm, with every place and item in it, never where another person's place
+or item is in it or under it (`rest.md` §4.8); `init`'s nodes are never
 removed. A removed node is marked, never read again, and covers nothing. **decided, not running**
 (v0.7 §AO, §AP).
 
