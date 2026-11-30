@@ -368,7 +368,15 @@ atomic()                                         -> context manager   # every wr
   takes one lock. A writer
   waits a bounded time for it, then raises; none waits forever. It raises `StorageBusy`, declared in
   `_types.py` beside `ChainConflict`, on every backend, never its driver's own error, so the door
-  answers it alike (`rest.md` §3). **a1p** (#331).
+  answers it alike (`rest.md` §3). **a1p** (#331). A backend whose connection to its database
+  has ended opens another, within a bounded time and checked first (§3.7), so the next use works;
+  after a failed attempt, none for a short pause. A block in which a statement before its COMMIT
+  finds the connection ended, or whose new connection could not be opened, wrote nothing: its
+  server rolled it back. It raises `StorageBusy`, or, where the block's own code raised a failure
+  that is not the driver's, that failure as it is. One whose COMMIT finds the connection ended
+  raises the backend's own failure, its outcome not known, and the door answers `internal`. A read
+  outside any block whose connection ended is run once more on the new one; nothing that writes is
+  ever sent twice. **a1p** (#420), running on postgres; sqlite has no connection to lose.
 - **Nested calls join.** A block opened inside another is part of it, not a savepoint: the act
   commits once, when the outermost block exits, and an exception leaving the outermost block rolls
   back every write to this substrate in it.
@@ -482,7 +490,11 @@ and how a container names its own.
   - the database no longer holds the newest entry the home has seen. The file also records that
     entry's `seq` and hash, rewritten at every open once these checks pass and at every clean close,
     so a database restored to an earlier point without its home stops: its counters and revocations
-    would be older than the home's (§3.1; `identity.md` §4).
+    would be older than the home's (§3.1; `identity.md` §4). A connection the backend opens later is
+    checked as the open checks before anything is read through it, against the first entry's hash
+    and the newest entry this process knows was committed (a standby is a failed attempt); one
+    that fails, or finds a chain the process was never given to check, stops its use of the
+    database for good, and a clean close records nothing. **a1p** (#420), running on postgres.
 
   The operator restores the home, or rebinds it on the host, an act whose shape enters with its
   code (`TODO(a1p)`, #283, with the hosted home's provisioning). What the binding cannot catch is

@@ -8,8 +8,9 @@ unset, the state stays in the home's own `egzos.db`, as before. A home made on a
 keeps `binding.json` beside its keys: the hash of the chain's first entry, and the `seq` and hash
 of the newest entry it has seen, none of them secret. Every open checks the two before anything
 serves, and stops with `HomeBindingError`. The connection string is the host's secret: it is read
-from the environment where it is used and kept in no local, attribute, file or message, and a
-driver's error, which can echo it, is never chained to the one raised.
+from the environment where it is used, kept by the postgres backend in memory alone so that it can
+open a new connection once its own has ended (`storage.md` §3.6), and written to no file or
+message; a driver's error, which can echo it, is never chained to the one raised.
 
 The six `EGZOS_BLOBS_S3_*` variables name an object store beside a named database; none set, blobs
 stay in the home's `blobs/`. The binding records the blob root, `"home"` or the store's endpoint,
@@ -218,12 +219,12 @@ class HomeBinding:
         try:
             import psycopg
 
-            from egzos.backends.postgres import PostgresBackend
+            from egzos.backends.postgres import DatabaseStopped, PostgresBackend
         except ImportError:
             psycopg = None  # type: ignore[assignment]
         if psycopg is None:
             raise HomeBindingError("driver")
-        self._error = psycopg.Error
+        self._error = (psycopg.Error, DatabaseStopped)
         backend, case = None, "unreachable"
         try:
             backend = PostgresBackend(os.environ[DATABASE_URL], SCHEMA)
@@ -261,6 +262,7 @@ class HomeBinding:
         if _hash_at(backend, bound["seen"]["seq"]) != bound["seen"]["hash"]:
             return "restored"
         self._write(bound["first"], last)
+        self._bind(backend, last)
         return None
 
     def making(self, backend: Any) -> bool:
@@ -278,17 +280,26 @@ class HomeBinding:
         first, last = _hash_at(backend, 1), backend.audit_last()
         if first is not None and last is not None:
             self._write(first, last)
+            self._bind(backend, last)
+
+    def _bind(self, backend: Any, last: dict[str, Any]) -> None:
+        """The backend checks every later connection as the open checks, in these words."""
+        backend.bind(self.first, last, {c: str(HomeBindingError(c)) for c in ("mismatch",
+                                                                             "restored")})
 
     def record(self, backend: Any) -> None:
         """At a clean close, the newest entry this home has seen. A database that can no longer be
-        read leaves the entry recorded before, which it still held."""
-        if self.first is None:
+        read leaves the entry recorded before, which it still held; so does a backend a later
+        connection stopped (§3.7), and a head before the newest entry it knows committed."""
+        if self.first is None or backend.stopped:
             return
         try:
             last = backend.audit_last()
         except self._error:
             return
-        if last is not None:
+        seen = backend.seen
+        if last is not None and seen is not None and (
+                last["seq"] > seen[0] or (last["seq"], last["hash"]) == seen):
             self._write(self.first, last)
 
     def _write(self, first: str, last: dict[str, Any]) -> None:
