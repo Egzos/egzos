@@ -782,8 +782,9 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         step = str((await request.form()).get("step", ""))
         tap = entry["tap"]
         status, page = tap.post(step)
-        if tap.outcome is None:
-            return HTMLResponse(page, status_code=status)
+        if tap.outcome is None:  # 503 is rest.md §3 `busy`: the tap's own page, live for a retry
+            return HTMLResponse(page, status_code=status,
+                                headers={"Retry-After": "1"} if status == 503 else None)
         # Decided: `perform` has run and parked the container's answer for the item page.
         del boat.taps[token]
         return RedirectResponse(entry["return"], status_code=303)

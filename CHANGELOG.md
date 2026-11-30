@@ -119,6 +119,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A busy store on the tap page answers `busy`** (`rest.md` §3): a decision made on the tap page,
+  the command line's or the one the lifeboat hosts for a promote, that meets a busy store (its
+  write lock not taken in time) now
+  answers `503` with `Retry-After: 1` on the tap's own page, with its error line unchanged
+  ("That didn't go through. Nothing changed. Try again."), back at ready and still live for
+  another press, where it answered `200`. The act is not carried out; the presence check is on
+  the chain as after any failed act, when the chain can take it. Every other failure keeps `200`.
 - **The lifeboat and `trust pending` answer as the door does** (`rest.md` §3; #338): a U+0000,
   or a string that is not well-formed Unicode, in a lifeboat path, query or posted form gets the
   uniform not-found page on every route, before any route's work, where some answered the

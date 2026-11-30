@@ -668,6 +668,33 @@ def test_a_failed_promote_through_the_tap_changes_nothing_and_says_so(lb, monkey
     assert last["outcome"] == "closed" and last["reason"] == "act failed"
 
 
+def test_a_busy_store_at_the_tap_answers_503_on_the_taps_own_page(lb, monkeypatch):
+    from egzos._types import StorageBusy
+
+    boat, client, item = lb
+    url = f"/items/{item.id}/promote"
+    arm = re.search(r'name="arm" value="([^"]+)"',
+                    post(client, boat, url, {"version": 1}).text).group(1)
+    tap_url = post(client, boat, url, {"version": 1, "arm": arm}).headers["location"]
+
+    def busy(*a, **kw):
+        raise StorageBusy("driver text: lock held by pid 42")
+
+    monkeypatch.setattr(boat.c.trust, "promote", busy)
+    post(client, boat, tap_url, {"step": "arm"}, csrf=False)
+    r = post(client, boat, tap_url, {"step": "confirm"}, csrf=False)
+    assert r.status_code == 503 and r.headers["retry-after"] == "1"
+    # The tap's page and R9's words, not R12's card; no driver text; still live for a retry.
+    assert "That didn&#x27;t go through. Nothing changed." in r.text
+    assert "Sign and approve" in r.text
+    assert S["fail.error"] not in r.text and "pid 42" not in r.text
+    assert boat.c.backend.get(item.id).status == "unverified"
+    steps = [e["details"] for e in boat.c.ledger.tail(10) if e["event"] == "step_up"]
+    assert [d["outcome"] for d in steps[-2:]] == ["approved", "closed"]  # as any failed act
+    assert steps[-1]["reason"] == "act failed" and steps[-1]["error"] == "StorageBusy"
+    assert client.get(tap_url).status_code == 200
+
+
 def test_an_ambiguous_scope_searches_every_match_and_picks_none(lb):
     from egzos.store.find import find
 
