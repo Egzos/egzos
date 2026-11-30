@@ -96,8 +96,8 @@ order a later read finds them in, is what the same `put`s one by one leave: an i
 written once, as its last, at the place of its last. A value `put` refuses is refused for the whole
 call, before anything is written, and an empty list writes nothing. On Postgres it is one statement;
 sqlite, with no network to cross, runs `put`'s statement for each in one call. It writes under the
-lock (§3.6), joining a block it runs in. **a1p** (#482); running on both stores, used by no surface
-yet.
+lock (§3.6), joining a block it runs in. **a1p** (#482); running on both stores, used today by a
+place's removal (`rest.md` §4.8), which writes its items' tombstones with it.
 
 ### The division of labour
 
@@ -203,9 +203,8 @@ chains each entry in memory onto the one before it, the head read once, returns 
 `seq` after the one before it, which no other writer can take while the block holds the lock, and
 appends the whole run with `audit_append_all` as the run ends without an error; a `seq` other than
 the one returned, or `ChainConflict`, raises, and the block rolls back. A run ended by an error
-appends nothing. **a1p** (#482); running on both stores. `put_nodes` is used by no surface yet;
-`audit_append_all` and the run are used today by a place's removal (`rest.md` §4.8), whose entries
-are already one run.
+appends nothing. **a1p** (#482); running on both stores. Each is used today by a place's removal
+(`rest.md` §4.8): `put_nodes` marks its places removed, and its entries are one run.
 
 Node and chain semantics — container types, ring ranks, the chain walk, the serving policy, the
 gate and the container config object — are `container.md`'s, not this document's. This document
@@ -600,7 +599,8 @@ copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy
   Postgres once the owner's schema step has run. `copy_entries` answers what `copy_entry`
   answers for each of several items, in one read of the same index, each item's first entry found
   as `copy_entry` finds it; an item it would answer None for is not in the map. **a1p** (#482);
-  running as `copy_entry` is, used by no surface yet.
+  running as `copy_entry` is, used today by a place's removal to read who made each place and
+  whose each item is.
 - **Every index of the place orders its text byte-wise**, as every column the container orders,
   ranges or matches does: sqlite's own order, and on Postgres `COLLATE "C"` on each text key the
   step defines (the records' columns and the items' documents are byte-wise already), so that no
