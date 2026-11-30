@@ -299,8 +299,8 @@ spec's job).
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, running) | `upload.discard` |
 | `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen; for an agent's grant, an item it saved and a destination as §4.8 says, never parking a proposal (**decided**, v0.7 §AO; not running until its code lands) | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose`; for an agent's grant, `context.fetch` where it moves nothing (§4.8) |
 | `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen; never an agent's grant, which §3's refusal answers (**decided**, v0.7 §AO; not running until its code lands) | — (new: v0.7 §V) | as move, with `item.copy` |
-| `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzos trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale` |
-| `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzos trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
+| `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzoscore trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale` |
+| `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzoscore trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
 | `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
 | `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor`; for an agent's grant, also `organize` and `fetch` on the parent (**decided**, v0.7 §AO; not running until its code lands), and §4.8's rules (not running until their code lands) | `egzos mk` | `node.create` |
@@ -309,7 +309,7 @@ spec's job).
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
 | `GET /v1/limits` | what this door serves, and its upload limits (§4.6) | any valid token | `egzos_limits` | `context.fetch` (`read: limits`) |
-| `GET /v1/pending` | unverified items and open proposals | an `interactive` principal | `egzos trust pending` | `context.fetch` |
+| `GET /v1/pending` | unverified items and open proposals | an `interactive` principal | `egzoscore trust pending` | `context.fetch` |
 | `GET /v1/blobs/{sha256}?…` | redeem a `BlobGrant` | the grant (§6) | — (new: F5) | `blob.pull` |
 
 **a1p**: the paths, the parameters and the request bodies. **decided**: each row's capability and
@@ -376,23 +376,26 @@ row and these bullets:
   removes, `"tombstones": {"item", "kind", "auto_title"}`, the title untrusted display data; its
   `context.fetch` carries the same as `details.tombstones`.
 - **One atomic step** holds a second leg's `step_up`, the tombstone and its `item.tombstone`
-  (`kind`, `status` as it stood, and `staged_deleted: <sha256>` only where it deleted staged bytes
-  nothing else holds). The bytes are deleted inside the same lock, before the entry, so the entry
-  claims only a deletion that happened (another item's promotion may have moved them already); a
-  failure rolls the tombstone back with it. Promoted bytes are never deleted ([0.3 · 44]), but for
+  (`kind`, `status` as it stood, and `staged_deleted: <sha256>` only where it decided to delete
+  staged bytes nothing else holds). Their deletion is decided inside the same lock, before the
+  entry, so the entry claims only bytes there were (another item's promotion may have moved them
+  already); a failure rolls the tombstone back with it. The bytes are deleted after the COMMIT, in
+  a block of their own that first re-checks that nothing holds them, and a crash before then leaves
+  them to the next open's sweep (`storage.md` §3.6). **a1p** (#351, running;
+  `tests/store/test_uploads.py`). Promoted bytes are never deleted ([0.3 · 44]), but for
   an agent's kept file that no person promoted, whose bytes go to the place for deleted bytes
   (`storage.md` §4; **decided**, the Chief, 2026-11-27, v0.7 §AL (6), §AN), in this same step, with
   `blob.delete` (**a1p**; running on sqlite, and on Postgres once the owner's schema step has
   run). The answer's body and `item.tombstone` are the same whether or not bytes went there.
 - **Absent, uncovered, already tombstoned, quarantined, or without `organize`**: §3's refusal and
   §4's probe, the same for each.
-- **`egzos rm <id>`** tombstones an item no person has promoted, with the owner `Token` (`admin` over
-  the whole container), and appends the same `item.tombstone`. A promoted item it refuses, whatever
-  its status now: any process that can run the terminal could run `rm`, so a promoted item is
-  tombstoned only at the door, where the confirm asks the person. A quarantined item reads as absent,
-  as at the door. An agent's kept file it removes sends its bytes to the place for deleted bytes as
-  the door does (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step
-  has run, as the door's). **a1p.**
+- **`egzoscore rm <id>`** tombstones an item no person has promoted, with the owner `Token` (`admin`
+  over the whole container), and appends the same `item.tombstone`. A promoted item it refuses,
+  whatever its status now: any process that can run the terminal could run `rm`, so a promoted item
+  is tombstoned only at the door, where the confirm asks the person. A quarantined item reads as
+  absent, as at the door. An agent's kept file it removes sends its bytes to the place for deleted
+  bytes as the door does (`storage.md` §4; running on sqlite, and on Postgres once the owner's
+  schema step has run, as the door's). **a1p.**
 
 ### 4.1 · Success responses (#187)
 
@@ -504,14 +507,19 @@ the row does not name is `400` (§3).
    is the silent pass (`gate.pass.silent`), or the confirmed one (`gate.pass.confirmed`, §4.2), or,
    for an agent's grant, a call that names the place the item is already in (§4.8), and
    carries the item at its new scope, unverified again where the mover is a client
-   (`_reset_if_agent_run`). `confirm` asks the human (§4.2). `pending` is the parked proposal
+   (`_reset_if_agent_run`). Until #121 is ruled, a move an `interactive` principal makes, or
+   proposes and a person approves, keeps the item's `trust.status`; a `verified` item a client
+   moves lands `unverified`, on the silent pass and, where a client proposed it, on the approved
+   proposal; the ids so reset are `details.reset` on `gate.pass.silent` and `approval.execute`
+   (`events.md` §1). **a1p** (#121, running; `tests/test_freeze_rules.py`). `confirm` asks the
+   human (§4.2). `pending` is the parked proposal
    (`gate.propose`) and carries **its id and nothing else**. The proposal's `audience` names other
    tokens' owners and clients: credential metadata, which this door serves only to the interactive
    principal at `GET /v1/pending`, since a client-facing token read needs the event `[v1.1 · #137
    10]` defers. The flagship's *moved* and *pending* states read `result`.
 8. **`POST /v1/scopes`** returns the created node. `parent` absent is the personal root, as
-   `egzos mk`. To a principal without `fetch`, the node's `path` is `null`: a computed path names
-   its ancestors, and only `fetch` reads names (§3). **a1p.**
+   `egzos mk`. To a principal without `fetch`, the node's `path` is `null`: a computed path
+   names its ancestors, and only `fetch` reads names (§3). **a1p.**
 9. **`GET /v1/pending`** is two lists as `Trust.pending` returns them (a proposal's paths rendered
    as §4.5 says), plus §4.4's `staged` and
    `uploads` where the reader has any: `items`, every `unverified`
@@ -553,7 +561,10 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    `subject` the item, proposal or node, and `details: {"confirm_for": <act>, "newly": [<name>]}`:
    showing who would newly see an item is a read of credential metadata (`events.md` §4 invariant
    2). It is served only to the `interactive` principal about to act — the same reader
-   `GET /v1/pending` serves a proposal's audience to.
+   `GET /v1/pending` serves a proposal's audience to. On §4.3's grant routes `<act>` is
+   `grant.add` (`POST /v1/grants`) and `grant.revoke` (a gated `DELETE /v1/grants/{sub}`), the
+   name the act's `step_up` carries in `details.act`. **a1p** (#299, running;
+   `tests/api/test_grants.py`).
 3. **The second leg** carries `"confirm": {"challenge": <id>, "proof": "biometric", "assertion":
    <WebAuthn assertion>}`, or `"proof": "button"` with no assertion where `confirm.allow_button` is
    `true` **and the person has no registered credential** — once they have one, the button is refused
@@ -679,7 +690,10 @@ the CLI or the lifeboat (`identity.md` §4).
   grant or registration exceeds the caller's own grant: wider capabilities or scopes are §3's refusal.
   The body of `POST /v1/grants` or `POST /v1/agents` names exactly one of `role` and `capabilities`
   (a role of `capabilities.md` §2, or at least one of §1's six) and 1 to 64 `scopes`; anything
-  else is §3's `400`, before any lookup. (**running**, the rule of this sentence.)
+  else is §3's `400`, before any lookup. (**running**, the rule of this sentence.) The `sub` of
+  `POST /v1/grants` is the provider's user id: 1 to 255 characters, with no whitespace and no
+  control or format character; any other is §3's `400`, before any lookup. **a1p** (#299,
+  running; `tests/api/test_grants.py`).
 - **Who registers an agent: each person, their own.** Anyone holding a user grant registers agents
   that serve themselves, an admin the same way, with the confirm and never beyond their own grant
   (above), and needs no `publish`; `identity.md` §4's intersection still applies at check time. Nobody
@@ -1038,7 +1052,11 @@ the CLI or the lifeboat (`identity.md` §4).
   route's own check: it answers before any leg (§4.2 item 1) and is checked again inside the second
   leg's atomic step. An admin revoking their own grant, or a person revoking a registration that
   serves them, narrows only their own access: it is never gated, answers `{"result": "revoked"}` at
-  once, and appends only its `identity.revoke`s. **a1p** (GHSA-c3gg-hwx9-473g).
+  once, and appends only its `identity.revoke`s. **a1p** (GHSA-c3gg-hwx9-473g). On
+  `DELETE /v1/grants/{sub}`, `"revokes"` is `{"grant": {"sub", "name"}, "agents": [{"client_id",
+  "name"}], "terminals"?: [{"client_id", "name"}]}`: `agents` always, `[]` where none, and
+  `terminals` only where the revoke ends one. **a1p** (#299, running; `tests/api/test_grants.py`,
+  `tests/api/test_terminal_routes.py`; an empty `agents` has no test).
 - **On `POST /v1/grants`, `POST /v1/agents`, `POST /v1/terminals` and a gated revoke, the button
   also needs a fresh sign-in**, as a first credential does (below): the provider token's `amr`
   within the last 300
@@ -1407,7 +1425,10 @@ of removed files (`storage.md` §4, v0.7 §AN):
   bytes (never promoted ones: [0.3 · 44] holds) unless another upload or staged item still holds
   them, and its `item.tombstone` entry then carries `details.staged_deleted: <sha256>` where bytes
   were deleted, so the deletion is on the record. A promotion of such an item
-  appends `blob.put` (§4's promote row). **decided** (§Z); **a1p** the two event details.
+  appends `blob.put` (§4's promote row). **decided** (§Z); **a1p** the two event details. When
+  the bytes these two clauses delete go, after the act's COMMIT and a re-check that nothing holds
+  them, is §4's tombstone bullet and `storage.md` §3.6. **a1p** (#351, running;
+  `tests/store/test_uploads.py`).
 
 **Not in this door at v1.0:**
 - **Quarantine and config.** No flagship screen #137 cites needs either at v1.0. They stay on the CLI.

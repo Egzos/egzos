@@ -735,8 +735,8 @@ store's `promote` keeps its name).
   promoted store, as other bytes there do, and a holder that lapses later sends them nowhere. A
   person's own files, files a person promoted, and staged bytes keep the rules above word for word.
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run: a removal asks
-  it of the artifact it removes, at the door and with `egzos rm`, and sends nothing where any of it
-  cannot be read.
+  it of the artifact it removes, at the door and with `egzoscore rm`, and sends nothing where any of
+  it cannot be read.
 - **The move, crash-safe.** It runs no earlier than §3.6's rule that every write path's `put` and
   `promote` run inside its block. Inside the tombstone's atomic step (§3.6) the bytes are copied to
   `deleted/<hash>` by the store's own copy or link where it has one, its integrity the store's, or
@@ -817,12 +817,12 @@ store's `promote` keeps its name).
   delete after COMMIT keeps it, and the address still resolves after `blob.purge`, which no pass
   repairs yet.
 - **Bounds.** Bytes there count toward no agent's bound and no person's 16 (`rest.md` §4.4). Only a
-  removal puts bytes there: by a person at the door, or with `egzos rm` and the owner `Token`; no
-  `client` principal removes (`rest.md` §4). It holds what was removed of such files within 30 days.
-  **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for who puts
-  bytes there, and for the 30 days at each open, which the pass at open ends, and while the REST
-  door or the lifeboat runs without reopening, which its pass every 12 hours ends; not running for
-  the 30 days while only the stdio door runs.
+  removal puts bytes there: by a person at the door, or with `egzoscore rm` and the owner `Token`;
+  no `client` principal removes (`rest.md` §4). It holds what was removed of such files within 30
+  days. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for who
+  puts bytes there, and for the 30 days at each open, which the pass at open ends, and while the
+  REST door or the lifeboat runs without reopening, which its pass every 12 hours ends; not running
+  for the 30 days while only the stdio door runs.
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.

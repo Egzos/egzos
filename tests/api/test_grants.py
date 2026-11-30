@@ -128,6 +128,7 @@ def test_a_grant_asks_first_and_lands_as_the_callers_act(c, door, sign):
     tail = c.ledger.tail(2)
     assert [(e["event"], e["actor"]) for e in tail] == [("step_up", "user:alice"),
                                                         ("identity.grant", "user:alice")]
+    assert tail[0]["details"]["act"] == "grant.add"  # rest.md §4.2 item 2 (#299)
     assert tail[1]["details"] == {"kind": "user", "outcome": "granted",
                                   "capabilities": ["fetch", "remember"], "scopes": ["*"]}
 
@@ -165,6 +166,7 @@ def test_the_button_grants_nothing_without_a_fresh_sign_in(c, door, sign):
     {"role": None, "capabilities": ["fly"]}, {"role": None, "capabilities": "fetch"},
     {"scopes": []}, {"scopes": "*"}, {"scopes": [""]}, {"scopes": [1]}, {"scopes": ["x"] * 65},
     {"name": "Dave\u202e"}, {"sub": " dave"}, {"sub": "da\nve"}, {"sub": "da\u200bve"},
+    {"sub": ""}, {"sub": "d" * 256},
     {"extra": 1}, {"confirm": {"challenge": "", "proof": "button"}},
 ])
 def test_a_malformed_grant_is_400_before_any_lookup(c, door, sign, bad):
@@ -230,6 +232,7 @@ def test_ending_someone_elses_grant_takes_the_confirm_and_their_agents(c, door, 
     other = door.request("DELETE", "/v1/grants/carol", headers=sign(), json=_button(first)).json()
     assert other["result"] == "confirm" and not c.backend.get_user_grant("carol")["revoked"]
     assert _events(c, "step_up")[-1]["details"]["reason"] == "mismatch"
+    assert _events(c, "step_up")[-1]["details"]["act"] == "grant.revoke"  # §4.2 item 2 (#299)
     again = door.delete("/v1/grants/bob", headers=sign()).json()
     stale = door.request("DELETE", "/v1/grants/bob", headers=sign(signed_in_ago=None),
                          json=_button(again)).json()
