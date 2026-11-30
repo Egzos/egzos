@@ -1080,6 +1080,8 @@ def create_app(
             return refusal()
         proof = presented(await optional_body(request))
         try:
+            if proof is None:
+                return first_remove(token, node_id, origin)
             with c.backend.atomic():
                 # The route's own checks, the challenge's and the removal: one step (§4.8).
                 node = c.backend.get_node(node_id)
@@ -1089,27 +1091,57 @@ def create_app(
                 if result == "removed":
                     return _json(200, {"result": "removed"})
                 found = survey(c, token, node) if node.type in REMOVABLE else None
-                if found is None:
-                    return _json(409, {"error": "not_empty"})
-                removes = found["removes"]
-                if found["over"] and removes is None:  # past the reading limits: no counts
-                    return _json(409, {"error": "not_empty"})
-                if found["over"]:  # only the bound refuses it, so the counts are shown
-                    c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
-                                    client=token.client, subject=node.id, items=[], layers=[],
-                                    withheld=0, removes=removes)
-                    return _json(409, {"error": "not_empty", "removes": removes})
-                if proof is None or c.confirm.conclude(
-                        token, proof, act="remove", subject=node.id,
-                        destination=found["binding"], delta=[], origin=origin) is not None:
+                refused = unremovable(token, node, found)
+                if refused is not None:
+                    return refused
+                assert found is not None
+                if c.confirm.conclude(token, proof, act="remove", subject=node.id,
+                                      destination=found["binding"], delta=[],
+                                      origin=origin) is not None:
                     return first_leg(token, act="remove", subject=node.id,
                                      destination=found["binding"], delta=[], origin=origin,
-                                     removes=removes)
+                                     removes=found["removes"])
                 remove_all(c, token, found)
         except Unremoved:
             d.probe(token, node_id)
             return refusal()
         return _json(200, {"result": "removed"})
+
+    def unremovable(token: Token, node: Node, found: dict[str, Any] | None) -> Response | None:
+        """The answer to a place `survey` says is not removed here, or None: `409` for a rule
+        under which it never is, and past the reading limits; past the bound, `409` with its
+        counts, which is a read (§4.8)."""
+        if found is None or (found["over"] and found["removes"] is None):
+            return _json(409, {"error": "not_empty"})
+        if not found["over"]:
+            return None
+        with c.backend.atomic():
+            c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
+                            client=token.client, subject=node.id, items=[], layers=[],
+                            withheld=0, removes=found["removes"])
+        return _json(409, {"error": "not_empty", "removes": found["removes"]})
+
+    def first_remove(token: Token, node_id: str, origin: str | None) -> Response:
+        """`DELETE /v1/scopes/{id}` with no confirm (§4.8): an empty place goes at once in its
+        own step; for one that holds things what it would remove is read outside the write lock,
+        which is taken only to append the read and issue the challenge. Nothing is decided on
+        that read: the second request reads it all again under the lock with its removal."""
+        node = c.backend.get_node(node_id)
+        if node is None or not c.trust.covers(token, node):
+            raise Unremoved
+        result = remove_node(c, token, node_id)
+        if result is None:
+            raise Unremoved
+        if result == "removed":
+            return _json(200, {"result": "removed"})
+        found = survey(c, token, node) if node.type in REMOVABLE else None
+        refused = unremovable(token, node, found)
+        if refused is not None:
+            return refused
+        assert found is not None
+        with c.backend.atomic():
+            return first_leg(token, act="remove", subject=node.id, destination=found["binding"],
+                             delta=[], origin=origin, removes=found["removes"])
 
     @app.post("/v1/items/{item_id}/promote")
     async def promote(request: Request, item_id: str):

@@ -16,8 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step under the write lock, or nothing. Only where the caller made the place and every place
   and item in it and under it is the caller's and one the caller can read, read from the entries
   that made them (`copy_entry(..., made=True)`, `storage.md` §3.8); otherwise `409 not_empty`.
-  One removal touches at most 200 items and 20 places; a place far past that is read no further
-  and answered the `409` with no counts. A place another's access names still answers the `409`.
+  One removal touches at most 30 items and 10 places; a place far past that is read no further
+  and answered the `409` with no counts. The first request reads what it counts outside the write
+  lock; the second reads the uploads and what names each file once for the whole removal and
+  appends its entries as one run on the chain, so each item costs a few statements. A place another's access names still answers the `409`.
   `GET /v1/limits` names `scopes.remove`.
 - **A person removes an empty project or thread** (`rest.md` §4, §4.8, `DELETE /v1/scopes/{id}`;
   `container.md` §2, `events.md` §1, `storage.md` §3; v0.7 §AO, §AP): an `interactive` person

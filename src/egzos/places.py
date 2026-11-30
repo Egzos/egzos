@@ -131,9 +131,11 @@ def maker(backend: Any, subject: str) -> str | None:
 
 #: The bound on one removal (rest.md §4.8), constants of the door as §4.4's are: the items and
 #: the places it removes, the place itself counted, and the bytes of agents' files it may put in
-#: the place for deleted bytes (the first two measured; the bytes value provisional).
-REMOVE_MAX_ITEMS = 200
-REMOVE_MAX_PLACES = 20
+#: the place for deleted bytes (the bytes value provisional). The first two come from timing the
+#: survey and cascade of a removal of notes and a person's files, the database 3 ms away each
+#: way: at these values that part held the write lock under two seconds.
+REMOVE_MAX_ITEMS = 30
+REMOVE_MAX_PLACES = 10
 REMOVE_MAX_ASIDE_BYTES = 16 * 1024 * 1024
 #: How far the removal reads past the bound: a place with more places or items than these has
 #: its places and items listed and nothing more read of it, and is answered `409` with no counts
@@ -143,14 +145,15 @@ REMOVE_READ_ITEMS = 2 * REMOVE_MAX_ITEMS
 
 
 def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
-    """What removing `node`, a place that holds things, would remove (rest.md §4.8), read under
-    the caller's write lock; None where a rule under which a place is never removed refuses it:
-    the caller did not make it, or a live place under it or a live item in it or under it is
-    not the caller's or not one the caller can read, or another's access names it or a place
-    under it. Otherwise the places under it (deepest first), its live items, the caller's own
-    held or orphaned uploads naming them, the `removes` counts, whether the bound is passed, and
-    the digest the confirm is bound to (§4.2 item 3). A place with more places or items under it
-    than the reading limits is read no further: `over` with no `removes`."""
+    """What removing `node`, a place that holds things, would remove (rest.md §4.8): on the second
+    leg read under the caller's write lock, with the removal; None where a rule under which a
+    place is never removed refuses it: the caller did not make it, or a live place under it or a
+    live item in it or under it is not the caller's or not one the caller can read, or another's
+    access names it or a place under it. Otherwise the places under it (deepest first), its live
+    items, the caller's own held or orphaned uploads naming them, the `removes` counts, whether
+    the bound is passed, and the digest the confirm is bound to (§4.2 item 3). A place with more
+    places or items under it than the reading limits is read no further: `over` with no
+    `removes`."""
     from egzos.serving import readable
 
     b, me = c.backend, token.owner
@@ -206,30 +209,23 @@ def _mark(c: Container, token: Token, node: Node) -> None:
 
 def remove_all(c: Container, token: Token, found: dict[str, Any]) -> None:
     """The second leg's removal, inside the caller's block (rest.md §4.8): each item as
-    `DELETE /v1/items/{id}` removes one, each of the caller's uploads `found` names as
+    `DELETE /v1/items/{id}` removes one (`Uploads.tombstone_all`, handed the items and places
+    `found` read in this block), each of the caller's uploads `found` names as
     `DELETE /v1/uploads/{id}` discards one, then each place marked removed with `node.remove`,
-    the places under it first and the place last. Any failure raises, the block rolls back, and
-    bytes this removal put in the place for deleted bytes with no record from before go too."""
-    b = c.backend
+    the places under it first and the place last, the entries one run on the chain. Any failure
+    raises, the block rolls back, and bytes this removal put in the place for deleted bytes with
+    no record from before go too."""
     fresh: set[str] = set()
-    for item in found["items"]:
-        sha = item.content.get("sha256") if item.kind == "artifact" else None
-        if isinstance(sha, str):
-            try:
-                record = b.get_deleted(sha)
-                if record is None or record["purged"]:
-                    fresh.add(sha)
-            except Exception:  # noqa: BLE001 - no place, so nothing is set aside there
-                pass
+    nodes = {n.id: n for n in [*found["under"], found["node"]]}
     try:
-        for item in found["items"]:
-            if c.uploads.tombstone(token, item.id) is None:
+        with c.ledger.run():
+            if not c.uploads.tombstone_all(token, found["items"], nodes, fresh):
                 raise Unremoved
-        for record in found["uploads"]:
-            if not c.uploads.discard(token, record["id"], admin=False):
-                raise Unremoved
-        for place in [*found["under"], found["node"]]:
-            _mark(c, token, place)
+            for record in found["uploads"]:
+                if not c.uploads.discard(token, record["id"], admin=False):
+                    raise Unremoved
+            for place in [*found["under"], found["node"]]:
+                _mark(c, token, place)
     except BaseException:
         for sha in fresh:
             try:

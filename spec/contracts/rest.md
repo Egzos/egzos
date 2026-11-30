@@ -1948,7 +1948,10 @@ another person's does.
   caller's and one the caller can read, and there is no other in the place or under it.
 - **The route's own checks come first on each leg** (§4.2 item 1; **a1p**). On the second leg
   they, the challenge's checks and the removal are one atomic step under the write lock (§4.2
-  item 3): nothing is read between them. Where the rules under which a place is never removed
+  item 3): nothing is read between them, and the removal relies on nothing read outside that
+  step. The first leg reads what it counts without the write lock, taking it only to append its
+  `context.fetch` and issue its challenge; nothing is decided on that read, since the second leg
+  reads it all again (**a1p**). Where the rules under which a place is never removed
   refuse it, a second leg answers the `409` as a first leg does: no proof concludes and its
   challenge is not spent. Where they pass and what the first leg found
   no longer holds (an item, a place or another's access added, removed or moved since), the second
@@ -1975,8 +1978,9 @@ another person's does.
   constants of the door as §4.4's are, and a place whose removal would pass one is not removed
   either; where that is the only reason the `409` also carries `"removes"` and appends
   `context.fetch` with `details.removes` in the same step, as a first leg does (**a1p**: the
-  values of the items and the places follow the measurement of one removal under the write lock;
-  the value of the bytes is provisional until it is measured on an object store). A place with
+  values of the items and the places follow a measurement of one removal under the write lock
+  with the database a few milliseconds away, and are provisional until one is made on a hosted
+  database; the value of the bytes is provisional until it is measured on an object store). A place with
   more places or items in it and under it than twice the bound has its places and its items
   listed and nothing more read of it, none of the entries that made them and no upload or
   access, and its `409` carries no `"removes"` and appends nothing (**a1p**). The inbox, the personal root and
