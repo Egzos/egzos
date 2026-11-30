@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An approved agent sorts what it saves, in the contract** (`rest.md` §4, §4.1, §4.3, §4.5–§4.8,
+  `identity.md` §4, `capabilities.md` §1, `container.md` §2, §7, `events.md` §1, `storage.md` §3,
+  `context-item.md` §6, v0.7 §AO; #479): an approved agent given "Read, save and sort" makes
+  threads and projects in the places its person chose and moves what it saved; its places and moves
+  are marked; a person removes an empty place and keeps one. Not running until its code lands.
 - **A finish asked again answers the saved file again** (`rest.md` §4.7; #405):
   `egzos_upload_finish`, asked again by its opener within the upload's hour, answers `ok` with
   `again: true` and the file's `id`, `scope`, `name`, `size` and `sha256` as they were saved, from

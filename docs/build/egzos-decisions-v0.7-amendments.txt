@@ -1463,6 +1463,56 @@ AN. AMENDMENT — THE BYTES OF AN AGENT'S REMOVED FILE GO TO A PLACE FOR
             "promoted" is kept for a person's act, the bytes being
             "in the promoted store".
 
+================================================================================
+AO. AMENDMENT — AN APPROVED AGENT SORTS WHAT IT SAVES (the Chief,
+    2026-11-29; rest.md §4, §4.1, §4.3, §4.5, §4.6, §4.7, §4.8;
+    identity.md §4; capabilities.md §1; container.md §2, §7;
+    events.md §1; storage.md §3; context-item.md §6; Egzos/egzos#479)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-11-29. Recorded by the operator,
+          enacted by the merge of the contract change; the Chief may
+          veto by reverting. Each rule below is carried into the
+          contracts marked not running until its code lands.
+
+          (1) The consent page offers a third choice, "Read, save and
+              sort". An agent given it makes threads and projects inside
+              the places its person chose, and moves the files it saved
+              itself between them. It does not move a file of the
+              person's, a file a person moved, or a file a person marked
+              good, and it removes, renames and copies nothing.
+
+          (2) What it made or moved is marked. A place it made carries
+              its agent:<client_id> as its maker until the person keeps
+              it, and as its namer until the person renames it. A file
+              it moved shows the place it came from, and the person puts
+              it back with one move. One act on the Agents page ends the
+              agent's access, puts back in one press what shows nobody
+              new, and lists the rest, each with its own Put back.
+
+          (3) The names it gives are plain English letters, digits and a
+              few marks, at most 48 characters, in no other script. A
+              thread it opens by saving into the inbox with no place
+              carries the mark and the same letters.
+
+          (4) Removing a place, keeping a place and putting a file back
+              are the person's acts, in the app and the terminal. No
+              agent tool does them.
+
+          (5) The person sees an agent by the id its sign-in provider
+              issued for it. A name the agent chose shows only as the
+              agent's claim, beside that id, on the consent page, and
+              titles the agent nowhere. The container registers an agent
+              only under a client_id of the form the provider issues.
+
+          (6) The consent page offers the choice only where the
+              container names it. Nothing approved before gains the new
+              reach until the person approves the agent again with the
+              new choice.
+
+          (7) This is the Chief's yes to the changes this section names
+              in the frozen contracts.
+
 
 ================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
@@ -1482,7 +1532,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
      renaming items and places, every kind of file through the MCP door
      and an approved agent's file kept at once,
      an agent's terms as its person's choice on the consent screen,
-     the place for an agent's removed file's bytes
+     the place for an agent's removed file's bytes,
+     an approved agent sorting what it saves
   5. egzos-handoff.txt
   6. egzos-build-plan-v1.2.txt
 

@@ -128,11 +128,18 @@ Quarantined items are **never served**, at any scope, in any query. **running**
 
 ## 6 · `lifecycle`
 
-`{ created_at, updated_at, version, tombstoned? }`. `version` increments on each mutation;
+`{ created_at, updated_at, version, tombstoned?, sort? }`. `version` increments on each mutation;
 `tombstoned` is absent until the item is tombstoned. Timestamps are UTC ISO-8601 to the second
 (`%Y-%m-%dT%H:%M:%SZ`). **running**, but for `version`: **decided** on each mutation, and the
 running code increments it on a promote alone, not yet on a move, a quarantine or a tombstone
 (**a1p**, v0.7 §AK).
+
+`sort` is `{ by, for, from, moves }`: present on an item an agent's grant holding `organize`
+saved, it names that agent's `agent:<client_id>`, the person it acted for, the place the item was
+saved in, and how many times that agent has moved it (`rest.md` §4.8). That agent's move counts it
+up; any other write to the item ends it for good; a copy carries none. It is served to a person
+and to that agent, `from` only where the reader covers that place, and to no other reader.
+**decided, not running** (v0.7 §AO).
 
 Deletion is a tombstone, not a removal — the audit chain must keep referring to something.
 

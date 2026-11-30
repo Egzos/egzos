@@ -295,13 +295,15 @@ spec's job).
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, running) | none; `context.fetch` on a refusal |
 | `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, running) | `upload.discard` |
-| `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
-| `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen | — (new: v0.7 §V) | as move, with `item.copy` |
+| `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen; for an agent's grant, an item it saved and a destination as §4.8 says, never parking a proposal (**decided**, v0.7 §AO; not running until its code lands) | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
+| `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen; never an agent's grant, which §3's refusal answers (**decided**, v0.7 §AO; not running until its code lands) | — (new: v0.7 §V) | as move, with `item.copy` |
 | `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzos trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale` |
 | `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzos trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
 | `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
-| `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor` | `egzos mk` | `node.create` |
+| `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor`; for an agent's grant, also `organize` and `fetch` on the parent (**decided**, v0.7 §AO; not running until its code lands), and §4.8's rules (not running until their code lands) | `egzos mk` | `node.create` |
+| `DELETE /v1/scopes/{id}` | remove an empty project or thread (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.remove` |
+| `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` on it | — (new: v0.7 §AO) | `node.keep` |
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
 | `GET /v1/limits` | what this door serves, and its upload limits (§4.6) | any valid token | `egzos_limits` | `context.fetch` (`read: limits`) |
@@ -313,8 +315,14 @@ event, from the running door it mirrors, the capability table in `capabilities.m
 `structure_floor` (F2); the address route's row and the `PUT` row's leg with no bearer are **a1p**
 (v0.7 §AL). `GET /v1/scopes` and `POST /v1/scopes` read and create nodes; a node read
 is a read, so it appends `context.fetch` (`events.md` §4 invariant 2). `POST /v1/scopes` needs no
-capability at or below the floor, only coverage of the parent, as `NodeService.create` runs today;
+capability at or below the floor from a person or a container token, only coverage of the parent;
+an agent's grant (§4.8) makes a place only where it holds `organize` and `fetch`, and §3's refusal
+answers it otherwise (**decided**, v0.7 §AO; #479; **not running** until its code lands, and until
+then an agent's grant, too, needs only coverage of the parent);
 a create above the floor without `admin` is §3's refusal, not the CLI's "needs admin" text (#155).
+The two rows `DELETE /v1/scopes/{id}` and `POST /v1/scopes/{id}/keep` are **decided** (v0.7 §AO;
+#479), and **not running** until their code lands: until then each is §3's refusal, as a path no
+route declares.
 
 **Lists are viewer-scoped and complete.** `fetch`, `find`, `inbox`, `scopes` and `pending` return
 what the token may see and nothing else: no count of what was withheld, no marker where something
@@ -426,9 +434,11 @@ the row does not name is `400` (§3).
 | `POST /v1/items/{id}/promote` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "promoted", "item": <item>}` |
 | `DELETE /v1/items/{id}` | `{"confirm"?}` | `{"result": "tombstoned"}`; a promoted item's: `{"result": "confirm", …, "tombstones"}` (§4.2) first |
 | `POST /v1/scopes` | `{"type", "name", "parent"?}` | `{"node": <node>}` |
+| `DELETE /v1/scopes/{id}` | — | `{"result": "removed"}`; `409` `{"error": "not_empty"}` to a caller that covers it (§4.8) |
+| `POST /v1/scopes/{id}/keep` | — | `{"node": <node>}` (§4.8) |
 | `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
-| `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"` and `"agent_kept_max_bytes"` (§4.6) |
+| `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"` and `"agent_kept_max_bytes"` (§4.6), and `"agent_places_max"`, `"agent_place_name_max"` and `"agent_item_moves_max"` (§4.6; **decided**, v0.7 §AO; not running until its code lands) |
 | `GET /v1/pending` | — | `{"items": [<item>], "proposals": [<proposal>]}` |
 
 - **`<item>`** is a `ContextItem` per `context-item.md` §1, unknown fields included, returned as
@@ -443,8 +453,14 @@ the row does not name is `400` (§3).
 - **`<layer>`** is `{"node": <id>, "path": <path>, "type": <type>, "policy": "serve-unverified" |
   "verified-only"}`, the running resolver's layer. `chain` lists only the layers the token covers,
   innermost first (`container.md` §3, §4 invariant 3).
-- **`<node>`** is `{"id", "type", "name", "parent", "created_at", "path"}`: `container.md` §2's
-  persisted node plus its computed path, unknown fields included.
+- **`<node>`** is `{"id", "type", "name", "parent", "created_at", "path", "made_by", "named_by"}`:
+  `container.md` §2's persisted node plus its computed path, unknown fields included, but
+  `made_for`, which is never served (§4.8). `made_by` is the `agent:<client_id>` of the agent that
+  made the place, until a person keeps it; `named_by` is the `agent:<client_id>` whose chosen name
+  the place carries, until a person renames it (§4.5). Each is served to an `interactive` principal
+  and to that agent, and is null to every other reader and where no agent made or named the place
+  (§4.8). (`made_by` and `named_by`: **decided**, v0.7 §AO; **not running** until their code lands,
+  and until then neither key is served.)
 - **`<proposal>`** is `container.md` §6's parked proposal, `_types.Proposal` with the wire key
   `from` (`PROPOSAL_WIRE_KEY_FROM`), except that its `from_path` and `to_path` are rendered from
   its ids as they stand when it is served (§4.5; **a1p**, v0.7 §AK, not running).
@@ -628,7 +644,10 @@ the CLI or the lifeboat (`identity.md` §4).
 - **Request bodies.** `POST /v1/grants`: `{"sub", "name", "role"? | "capabilities"?, "scopes",
   "confirm"?}`. `POST /v1/agents`: `{"authorization_id", "client_id", "name", "role"? |
   "capabilities"?, "scopes", "confirm"?}`; the registration serves the caller; `name` is at most 128
-  characters, untrusted display data. `POST /v1/terminals`: `{"authorization_id", "client_id",
+  characters, untrusted display data. Its `client_id` is a UUID written in lower-case hexadecimal,
+  the form the provider issues (`identity.md` §4); any other is §3's `400`, before any lookup
+  (**decided**, v0.7 §AO; #479; **not running** until its code lands). `POST /v1/terminals`:
+  `{"authorization_id", "client_id",
   "name", "machine"?, "confirm"?}`; it serves the caller too, and its `name` is held to the same
   rule, as is its `machine`, the line a terminal may give for the kind of machine it is (below):
   the key is left out when the terminal gives none, and a `machine` that is null or not a string
@@ -750,15 +769,22 @@ the CLI or the lifeboat (`identity.md` §4).
     one (above), and two places whose paths are the same with their ids as well. It shows the terms
     as the rules give them: one set of capabilities over every chosen place, since a registration
     holds one set (`identity.md` §4); each place with everything beneath it, now and later, since
-    coverage is computed down the path at check time (`capabilities.md` §5); that covering a place
-    lets its holder create a container under it at or below its `structure_floor`, a thread or a
-    project by default, whatever its capabilities (§4's `POST /v1/scopes`); and that an agent
-    holding `fetch` is served each chosen place's path, which names every place above it
+    coverage is computed down the path at check time (`capabilities.md` §5); that an agent makes a
+    thread or a project under a chosen place only where it holds `organize` and `fetch` there, as
+    §4.8 says, and that whoever is served a place is served the places made in it (§4's
+    `POST /v1/scopes`; **decided**, v0.7 §AO; **not running** until its code lands, and until then
+    covering a place lets its holder create a container under it at or below its
+    `structure_floor`, a thread or a project by default, whatever its capabilities); and that an
+    agent holding `fetch` is served each chosen place's path, which names every place above it
     (§4.1 item 8).
   - **A place's name on this page is untrusted display data**, as an agent's name is: a place is
     named by whoever made it (§4's `POST /v1/scopes`), or from the first words of what was written
     where a capture opened it (`container.md` §2), or by the admin who last renamed it (§4.5, **not
-    running** until its code lands), and `<node>` names no maker. The page draws
+    running** until its code lands), and `<node>` names, in `made_by` and `named_by`, an agent
+    that made or named the place (§4.8; **decided**, v0.7 §AO; **not running** until its code
+    lands, and until then `<node>` names no maker), which a client draws in its own words and with
+    its own mark beside the name, never as part of it (**decided**, v0.7 §AO; **not running** until
+    its code lands). The page draws
     each name inert: escaped, with no control or formatting character of a name acting on the text
     around it, never where or in the style in which the page's own words stand, each segment of a
     path set apart by the page's own drawing and never by a character a name holds. It shows each
@@ -812,7 +838,9 @@ the CLI or the lifeboat (`identity.md` §4).
     a place that was renamed is the place that was chosen, and its name was only how the page showed
     it. The door takes each place as an id alone (above; **running**), and finds it at each leg:
     one that names no node the caller covers is §3's refusal; and a place that has left the caller's coverage is §3's refusal by the bound. In each
-    case nothing is registered. No route or command moves or removes a place today (**running**),
+    case nothing is registered. No route or command moves a place (**running**), and a person
+    removes only an empty place, as §4.8 has it (**decided**, v0.7 §AO; **not running** until its
+    code lands, and until then no route or command removes a place),
     and a place is renamed only as §4.5 has it (**not running** until its code lands); these
     answers do not turn on which act changed it. Two rules are owed before
     any door removes a place, and are **running**: that a scope is read as an id alone (above); and
@@ -966,7 +994,9 @@ the CLI or the lifeboat (`identity.md` §4).
   (`identity.md` §3a), with the same omissions but one: it also serves an entry whose subject is
   the person's own `sub`, a registration serving them or an upload of theirs, so what a terminal did
   to its person's other access shows in its log. An ended terminal's log stays readable to the
-  person it served and to an admin.
+  person it served and to an admin. A `node.create`, `node.remove` or `node.keep` line about a
+  place that a person removed is served in the agent's log where the reader covers its `scope`
+  (**a1p** (v0.7 §AO; #479), and **not running** until its code lands).
 - **Ending someone else's access takes the confirm; narrowing your own does not.** Granting and
   registering are gated (§4.2), so ending a grant or a registration that serves another person is
   gated the same way: `DELETE /v1/grants/{sub}` for a `sub` other than the caller's own, and an
@@ -1436,9 +1466,9 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
   changes no coverage and no audience, since tokens, grants and registrations hold ids; it changes
   only what a path names. So it is kept to the container's admin, who already decides who may see
   and act on every place, and made a confirmed act the chain records with the old name and the
-  new. The name it frees is free, and so is every path that ran through it. Anyone whose token
-  covers a parent, a person or an agent, with no capability at or below the floor (§4), may make a
-  place that bears the name, before the rename or after it, and a pure capture names an inbox
+  new. The name it frees is free, and so is every path that ran through it. Anyone who may make a
+  place under a parent by §4's `POST /v1/scopes`, a person or an agent, may make one that bears
+  the name, before the rename or after it, and a pure capture names an inbox
   thread from its title; a tail that matches then names that place, without the confirm. A read
   or a write still addressed by the old path then reaches that place and its audience, and a
   grant or a registration asked for by a tail is written over the place the tail names when the
@@ -1492,7 +1522,9 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
 `GET /v1/limits`, to any valid token, a `client` principal's included, and over MCP as
 `egzos_limits` (§4.7, **running**) → `{"contract", "features": [<word>], "upload_max_bytes",
 "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, and
-`"agent_kept_max_bytes"` and `"file_call_max_bytes"` beside them (**a1p**; running). **a1p**
+`"agent_kept_max_bytes"` and `"file_call_max_bytes"` beside them (**a1p**; running), and
+`"agent_places_max"`, `"agent_place_name_max"` and `"agent_item_moves_max"` beside them
+(**decided**, v0.7 §AO; not running until its code lands). **a1p**
 (v0.7
 §AK; #360), **running**, its `features` naming `terminals.machine` and `grants.own` until another
 word's code runs.
@@ -1505,6 +1537,8 @@ word's code runs.
   `file_call_max_bytes` §4.7's 131,072 (**a1p**, running). **It is a read of config keys and
   constants, not a config surface**: it sets nothing and serves no other key, and config stays on
   the CLI (§4.4).
+- `agent_places_max` is 32, `agent_place_name_max` is 48 and `agent_item_moves_max` is 3 (§4.8;
+  **decided**, v0.7 §AO; not running until its code lands).
 - `contract` is the contract set's version (`README.md`), `"1.1"` today. `features` names, one word each and in
   no order, what this door serves beyond the set as release 0.2.0 served it: `terminals.machine`
   (§4.3's `machine` line), and §4.5's `items.rename` and `scopes.rename`, each only once its code
@@ -1523,6 +1557,19 @@ word's code runs.
   bytes, and §4.7's file tools, all run: an agent that finds it can save and read back files of any
   kind, each up to the smaller of `upload_max_bytes` and `agent_kept_max_bytes`, through the MCP
   door (**a1p**, not running).
+  `agents.places` (v0.7 §AO) is named only once §4's rule for an agent's grant at
+  `POST /v1/scopes` and at `POST /v1/items/{id}/copy` runs: a client that finds it knows an agent
+  makes a thread or a project only holding `organize` and `fetch`, and copies nothing (**a1p**, not
+  running).
+  `scopes.remove` (v0.7 §AO) is named only once `DELETE /v1/scopes/{id}` runs as §4.8 says
+  (**a1p**, not running).
+  `agents.sort` (v0.7 §AO) is named only where `agents.places` and `scopes.remove` are, and only
+  once every rule of §4.8 runs: an agent's grant makes places and moves items only as §4.8 says,
+  under a `client_id` of `identity.md` §4's form; `<node>` carries `made_by` and `named_by`; an
+  item an agent saves carries `lifecycle.sort`; `POST /v1/scopes/{id}/keep` runs; this answer
+  carries §4.8's three limits; and §4.7's `egzos_make_place` and `egzos_move` run. An agent that
+  finds it can make places and move what it saves, as §4.8 says, and a client offers the choice
+  that grants it (**a1p**, not running).
 - **A container from before this route answers it with §3's refusal**, and a client reads that as
   none of the words: it offers none of those acts, rather than reading a later `404` on one as a
   refusal of the act.
@@ -1615,8 +1662,20 @@ reads back to exactly the same values (**a1p**, **running**).
 | `egzos_upload_address` | `upload` | `{"ok": true, "upload", "put_url", "put_expires_at"}` | `POST /v1/uploads/{id}/address` | none; `context.fetch` on a refusal |
 | `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?` | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `item.add`, `blob.put`; `context.fetch` on a refusal |
 | `egzos_upload_discard` | `upload` | `{"ok": true}` | `DELETE /v1/uploads/{id}` | `upload.discard`; `context.fetch` on a refusal |
+| `egzos_make_place` | `name`, `kind`, `under?` | `{"ok": true, "place": <node>}` | `POST /v1/scopes`, for a thread or a project | `node.create`; `context.fetch` on a refusal |
+| `egzos_move` | `item`, `to` | `{"ok": true, "result": "moved", "item": {"id", "scope"}}` | `POST /v1/items/{id}/move`, never parking a proposal | `item.move` with `gate.pass.silent`; `context.fetch` on a refusal |
 
-All eleven are **running**. Where a file is saved in a place that serves verified items only
+`egzos_make_place` answers `{"ok": false, "reason": "name_taken", "place": <id>}`,
+`{"ok": false, "reason": "name_too_close"}` and `{"ok": false, "reason": "too_many_places"}` as its
+route's `409`s and `429`. Each of the two serves an agent's grant alone and answers every other
+token with §3's refusal; `egzos_move` serves less than its route: where the route would park a
+proposal, it answers §3's refusal. Each tool's description states §4.8's rules from the limits in
+force when the list is served. `egzos_places` serves `made_by` and `named_by` in each `<node>` as
+§4.1 says. **decided** (v0.7 §AO; #479), and **not running** until their code lands.
+
+The first eleven are **running**; `egzos_make_place` and `egzos_move` are **decided** (v0.7 §AO)
+and **not running** until their code lands.
+Where a file is saved in a place that serves verified items only
 (§4.4 item 3), `egzos_add_file`'s and `egzos_upload_finish`'s answers carry `"served": false`
 beside `status` (**running** for `egzos_add_file`; for `egzos_upload_finish`, running on sqlite,
 and on Postgres once the owner's schema step has run).
@@ -1732,13 +1791,128 @@ concerns, rendered from the limits as they stand each time the list is served (*
 
 - **No human-only act has a tool**: promote, approve, deny, tombstone, a rename, a grant or a
   registration, a confirm (`identity.md` §7). **running**.
-- **No tool makes a place** (**running**). An agent saves into places its person made, and learns
-  their names with `egzos_places`. A tool that makes one waits on a rule of its own at
-  `POST /v1/scopes` for a `client` principal: a capability for it, a bound on how many it makes,
-  its places shown as its own, and a way for the person to remove one (v0.7 §AL).
+- **One tool makes a place, and only as §4.8 says.** `egzos_make_place` makes a thread or a
+  project for an agent's grant that holds `organize` and `fetch`, within its bound, under the
+  agent's name rule, marked as the agent's own; the person keeps or removes it with
+  `POST /v1/scopes/{id}/keep` and `DELETE /v1/scopes/{id}`. No tool moves, renames, keeps or
+  removes a place. **decided** (v0.7 §AO; #479), and **not running** until its code lands; until
+  then no tool makes a place.
 - **No tool fetches an address a caller chose.** The container never fetches a URL on a caller's
   behalf; the bytes arrive in the call or at this door. **running**, that no tool takes an
   address.
+
+### 4.8 · What an agent sorts
+
+**An agent's grant** is the token an agent's provider token becomes (`identity.md` §4): principal
+`client`, owner `agent:<client_id>`, acting for the person whose registration it is. A person's
+token, at a browser or at a terminal, and every container token are not an agent's grant, and
+the rules of this section leave them as they are. **a1p** (v0.7 §AO; #479).
+
+**An agent sorts only what it saved, and only where it was given.** An agent's grant that holds
+`organize` and `fetch` makes threads and projects under the places it covers, and moves the items
+it saved between them. It removes nothing, renames nothing, and copies nothing. **decided** (v0.7
+§AO; #479), and **not running** until its code lands.
+
+**Where it makes a place.** A thread is made only in a project; a project only in a project or in
+the personal root. An agent's grant makes no place in the inbox, in a thread, or of a type above
+project, and no place inside a place an agent made that is itself inside a place an agent made.
+**a1p**, and **not running** until its code lands.
+
+**How many.** An agent's grant holds at most `agent_places_max` places it made for one person that
+stand and carry its `made_by`. One more answers `429` with `{"error": "too_many_places"}` and §3's
+headers, as does a place the nesting rule refuses. The places it counts are those it made at `POST /v1/scopes` or
+with §4.7's `egzos_make_place`. **decided**, and **not running** until its code lands.
+
+**An agent's place name.** A place an agent's grant makes is named with 1 to
+`agent_place_name_max` characters from `A`-`Z`, `a`-`z`, `0`-`9`, the space, and
+`- _ . , ( ) & ' +`. It begins with a letter or a digit, and ends with a letter or a digit, or
+with `)` where a `(` stands before it; it holds no two spaces together, and it is not 26 characters
+that read as a place's id. Any other name is §3's `400`, decided before any lookup. **decided**,
+and **not running** until its code lands.
+
+**The fold.** Two names are the same name where their folds are equal. A name's fold is made in
+this order: a run of characters that are not letters or digits, standing between two digits,
+becomes one `.`, and every other character that is not a letter or a digit is dropped; each `I`
+becomes `l`; every letter is set in lower case; then each `0` becomes `o`, each `1` becomes `l`,
+each `m` becomes `rn`, each `w` becomes `vv` and each `d` becomes `cl`. Letters and digits are
+those of `A`-`Z`, `a`-`z` and `0`-`9` only, so a name of any other characters folds by the same
+steps. **a1p**, and **not running** until its code lands.
+
+**Names that stand.** A name equal, letter case aside, to the name of a live place directly beside
+it answers `409` with `{"error": "name_taken", "node": <id>}`, that place's id. A name whose fold
+equals the fold of such a place's name, and that is not equal to it, answers `409` with
+`{"error": "name_too_close"}`. A name is §3's `400` where its fold, or the fold of the name with its
+trailing run of digits, spaces and marks dropped, equals the fold of any of `inbox`, `global`,
+`home`, `root`, `trash`, `deleted`, `egzos`, `admin`, `owner`, `you`, `verified`, `unverified`,
+`agent`, `new`, `here`, `more`, `itself`, `next page`, `private`, `personal`, `only you`,
+`only me`, `secret`, `shared` or `self`, written in lower case, with a capital first letter, or in
+capitals; or where its fold holds the fold of `by you` or of `egzos`. **a1p**, and **not running**
+until its code lands.
+
+**The order of checks** at `POST /v1/scopes` for an agent's grant: the body and the name's shape
+(`400`); the parent found and covered, `organize` and `fetch` held, and the kind and the parent's
+kind allowed (§3's refusal, with its probe); then, under the write lock in which the place is
+written, the parent found again by its id, its kind, the name against its siblings (`409`), and
+the bound and the nesting (`429`). Neither `name_taken`, `name_too_close` nor `too_many_places`
+answers about a parent the caller does not cover. **a1p**, and **not running** until its code
+lands.
+
+**The maker.** A place an agent's grant makes records `made_by` and `named_by`, its
+`agent:<client_id>`, and `made_for`, the person it acts for, which is never served. A thread a
+capture opens for an agent's grant (`container.md` §2) records them too; its name is the capture
+name with every character outside the alphabet above dropped, trimmed to its first and last
+letter or digit, with no two spaces together, kept to its first 40 characters, and the item's id
+where nothing is left. **decided**, and **not running** until its code lands.
+
+**What it saves is marked as its own.** An item an agent's grant holding `organize` saves carries
+`lifecycle.sort` (`context-item.md` §6), naming that agent, the person it acts for, and the place
+it was saved in. That agent's move of it for that person counts it up. Any other write to the
+item, by anyone through any door, ends it for good: a person's move, a promote, a quarantine,
+removing it, a rename, bringing it back once removed. An item saved by a grant without
+`organize`, or before the container ran this rule, carries none. **decided**, and **not running**
+until its code lands.
+
+**What it moves.** An agent's grant moves an item only where the item's `lifecycle.sort` names that
+agent and the person it acts for, that agent has moved it fewer than `agent_item_moves_max`
+times, the item is unverified, and its `provenance.approved_by` and `provenance.derived_from` are
+null; and only into an inbox, a thread or a project, never into a thread inside the inbox. The
+door decides this again, with the grant and the audience read again, under the write lock in
+which the move lands. Any other move by an agent's grant is §3's refusal, with its probe. A move by
+an agent's grant that would widen the audience is §3's refusal and parks no proposal. A move to
+the place the item is in answers `moved`, moves nothing, and appends no `item.move` and no gate
+entry. **decided**, and **not running** until its code lands.
+
+**Where a write lands.** Every write that lands an item or a place in a place (a move, a copy, a
+confirmed move, an approved proposal, a save, an upload's finish, a place made) finds that place
+again, by its id, under the write lock in which it lands, and lands nothing where the place is
+gone. **a1p**, and **not running** until its code lands.
+
+**Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}` where it
+is empty: no live item is in it; no live place is under it; no held or orphaned upload names it;
+no open proposal names it; and no artifact removed from it has its bytes in the place for deleted
+bytes within their 30 days (`storage.md` §4). Where that place cannot be read, or the place is not
+empty, the answer, to a caller that covers it, is `409` with `{"error": "not_empty"}`. The removal
+runs under the same write lock as the writes that land in a place, marks the node removed
+(`storage.md` §3), and appends `node.remove`. No read finds a removed node, and a grant, a
+registration or a token that names one covers nothing there. The inbox, the personal root and
+`global` are never removed. **decided**, and **not running** until its code lands.
+
+**Keeping a place.** A person keeps a place an agent made with `POST /v1/scopes/{id}/keep`:
+`made_by` becomes null and the place stops counting toward that agent's bound; `named_by` stays
+until a person renames the place (§4.5), and a person's rename makes both null. It appends
+`node.keep`. **decided**, and **not running** until its code lands.
+
+**Seeing what it sorted.** The places carrying an agent's `made_by` (`GET /v1/scopes`) and the
+items carrying its `lifecycle.sort` (`GET /v1/find`, §4.3's reads) are what that agent sorted, its
+revoked registrations' included. Putting an item back is the person's own move to the place
+`lifecycle.sort` names, with §4.2's confirm where it widens. **decided**, and **not running**
+until its code lands.
+
+**How a client shows them.** A client draws every place whose `made_by` or `named_by` is set with
+its own mark beside the name wherever it lists or names that place, and names the agent by
+`agent:<client_id>`; a client that prints a place's path as one string marks the place it lists.
+A client draws an item whose `lifecycle.sort` counts a move as moved by that agent, from the
+place it names. **decided**, and **not running** until its code lands.
 
 ## 5 · Audit coverage
 

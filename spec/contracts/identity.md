@@ -347,6 +347,12 @@ registration" is either.
   none of it: the container reads no `scope` claim of any token, and the page reads no capability
   and no place from an authorization's `scope` (**a1p**). `rest.md` §4.3 binds it, with the read of
   the person's own grant that bounds the choice (**decided**, v0.7 §AM).
+- **An agent's `client_id` is of the provider's form.** A container registers as an agent only a
+  `client_id` that is a UUID written in lower-case hexadecimal, the form the provider issues, and
+  accepts an agent's token only for such a `client_id`. A registration whose `client_id` has
+  another form holds nothing, stays revocable by its person, and its log stays readable. The
+  container's own `identity.client_id` and a terminal's `client_id` are not held to this form.
+  **decided** (v0.7 §AO; #479), **not running** until its code lands.
 - **A terminal registration is the person at a terminal of theirs.** It carries the person's `sub`,
   the terminal's `client_id` and the name the terminal asked to be known by, and no capabilities or
   scopes of its own: at check time a terminal's token holds exactly what its person's grant holds

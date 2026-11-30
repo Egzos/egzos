@@ -25,7 +25,7 @@ display and reasoning; a token carries an explicit set, not a level. **running**
 |---|---|---|
 | `fetch` | reading context; **artifact download IS fetch** | yes — resolver, blob pull |
 | `remember` | writing, **same-scope only**: the token must cover where the write lands | yes — `Store.add` |
-| `organize` | moving items between containers | yes — the gate |
+| `organize` | moving items between containers; for an agent's grant, also making a thread or a project (**decided, not running**, v0.7 §AO), and moving only the items it saved, as `rest.md` §4.8 says (**decided, not running**) | yes — the gate |
 | `publish` | proposing a widening of audience | yes — the gate, on a widening move (freeze item 3) |
 | `curate` | quarantine, and lifting it | yes — `TrustEngine.quarantine` |
 | `admin` | creating a container above a node's `structure_floor` (**F2**) | yes — `NodeService.create` |
