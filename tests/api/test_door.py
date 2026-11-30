@@ -214,6 +214,28 @@ def test_find_inbox_scopes_and_one_item(c, door):
     assert one["item"]["id"] == note.id and one["layer"] == "user:self/project:work"
 
 
+def test_find_with_an_empty_or_absent_q_answers_every_served_item(c, door):
+    """rest.md §4.1 (#356): `q` empty or absent is one request with no text and no filter."""
+    mine, other = _project(c, "mine"), _project(c, "other")
+    a = c.store.add(body="one", scope=mine, promote=True, token=c.owner, **KW)
+    b = c.store.add(body="two", scope=mine, promote=True, token=c.owner, **KW)
+    c.store.add(body="beside", scope=other, promote=True, token=c.owner, **KW)  # not covered
+    h = _auth(_client(c, scopes=[mine.id]))
+    absent, empty = door.get("/v1/find", headers=h), door.get("/v1/find?q=", headers=h)
+    assert absent.status_code == empty.status_code == 200 and absent.json() == empty.json()
+    assert sorted(e["item"]["id"] for e in empty.json()["items"]) == sorted([a.id, b.id])
+
+
+@pytest.mark.parametrize(
+    "route", ["items", "scopes", "grants", "agents", "terminals", "credentials"]
+)
+def test_a_gated_deletes_confirm_in_the_query_is_a_400(c, door, route):
+    """rest.md §4.2 item 8 (#374): the door reads a gated DELETE's `confirm` from its body alone."""
+    h = _auth(c.owner)
+    assert door.request("DELETE", f"/v1/{route}/x?confirm=x", headers=h).status_code == 400
+    assert door.request("DELETE", f"/v1/{route}/x", headers=h).status_code != 400
+
+
 def test_an_unverified_rule_is_refused_outside_the_queue(c, door):
     rule = c.store.add(body="always X", kind="rule", token=c.owner, **KW)
     h = _auth(c.owner)

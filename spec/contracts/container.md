@@ -198,11 +198,10 @@ builds, where the two reads need not be one. Phase 1 drops the key; a consumer o
 mechanism, and it is deliberate: a client that sees only the winner cannot explain *why* a preference
 took the value it did. Not a leak — every returned layer already passed coverage and the policy.
 
-TODO(a1p): when the token lacks `fetch`, `Resolver.resolve` returns
-`{"scope": None, "chain": [], "items": []}` with **no `withheld` key**, while every other return
-carries one. A silent refusal must be **shape-identical** to a legitimately empty result, or the
-missing key is itself the oracle. That reading of silence-not-errors is a1p's, not a source's; the
-asymmetry looks like an oversight rather than a decision, and the freeze should say which.
+When the token lacks `fetch`, or does not cover the scope, `Resolver.resolve` returns
+`{"scope": None, "chain": [], "items": [], "withheld": 0}`: the refusal carries every key a result
+carries, `withheld` included, so no missing key is an oracle. **a1p** (#486); **running**
+(`tests/test_skeleton.py`).
 
 ## 5 · Trust statuses
 
@@ -322,12 +321,10 @@ a `project` or a `project` in a `project` or the personal root (**a1p**, **not r
 its bound (**decided, not running**). The floor is unchanged for a person and for a container
 token.
 
-TODO(a1p): the skeleton checks `token.has("admin")` but **not** that the token *covers the parent
-node*, while its own error reads "needs admin at the parent scope". The clause above says **at that
-parent** and means it: a token scoped to `project:a` must not create an `org` beside `project:b`.
-That is a1p's reading of `capabilities.md` §5 — capability is held *within a scope*, coverage
-computed at check time — applied to a check the skeleton wrote scope-free. If the freeze disagrees it
-must say so explicitly, because scope-free `admin` makes every floor in this section global.
+`NodeService.create` answers a parent the token does not cover as it answers an absent one, before
+it looks at `admin`: a token scoped to `project:a` cannot create an `org` beside `project:b`, so
+`admin` is held at that parent and never scope-free. **a1p** (#486); **running**
+(`tests/test_skeleton.py`).
 
 ## 8 · The container-config object
 
