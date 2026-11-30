@@ -107,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A move, a quarantine and a tombstone move the item's `lifecycle.version`** (`context-item.md`
+  §6; #305): each raises it by one and sets `updated_at`, once for each item it changes: a
+  quarantine's derived copies too, and each item a place's removal tombstones, in the write that
+  changes the item. A refused, parked or repeated act moves neither. Before, only a promote moved
+  the version, and a move only `updated_at`.
 - **The postgres backend opens a new connection once its own has ended** (`storage.md` §3.6,
   `rest.md` §3; #420): after a database restart, a failover or an idle connection closed on the
   way, the next request works again instead of every request answering `500` until a restart. A
