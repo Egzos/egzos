@@ -119,6 +119,7 @@ def test_the_tap_page_states_the_containers_window(box, monkeypatch):
 def test_a_window_lasts_no_longer_than_the_pressed_page_said(box, monkeypatch):
     """#117: the armed page stated 60 s; the policy is 300 by the second press: 60 s it is."""
     import os
+    import urllib.request
     from datetime import UTC, datetime
 
     monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "60")  # shortens the stored 300 to 60
@@ -127,7 +128,8 @@ def test_a_window_lasts_no_longer_than_the_pressed_page_said(box, monkeypatch):
         def person():
             assert "1-minute window" in human_tap.press(url, "arm")
             os.environ["EGZOS_STEP_UP_WINDOW_SECONDS"] = "300"  # the policy lengthens meanwhile
-            human_tap.press(url, "confirm")
+            assert "5-minute window" in urllib.request.urlopen(url, timeout=10).read().decode()
+            human_tap.press(url, "confirm")  # pressed on the armed page, not the later load
         threading.Thread(target=person, daemon=True).start()
         return True
 

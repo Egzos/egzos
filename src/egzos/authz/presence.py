@@ -360,7 +360,7 @@ class Presence:
         host = f"127.0.0.1:{httpd.server_address[1]}"
         def decided(outcome: str, windowed: bool) -> str:
             closes = self.record(act, via="tap", outcome=outcome, windowed=windowed,
-                                 shown=tap.window_shown)
+                                 shown=tap.armed_shown)
             try:
                 if decide is not None:
                     return decide(outcome, windowed, closes)
@@ -558,7 +558,8 @@ class Tap:
         # The window's read: the host hands its container's (#117); alone, the default, which the
         # variable can only shorten.
         self.window = window
-        self.window_shown = 0  # the window the last page rendered: none opens, or lasts, past it
+        self.window_shown = 0  # the window the last page rendered
+        self.armed_shown = 0  # the window the ARMED page stated: none opens, or lasts, past it
         self.stylesheet = stylesheet
         # The host's callback: performs the decision and returns the container's outcome line, so
         # the page never shows an outcome before the container has answered (lifeboat.md §15).
@@ -707,10 +708,12 @@ class Tap:
         if step in ("arm", "arm_once"):
             self.armed_until = _now() + ARM_SECONDS
             self.armed_mode = "once" if step == "arm_once" else "window"
-            return 200, self.page(armed=True, note=TAP_COPY["act.confirm.sr"])
+            page = self.page(armed=True, note=TAP_COPY["act.confirm.sr"])
+            self.armed_shown = self.window_shown  # kept from this page: a later load does not move it
+            return 200, page
         if step == "confirm" and self.armed_until > _now():
             # The page the person pressed on said whether a window opens: never more than that.
-            self.windowed = self.armed_mode == "window" and self.window_shown > 0
+            self.windowed = self.armed_mode == "window" and self.armed_shown > 0
             self.outcome = "approved"
             return self._answer()
         # R9: a confirm after the 10 s, or any other press, reverts to Sign and approve, un-armed.
@@ -730,7 +733,7 @@ class Tap:
     def _decided(self) -> str:
         if self.decide is not None:
             return self.decide(self.outcome, self.windowed)
-        seconds = min(self.window(), self.window_shown)
+        seconds = min(self.window(), self.armed_shown)
         closes = (_iso(_now() + seconds)
                   if self.outcome == "approved" and self.windowed and seconds else None)
         return outcome_text(self.act, self.outcome or "", closes=closes)

@@ -708,7 +708,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         def perform(outcome: str, windowed: bool) -> str:
             # Runs inside the tap's own request: the container answers before anything is shown.
             state, text = boat.decide(act, outcome, windowed=windowed, via="tap",
-                                      version=version, shown=tap.window_shown)
+                                      version=version, shown=tap.armed_shown)
             boat.outcomes[act["subject"]] = (state, text)
             return text
 

@@ -696,6 +696,7 @@ def test_a_tapped_promote_opens_a_window_no_longer_than_its_page_said(lb, monkey
     tap_url = post(client, boat, url, {"version": 1, "arm": arm}).headers["location"]
     assert "1-minute window" in post(client, boat, tap_url, {"step": "arm"}, csrf=False).text
     boat.c.set_config("step_up.window_seconds", 300, token=t)
+    assert "5-minute window" in client.get(tap_url).text  # a later load of the same page
     post(client, boat, tap_url, {"step": "confirm"}, csrf=False)
     assert 0 < _window_left(boat) <= 61
 
