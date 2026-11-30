@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,8 +56,7 @@ def _end(backend, where) -> None:
     pytest.fail("the backend's session was not ended")
 
 
-def _pause_ends(backend, monkeypatch) -> None:
-    """The backend's clock moved past the pause after a failed attempt."""
+def _pause_ends(backend, monkeypatch) -> None:  # the clock moved past a failed attempt's pause
     shift = backend._clock() - time.monotonic() + 60
     monkeypatch.setattr(backend, "_clock", lambda: time.monotonic() + shift)
 
@@ -264,19 +264,16 @@ def test_a_later_connection_to_a_database_put_back_stops_for_good(backend, where
     _clean(where, every_log, backend, *raised)
 
 
-class _Standby:  # a fresh connection to a server in recovery: the check's read fails
-    def __init__(self, db):
-        self.db, self.close = db, db.close
-
-    def execute(self, query, *args):
-        return self.db.execute("SELECT true" if "recovery" in query else query, *args)
+def _standby(db):  # a fresh connection to a server in recovery: the check's read fails
+    return SimpleNamespace(db=db, close=db.close, execute=lambda q, *a: db.execute(
+        "SELECT true" if "recovery" in q else q, *a))
 
 
 def test_a_standby_or_the_checks_read_failing_is_a_failed_reconnect_not_a_stop(
         backend, where, every_log, monkeypatch):
     _bound(backend)
     connect, opened = backend._connect, []
-    monkeypatch.setattr(backend, "_connect", lambda: opened.append(_Standby(connect())) or
+    monkeypatch.setattr(backend, "_connect", lambda: opened.append(_standby(connect())) or
                         opened[-1])
     _end(backend, where)
     with pytest.raises(psycopg.OperationalError):

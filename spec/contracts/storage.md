@@ -369,8 +369,8 @@ atomic()                                         -> context manager   # every wr
   waits a bounded time for it, then raises; none waits forever. It raises `StorageBusy`, declared in
   `_types.py` beside `ChainConflict`, on every backend, never its driver's own error, so the door
   answers it alike (`rest.md` §3). **a1p** (#331). A backend whose connection to its database
-  has ended opens another, within a bounded time and checked first (§3.7), so the next use after
-  a failed attempt's short pause works. A block in which a statement before its COMMIT
+  has ended opens another, within a bounded time and checked first (§3.7), so the next use works;
+  after a failed attempt, none for a short pause. A block in which a statement before its COMMIT
   finds the connection ended, or whose new connection could not be opened, wrote nothing: its
   server rolled it back. It raises `StorageBusy`, or, where the block's own code raised a failure
   that is not the driver's, that failure as it is. One whose COMMIT finds the connection ended
