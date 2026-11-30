@@ -1,9 +1,10 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """The postgres backend opens a new connection once its own has ended (storage.md §3.6, #420):
-a read outside a block runs once more, a block in which a statement before its COMMIT finds the
-connection ended raises `StorageBusy` with nothing written, one whose COMMIT finds it ended raises
-the driver's error, and the connection string shows in nothing raised, logged or printed. Each
+a read outside a block runs once more, and one left with no connection to run on raises
+`StorageAway` (#508); a block in which a statement before its COMMIT finds the connection ended
+raises `StorageBusy` with nothing written, one whose COMMIT finds it ended raises the driver's
+error, and the connection string shows in nothing raised, logged or printed. Each
 test ends the backend's session from the owner's connection. It reaches the backend's connection
 on purpose, so `test_backend_agnostic.py` exempts it. Skipped unless `EGZOS_TEST_POSTGRES` names
 a database."""
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from egzos._types import NotIndexed, StorageBusy
+from egzos._types import NotIndexed, StorageAway, StorageBusy
 from egzos.model import Node
 
 if not os.environ.get("EGZOS_TEST_POSTGRES"):
@@ -191,11 +192,15 @@ def test_a_database_away_fails_that_use_and_the_next_connects(backend, where, ev
     monkeypatch.setattr(backend, "_connect", away_once)
     monkeypatch.setattr(backend, "_clock", lambda: now[0])
     _end(backend, where)
-    with pytest.raises(psycopg.OperationalError) as read:
+    with pytest.raises(psycopg.OperationalError) as read:  # its statement found the session ended
         backend.get_node("a")
     assert not isinstance(read.value, StorageBusy) and len(calls) == 1
-    with pytest.raises(psycopg.OperationalError):  # inside the pause: no attempt
+    with pytest.raises(psycopg.OperationalError) as paused:  # inside the pause: no attempt
         backend.get_node("a")
+    # Both are the driver's class, as before, and `StorageAway`, which a door can name (#508).
+    assert isinstance(read.value, StorageAway) and isinstance(paused.value, StorageAway)
+    assert str(read.value) == str(paused.value) == "the connection to the database has ended"
+    assert len(calls) == 1 and not isinstance(paused.value, StorageBusy)
     now[0] += 60
     assert backend.get_node("a") == _node("a") and len(calls) == 2
     _end(backend, where)
@@ -205,7 +210,39 @@ def test_a_database_away_fails_that_use_and_the_next_connects(backend, where, ev
     backend.put_node(_node("c"))
     assert len(calls) == 4 and backend.get_node("b") is None
     assert backend.get_node("c") == _node("c")
-    _clean(where, every_log, backend, read.value, busy.value)
+    _clean(where, every_log, backend, read.value, paused.value, busy.value)
+
+
+def test_a_read_whose_new_connection_ends_too_is_away_and_the_next_use_connects(
+        backend, where, every_log, monkeypatch):
+    backend.put_node(_node("a"))
+    replace = backend._replace
+
+    def replaced_then_ended() -> bool:  # the new connection passes its checks, then ends as well
+        opened = replace()
+        _end(backend, where)
+        return opened
+
+    monkeypatch.setattr(backend, "_replace", replaced_then_ended)
+    _end(backend, where)
+    with pytest.raises(StorageAway) as twice:  # run once more, never a third time
+        backend.get_node("a")
+    assert isinstance(twice.value, psycopg.OperationalError)
+    assert not isinstance(twice.value, StorageBusy)
+    monkeypatch.setattr(backend, "_replace", replace)
+    assert backend.get_node("a") == _node("a")  # no pause: that attempt had not failed
+    _clean(where, every_log, backend, twice.value)
+
+
+def test_a_read_that_fails_on_a_live_connection_is_the_drivers_own(backend, where, every_log):
+    def refused() -> None:
+        raise psycopg.OperationalError("canceling statement due to statement timeout")
+
+    before = backend.db
+    with pytest.raises(psycopg.OperationalError) as own:
+        backend._read(refused)
+    assert not isinstance(own.value, StorageAway) and backend.db is before  # no new connection
+    _clean(where, every_log, backend, own.value)
 
 
 def test_the_place_unread_is_an_error_not_a_missing_index(backend, where, every_log, monkeypatch):
@@ -218,6 +255,7 @@ def test_the_place_unread_is_an_error_not_a_missing_index(backend, where, every_
     with pytest.raises(psycopg.OperationalError) as unread:
         backend.items_naming("0" * 64)  # never NotIndexed, so no caller scans on a guess
     assert not isinstance(unread.value, NotIndexed)
+    assert isinstance(unread.value, StorageAway)  # a read outside a block with no connection
     monkeypatch.setattr(backend, "_connect", connect)
     _pause_ends(backend, monkeypatch)
     assert backend.deleted_ready() is True  # read again, not a kept False
@@ -260,11 +298,15 @@ def test_a_later_connection_to_a_database_put_back_stops_for_good(backend, where
         lambda: backend.get_node("a"), lambda: backend.put_node(_node("a")), backend.audit_last,
         lambda: backend.spend_grant("g", AT))]
     assert {str(e) for e in raised} == {WORDS[case]}  # DatabaseStopped is no StorageBusy
+    assert not [e for e in raised if isinstance(e, StorageAway | StorageBusy)]  # nor away (#508)
+    with pytest.raises(psycopg.OperationalError) as lookup:  # the place's lookups, as before
+        backend.items_naming("0" * 64)
+    assert not isinstance(lookup.value, StorageAway | StorageBusy)
     assert backend.deleted_ready() is False and backend.stopped == case
     assert where.owner.execute("SELECT (SELECT count(*) FROM nodes), (SELECT count(*) FROM "
                                "spent_grants)").fetchone() == (0, 0)
     assert [r.getMessage() for r in every_log.records if r.levelno >= 40] == [WORDS[case]]
-    _clean(where, every_log, backend, *raised)
+    _clean(where, every_log, backend, *raised, lookup.value)
 
 
 def _standby(db):  # a fresh connection to a server in recovery: the check's read fails

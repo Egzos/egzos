@@ -165,6 +165,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection is checked against the home's binding first (`storage.md` §3.7): a database put back
   in time or swapped stops the container's use of it, `500`. Connecting waits at most 5 seconds,
   and after a failed attempt no new one is made for 5 seconds.
+- **A request made while the database cannot be reached answers `busy`** (`rest.md` §3,
+  `storage.md` §3.6; #508): while the postgres backend could open no new connection (a failed
+  attempt, and the 5 seconds after it in which none is made), every request answered `500`
+  `internal`, since each one's first read (the allowed origins, or the throttle's counters) failed
+  before any block was reached. Such a read now raises `StorageAway`, and the door answers it
+  `503` `busy` with `Retry-After: 1` where no route has run, to every caller alike, nothing
+  written. Inside a route it stays `500`, as do a COMMIT whose outcome is not known and a
+  container its binding stopped. A failure reading the allowed origins, for a request that names
+  an `Origin`, now gets the door's own `500` with its four headers, where it got the framework's
+  page.
 - **A file of 0 bytes is saved on an object store** (`rest.md` §4.4 item 1; `storage.md` §4;
   #473): where a service answers a HEAD of an empty object with no length, the object store asks
   whether a key is there, and how long it is, by a read of at most one byte, and writes 0 bytes

@@ -17,8 +17,9 @@ import pytest
 from fastapi.testclient import TestClient
 from mcp import Client
 
-from egzos._types import StorageBusy
+from egzos._types import StorageAway, StorageBusy
 from egzos.api.app import Door, create_app
+from egzos.api.throttle import Throttle
 from egzos.backends.sqlite import SqliteBackend
 from egzos.cli import main
 from egzos.container import OWNER, Container
@@ -99,6 +100,76 @@ def test_a_failure_before_or_in_the_route_answers_its_word_alone(c, monkeypatch,
     monkeypatch.setattr(*((Door, "caller") if where == "token-check" else (c.resolver, "resolve")),
                         fail)
     _shape(TestClient(create_app(c)).get("/v1/fetch", headers=_bearer(agent)), status, body)
+
+
+@pytest.mark.parametrize(("where", "status", "body"), [
+    ("origins", 503, b'{"error":"busy"}'),
+    ("throttle", 503, b'{"error":"busy"}'),
+    ("token-check", 503, b'{"error":"busy"}'),
+    ("route", 500, b'{"error":"internal"}'),
+], ids=["origins", "throttle", "token-check", "route"])
+def test_a_read_that_found_no_connection_is_busy_only_before_the_route(c, monkeypatch, where,
+                                                                       status, body):
+    """rest.md §3 (#508): `StorageAway` from a read the door makes before any route runs (the
+    allowed origins, the throttle, the token check) is `busy`, for a caller with a credential and
+    for one with none; raised inside a route it is `internal`, since an act of the request may
+    have been written before it."""
+    agent, before = _agent(c), c.ledger.tail(1000)
+
+    def away(*args, **kwargs):
+        raise StorageAway(DRIVER)
+
+    monkeypatch.setattr(*{"origins": (Door, "origins"), "throttle": (Throttle, "holds"),
+                          "token-check": (Door, "caller"),
+                          "route": (c.resolver, "resolve")}[where], away)
+    door = TestClient(create_app(c))
+    site = {"Origin": "https://egzos.io"}  # only a request that names an origin reads them
+    _shape(door.get("/v1/fetch", headers=_bearer(agent) | site), status, body)
+    if where != "route":  # before any credential is read, or on a value that proves nothing
+        _shape(door.get("/v1/fetch", headers={"Authorization": "Bearer nothing"} | site), status,
+               body)
+        _shape(door.post("/mcp", headers=_bearer(agent) | site, json={}), status, body)
+        assert c.ledger.tail(1000) == before  # nothing was appended
+
+
+def test_the_metadata_and_a_preflight_with_no_connection_are_busy(c, monkeypatch):
+    """Neither reads a credential or reaches a route (rest.md §2 item 7): each reads the config,
+    and with no connection to read it on answers `busy` as every other request does (#508)."""
+    def away(*args, **kwargs):
+        raise StorageAway(DRIVER)
+
+    door = TestClient(create_app(c))  # made while the config could still be read
+    monkeypatch.setattr(c, "config_value", away)
+    _shape(door.get("/.well-known/oauth-protected-resource"), 503, b'{"error":"busy"}')
+    _shape(door.options("/v1/fetch", headers={"Origin": "https://egzos.io"}), 503,
+           b'{"error":"busy"}')
+
+
+def test_any_other_failure_reading_the_origins_is_internal_with_the_four_headers(c, monkeypatch):
+    """rest.md §3's catch-all covers the read the door makes first for a request that names an
+    origin: the door's own `500`, never the framework's page."""
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError(DRIVER)
+
+    monkeypatch.setattr(Door, "origins", fail)
+    door = TestClient(create_app(c), raise_server_exceptions=False)
+    _shape(door.get("/v1/fetch", headers=_bearer(_agent(c)) | {"Origin": "https://egzos.io"}),
+           500, b'{"error":"internal"}')
+
+
+def test_a_read_that_found_no_connection_after_the_act_is_internal(c, monkeypatch):
+    """The act's COMMIT went through and a read after it found no connection: never `busy`, whose
+    "nothing was written" would have the caller save the note a second time."""
+    agent, add = _agent(c), c.store.add
+
+    def saved_then_away(**kwargs):
+        add(**kwargs)
+        raise StorageAway(DRIVER)
+
+    monkeypatch.setattr(c.store, "add", saved_then_away)
+    r = TestClient(create_app(c)).post("/v1/items", headers=_bearer(agent), json={"body": "once"})
+    _shape(r, 500, b'{"error":"internal"}')
+    assert [item.content["body"] for _, item in c.store.inbox_items()] == ["once"]  # saved once
 
 
 def test_the_mcp_tools_answer_u0000_and_a_busy_store_with_the_doors_words(c):

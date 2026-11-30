@@ -981,6 +981,13 @@ class StorageBusy(Exception):
     raises this, never its driver's own error; nothing was written, and the door answers `503`."""
 
 
+class StorageAway(Exception):
+    """A read outside any block found no connection to the database to run on (storage.md §3.6).
+    Never `StorageBusy`: the backend cannot know whether its caller's act had written before the
+    read. The door answers it `busy` only before a route runs (`rest.md` §3); anywhere else it is
+    a failure like any other."""
+
+
 class NotIndexed(Exception):
     """A lookup found no index to read (storage.md §3.8): it reads nothing, rather than scan."""
 
@@ -1121,6 +1128,7 @@ __all__ = [
     "Role",
     "RootType",
     "ServingPolicy",
+    "StorageAway",
     "StorageBusy",
     "StructureFloor",
     "TerminalRegistration",
