@@ -30,9 +30,12 @@ from egzos.backends.base import (
     ChainConflict,
     PlaceSaid,
     deleted_row,
+    first_copies,
     first_copy,
+    item_row,
     live_node,
     naming,
+    node_row,
     refuse_nul,
     tombstoned,
     utc,
@@ -138,6 +141,14 @@ DELETED_DUE = ("SELECT doc FROM deleted_blobs WHERE settled = 1 AND purged = 0"
                " AND purge_after <= ? ORDER BY " + DUE_ORDER)
 DELETED_UNSETTLED = "SELECT doc FROM deleted_blobs WHERE settled = 0 ORDER BY sha256"
 COPY_ENTRY = f"SELECT seq, doc FROM audit WHERE {_AT.format('subject')} = ? ORDER BY seq LIMIT 1"
+#: The same for several subjects in one statement: for each, its first entry by `audit_subject`.
+COPY_ENTRIES = ("SELECT j.value, a.seq, a.doc FROM json_each(?) AS j JOIN audit AS a ON a.seq = "
+                f"(SELECT seq FROM audit WHERE {_AT.format('subject')} = j.value"
+                " ORDER BY seq LIMIT 1)")
+PUT_NODE = "INSERT OR REPLACE INTO nodes(id,type,name,parent,doc) VALUES(?,?,?,?,?)"
+PUT_ITEM = ("INSERT OR REPLACE INTO items(id,kind,scope,key,status,tombstoned,created_at,doc) "
+            "VALUES(?,?,?,?,?,?,?,?)")
+AUDIT_APPEND = "INSERT INTO audit(ts,hash,prev_hash,doc) VALUES(?,?,?,?)"
 
 
 class SqliteBackend:
@@ -209,11 +220,14 @@ class SqliteBackend:
 
     # -- nodes --------------------------------------------------------------------------
     def put_node(self, node: Node) -> None:
-        refuse_nul(node.id, node.type, node.name, node.parent)
-        self._write(
-            "INSERT OR REPLACE INTO nodes(id,type,name,parent,doc) VALUES(?,?,?,?,?)",
-            (node.id, node.type, node.name, node.parent, json.dumps(node.to_dict())),
-        )
+        self._write(PUT_NODE, node_row(node))
+
+    def put_nodes(self, nodes: Iterable[Node]) -> None:
+        """`put_node`'s statement for each node, in their order, in one call (no network here)."""
+        rows = [node_row(n) for n in nodes]
+        if rows:
+            with self.atomic():
+                self.db.executemany(PUT_NODE, rows)
 
     def get_node(self, node_id: str) -> Node | None:
         refuse_nul(node_id)
@@ -242,22 +256,14 @@ class SqliteBackend:
 
     # -- items --------------------------------------------------------------------------
     def put(self, item: ContextItem) -> None:
-        created_at = item.lifecycle.get("created_at", "")
-        refuse_nul(item.id, item.kind, item.scope, item.key, item.status, created_at)
-        self._write(
-            "INSERT OR REPLACE INTO items(id,kind,scope,key,status,tombstoned,created_at,doc) "
-            "VALUES(?,?,?,?,?,?,?,?)",
-            (
-                item.id,
-                item.kind,
-                item.scope,
-                item.key,
-                item.status,
-                1 if item.lifecycle.get("tombstoned") else 0,
-                created_at,
-                json.dumps(item.to_dict()),
-            ),
-        )
+        self._write(PUT_ITEM, item_row(item))
+
+    def put_items(self, items: Iterable[ContextItem]) -> None:
+        """`put`'s statement for each item, in their order, in one call (no network here)."""
+        rows = [item_row(i) for i in items]
+        if rows:
+            with self.atomic():
+                self.db.executemany(PUT_ITEM, rows)
 
     def get(self, item_id: str) -> ContextItem | None:
         refuse_nul(item_id)
@@ -378,6 +384,13 @@ class SqliteBackend:
         refuse_nul(item_id)
         return first_copy(self._indexed_read(COPY_ENTRY, item_id), item_id, made=made)
 
+    def copy_entries(self, item_ids: Iterable[str], *, made: bool = False
+                     ) -> dict[str, AuditEntry]:
+        keys = {i: i for i in item_ids}
+        refuse_nul(*keys)
+        rows = self._indexed_read(COPY_ENTRIES, json.dumps(list(keys))) if keys else []
+        return first_copies({k: (seq, doc) for k, seq, doc in rows}, keys, made=made)
+
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:
         """Every object of the place as `_PLACE` writes it, its JSON functions run; no `role`."""
@@ -398,12 +411,32 @@ class SqliteBackend:
         refuse_nul(entry["ts"], entry["hash"], entry["prev_hash"])
         try:  # alone, its block rolls back; inside a block the whole act unwinds, not just this
             cur = self._write(
-                "INSERT INTO audit(ts,hash,prev_hash,doc) VALUES(?,?,?,?)",
-                (entry["ts"], entry["hash"], entry["prev_hash"], json.dumps(entry)),
+                AUDIT_APPEND, (entry["ts"], entry["hash"], entry["prev_hash"], json.dumps(entry)),
             )
         except sqlite3.IntegrityError as e:
             raise ChainConflict(str(e)) from e
         return {**entry, "seq": cur.lastrowid}
+
+    def audit_append_all(self, entries: list[AuditEntry]) -> list[AuditEntry]:
+        """`audit_append` for each entry in order, all or none: in a savepoint of its own, so an
+        entry refused takes the run's earlier ones back with it and the block goes on."""
+        for entry in entries:
+            refuse_nul(entry["ts"], entry["hash"], entry["prev_hash"])
+        if not entries:
+            return []
+        with self.atomic():
+            self.db.execute("SAVEPOINT audit_append_all")
+            try:
+                seqs = [self.db.execute(AUDIT_APPEND, (e["ts"], e["hash"], e["prev_hash"],
+                                                       json.dumps(e))).lastrowid for e in entries]
+            except BaseException as e:
+                self.db.execute("ROLLBACK TO audit_append_all")
+                self.db.execute("RELEASE audit_append_all")
+                if isinstance(e, sqlite3.IntegrityError):
+                    raise ChainConflict(str(e)) from e
+                raise
+            self.db.execute("RELEASE audit_append_all")
+        return [{**e, "seq": seq} for e, seq in zip(entries, seqs, strict=True)]
 
     def audit_last(self) -> dict[str, Any] | None:
         row = self.db.execute("SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT 1").fetchone()

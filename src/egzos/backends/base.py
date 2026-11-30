@@ -199,6 +199,42 @@ def first_copy(rows: list[tuple[int, str]], item_id: str, *, made: bool = False)
     return entry if entry.get("subject") == item_id and entry.get("event") in events else None
 
 
+def first_copies(found: dict[str, tuple[int, str]], keys: dict[str, str], *, made: bool = False
+                 ) -> dict[str, Any]:
+    """`copy_entries`' answer: for each item id in `keys`, `first_copy` of the first entry the
+    index found for its lookup key (`found`, by key), the ids it answers None for left out."""
+    copies = {}
+    for item_id, key in keys.items():
+        entry = first_copy([found[key]], item_id, made=made) if key in found else None
+        if entry is not None:
+            copies[item_id] = entry
+    return copies
+
+
+def item_row(item: ContextItem) -> tuple[Any, ...]:
+    """An item's columns and its document, as `put` and `put_items` write them."""
+    created_at = item.lifecycle.get("created_at", "")
+    refuse_nul(item.id, item.kind, item.scope, item.key, item.status, created_at)
+    return (item.id, item.kind, item.scope, item.key, item.status,
+            bool(item.lifecycle.get("tombstoned")), created_at, json.dumps(item.to_dict()))
+
+
+def node_row(node: Node) -> tuple[Any, ...]:
+    """A node's columns and its document, as `put_node` and `put_nodes` write them."""
+    refuse_nul(node.id, node.type, node.name, node.parent)
+    return (node.id, node.type, node.name, node.parent, json.dumps(node.to_dict()))
+
+
+def last_of_each(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """`rows` as writing them one by one leaves them: one per key (the first column), the last
+    written, at the place of its last write."""
+    kept: dict[Any, tuple[Any, ...]] = {}
+    for row in rows:
+        kept.pop(row[0], None)
+        kept[row[0]] = row
+    return list(kept.values())
+
+
 class Backend(Protocol):
     # A human-only act's writes (moves, the proposal's status, the chain) land together or not at
     # all: a failure mid-act leaves nothing half-done for "Nothing changed" to misreport.
@@ -209,9 +245,11 @@ class Backend(Protocol):
     def get_node(self, node_id: str) -> Node | None: ...
     def list_nodes(self, parent: str | None = None, type: str | None = None) -> list[Node]: ...
     def find_root(self, type: str) -> Node | None: ...
+    def put_nodes(self, nodes: Iterable[Node]) -> None: ...
 
     # items
     def put(self, item: ContextItem) -> None: ...
+    def put_items(self, items: Iterable[ContextItem]) -> None: ...
     def get(self, item_id: str) -> ContextItem | None: ...
     def query(
         self,
@@ -230,6 +268,7 @@ class Backend(Protocol):
     # audit (append-only; the ledger computes the chain, the backend only appends). A second
     # append after the same `prev_hash` raises ChainConflict, so the chain cannot fork.
     def audit_append(self, entry: dict[str, Any]) -> dict[str, Any]: ...
+    def audit_append_all(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
     def audit_last(self) -> dict[str, Any] | None: ...
     def audit_iter(self) -> Iterator[dict[str, Any]]: ...
     def audit_tail(self, n: int) -> list[dict[str, Any]]: ...

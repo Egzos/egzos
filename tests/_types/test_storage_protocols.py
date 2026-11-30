@@ -36,6 +36,9 @@ SKELETON_BACKEND = frozenset(
 ITEM_STORE = frozenset({"put", "get", "query", "tombstone"})
 #: storage.md §4: the lookup of every item naming an address enters `ItemStore` with its code.
 ITEM_STORE_PLACE = frozenset({"items_naming", "items_naming_any"})
+#: storage.md §2, §3: the writes of several records at once, each its single write's, one by one.
+ITEM_STORE_SEVERAL = frozenset({"put_items"})
+CONTAINER_STATE_SEVERAL = frozenset({"put_nodes", "audit_append_all"})
 
 CONTAINER_STATE = frozenset(
     {
@@ -59,11 +62,11 @@ def _methods(protocol: type) -> frozenset[str]:
 
 
 def test_item_store_method_set():
-    assert _methods(t.ItemStore) == ITEM_STORE | ITEM_STORE_PLACE
+    assert _methods(t.ItemStore) == ITEM_STORE | ITEM_STORE_PLACE | ITEM_STORE_SEVERAL
 
 
 def test_container_state_method_set():
-    assert _methods(t.ContainerState) == CONTAINER_STATE
+    assert _methods(t.ContainerState) == CONTAINER_STATE | CONTAINER_STATE_SEVERAL
 
 
 def test_blob_store_method_set():
@@ -75,6 +78,7 @@ def test_split_is_a_partition_of_the_skeleton_union():
     assert ITEM_STORE | CONTAINER_STATE == SKELETON_BACKEND
     assert not (ITEM_STORE & CONTAINER_STATE)
     assert not (ITEM_STORE_PLACE & SKELETON_BACKEND)
+    assert not ((ITEM_STORE_SEVERAL | CONTAINER_STATE_SEVERAL) & SKELETON_BACKEND)
 
 
 def test_the_audit_chain_is_never_in_the_pluggable_contract():
@@ -163,7 +167,8 @@ def test_storage_busy_is_declared_beside_chain_conflict():
 # --- storage.md §3.8 · the place for deleted bytes (v0.7 §AN) ----------------------------------
 def test_deleted_state_declares_its_check_beside_container_state_and_out_of_the_door_contracts():
     assert _methods(t.DeletedState) == {"deleted_ready", "get_deleted", "put_deleted",
-                                        "deleted_due", "deleted_unsettled", "copy_entry"}
+                                        "deleted_due", "deleted_unsettled", "copy_entry",
+                                        "copy_entries"}
     assert "DeletedState" not in t.DOOR_STATE_CONTRACTS + t.STORAGE_CONTRACTS
     signature = "(self, role: 'str | None' = None) -> 'bool'"
     assert str(inspect.signature(t.DeletedState.deleted_ready)) == signature

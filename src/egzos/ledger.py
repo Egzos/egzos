@@ -44,8 +44,18 @@ _acting_for: ContextVar[str | None] = ContextVar("acting_for", default=None)
 _through_terminal: ContextVar[str | None] = ContextVar("through_terminal", default=None)
 
 
-#: The chain's head each ledger last appended inside `Ledger.run`, by ledger; None outside one.
-_heads: ContextVar[dict[int, dict[str, Any] | None] | None] = ContextVar("heads", default=None)
+#: Each ledger's open `Ledger.run`, by ledger; None outside one.
+_runs: ContextVar[dict[int, _Run] | None] = ContextVar("runs", default=None)
+
+
+class _Run:
+    """A run's entries, each chained onto the one before it and given the seq the store will give
+    it, held until the run ends; `head` is the chain's head as read from the store at its first."""
+
+    def __init__(self) -> None:
+        self.read = False
+        self.head: dict[str, Any] | None = None
+        self.entries: list[dict[str, Any]] = []
 
 
 @contextmanager
@@ -108,14 +118,13 @@ class Ledger:
         terminal = _through_terminal.get()
         if terminal is not None and principal != "none":
             details = {**details, "terminal": terminal}
+        run = (_runs.get() or {}).get(id(self))
+        if run is not None:
+            return self._held(run, event, actor, principal, subject, scope, details)
         # Read the head, chain onto it, append. Two processes (the CLI and `serve --mcp`) can read
         # the same head; the backend accepts one successor per entry, and the loser re-chains.
-        # Inside `run`, the head this ledger appended last is chained onto without a read.
-        heads = _heads.get()
-        held = heads is not None and id(self) in heads
         for _ in range(64):
-            last = heads[id(self)] if held and heads[id(self)] is not None \
-                else self.backend.audit_last()
+            last = self.backend.audit_last()
             prev_hash = last["hash"] if last else GENESIS
             body = {
                 "ts": now_iso(),
@@ -129,31 +138,55 @@ class Ledger:
             }
             entry = {**body, "hash": _hash(prev_hash, body)}
             try:
-                appended = self.backend.audit_append(entry)
+                return self.backend.audit_append(entry)
             except ChainConflict:
-                if held:
-                    heads[id(self)] = None  # read the head again
                 continue
-            if held:
-                heads[id(self)] = appended
-            return appended
         raise ChainConflict("could not append after 64 attempts: the chain head keeps moving")
+
+    def _held(self, run: _Run, event: str, actor: str, principal: str, subject: str | None,
+              scope: str | None, details: dict[str, Any]) -> dict[str, Any]:
+        """An entry of a run: chained onto the run's last (the head, read once, at its first),
+        given the seq after it, returned as the store will hold it, and appended when it ends."""
+        if not run.read:
+            run.head, run.read = self.backend.audit_last(), True
+        last = run.entries[-1] if run.entries else run.head
+        prev_hash = last["hash"] if last else GENESIS
+        body = {"ts": now_iso(), "event": event, "actor": actor, "principal": principal,
+                "subject": subject, "scope": scope, "details": details, "prev_hash": prev_hash}
+        entry = {**body, "hash": _hash(prev_hash, body), "seq": (last["seq"] if last else 0) + 1}
+        run.entries.append(entry)
+        return dict(entry)
 
     @contextmanager
     def run(self) -> Iterator[None]:
-        """A run of appends inside one block under the write lock: each chains onto the entry
-        appended before it in the run, and the head is read from the store once, at the first.
-        Opened inside the block and ended before it, whether it commits or rolls back, so what is
-        kept never outlives the block; a run opened inside another joins it."""
-        heads = _heads.get()
-        if heads is not None and id(self) in heads:
+        """A run of appends inside one block under the write lock, refused outside one: each entry
+        chains onto the one before it in the run, the head read from the store once, at the first,
+        and is returned at once with the seq after the one before it, which nobody else can take
+        while the block holds the lock. They reach the store in one `audit_append_all` as the run
+        ends without an error, inside the block; a seq the store gives otherwise than promised
+        raises `ChainConflict`, as the store's own refusal does, and the block, left by that
+        error, rolls back. A run left by an error appends nothing, and its block rolls back with
+        that error too. A run opened inside another joins it."""
+        runs = _runs.get()
+        if runs is not None and id(self) in runs:
             yield
             return
-        reset = _heads.set({**(heads or {}), id(self): None})
+        outside: list[bool] = []
+        self.backend.after_commit(lambda: outside.append(True))  # at once only outside a block
+        if outside:
+            raise RuntimeError("a run of appends is opened inside a block")
+        run = _Run()
+        reset = _runs.set({**(runs or {}), id(self): run})
         try:
             yield
         finally:
-            _heads.reset(reset)
+            _runs.reset(reset)
+        if not run.entries:
+            return
+        stored = self.backend.audit_append_all(
+            [{k: v for k, v in e.items() if k != "seq"} for e in run.entries])
+        if [e["seq"] for e in stored] != [e["seq"] for e in run.entries]:
+            raise ChainConflict("the store gave a run's entries other seqs than promised")
 
     def tail(self, n: int = 20) -> list[dict[str, Any]]:
         return self.backend.audit_tail(n)

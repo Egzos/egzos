@@ -41,9 +41,13 @@ from egzos.backends.base import (
     ChainConflict,
     PlaceSaid,
     deleted_row,
+    first_copies,
     first_copy,
+    item_row,
+    last_of_each,
     live_node,
     naming,
+    node_row,
     place_ready,
     refuse_nul,
     tombstoned,
@@ -215,6 +219,11 @@ DELETED_DUE = ("SELECT doc FROM {s}.deleted_blobs WHERE settled AND NOT purged"
 DELETED_UNSETTLED = "SELECT doc FROM {s}.deleted_blobs WHERE NOT settled ORDER BY sha256"
 COPY_ENTRY = ("SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') " + BYTEWISE
               + " = %s ORDER BY seq LIMIT 1")
+#: The same for several subjects in one statement: for each lookup key, its first entry by
+#: `audit_subject`, one index read per key.
+COPY_ENTRIES = ("SELECT k.key, a.seq, a.doc FROM unnest(%s::text[]) AS k(key) CROSS JOIN LATERAL"
+                " (SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') "
+                + BYTEWISE + " = k.key ORDER BY seq LIMIT 1) AS a")
 #: The vendor's own API roles: where one exists, the step takes back what a default gave it.
 VENDOR_ROLES = ("anon", "authenticated", "service_role")
 
@@ -405,6 +414,28 @@ _PUT = {table: _upsert(table, keys, cols) for table, keys, cols in [
     ("config", "key", "value"),
     ("credentials", "id", "person,doc"),
 ]}
+
+
+def _upsert_all(table: str, keys: str, cols: str, types: dict[str, str]) -> str:
+    """`_upsert` for several rows in one statement, one array per column, written in their order
+    (`write_order` in that order); each key at most once, as `last_of_each` leaves them."""
+    names = f"{keys},{cols}".split(",")
+    arrays = ", ".join(f"%s::{types.get(c, 'text')}[]" for c in names)
+    sets = ", ".join(f"{c} = excluded.{c}" for c in cols.split(","))
+    return (f"INSERT INTO {table} ({', '.join(names)}) SELECT {', '.join(names)} FROM unnest("
+            f"{arrays}) WITH ORDINALITY AS r({', '.join(names)}, ord) ORDER BY ord "
+            f"ON CONFLICT ({keys}) DO UPDATE SET {sets}, write_order = DEFAULT")
+
+
+_PUT_ALL = {"nodes": _upsert_all("nodes", "id", "type,name,parent,doc", {}),
+            "items": _upsert_all("items", "id", "kind,scope,key,status,tombstoned,created_at,doc",
+                                 {"tombstoned": "boolean"})}
+#: A run of entries after the chain's last `seq`, in their order, in one statement.
+AUDIT_APPEND_ALL = ("INSERT INTO audit (seq, ts, hash, prev_hash, doc) SELECT m.top + r.ord, r.ts,"
+                    " r.hash, r.prev_hash, r.doc FROM unnest(%s::text[], %s::text[], %s::text[],"
+                    " %s::text[]) WITH ORDINALITY AS r(ts, hash, prev_hash, doc, ord),"
+                    " (SELECT coalesce(max(seq), 0) AS top FROM audit) AS m ORDER BY r.ord"
+                    " RETURNING seq, hash")
 _PAGE = 1000  # chain entries `audit_iter` reads at a time
 
 
@@ -427,7 +458,8 @@ class PostgresBackend:
         self._reads = {name: query.format(s=quoted) for name, query in [
             ("ITEMS_NAMING", ITEMS_NAMING), ("ITEMS_NAMING_ANY", ITEMS_NAMING_ANY),
             ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
-            ("DELETED_UNSETTLED", DELETED_UNSETTLED), ("COPY_ENTRY", COPY_ENTRY)]}
+            ("DELETED_UNSETTLED", DELETED_UNSETTLED), ("COPY_ENTRY", COPY_ENTRY),
+            ("COPY_ENTRIES", COPY_ENTRIES)]}
         key = lock_key(self.db.info.dbname, schema)
         self._begin = (f"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = "
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
@@ -625,9 +657,15 @@ class PostgresBackend:
 
     # -- nodes --------------------------------------------------------------------------
     def put_node(self, node: Node) -> None:
-        refuse_nul(node.id, node.type, node.name, node.parent)
-        self._write(_PUT["nodes"],
-                    (node.id, node.type, node.name, node.parent, json.dumps(node.to_dict())))
+        self._write(_PUT["nodes"], node_row(node))
+
+    def put_nodes(self, nodes: Iterable[Node]) -> None:
+        self._put_all("nodes", [node_row(n) for n in nodes])
+
+    def _put_all(self, table: str, rows: list[tuple[Any, ...]]) -> None:
+        """The rows, one array per column, in one statement under the lock; none, no statement."""
+        if rows:
+            self._write(_PUT_ALL[table], [list(c) for c in zip(*last_of_each(rows), strict=True)])
 
     def get_node(self, node_id: str) -> Node | None:
         refuse_nul(node_id)
@@ -647,12 +685,10 @@ class PostgresBackend:
 
     # -- items --------------------------------------------------------------------------
     def put(self, item: ContextItem) -> None:
-        created_at = item.lifecycle.get("created_at", "")
-        refuse_nul(item.id, item.kind, item.scope, item.key, item.status, created_at)
-        self._write(_PUT["items"], (
-            item.id, item.kind, item.scope, item.key, item.status,
-            bool(item.lifecycle.get("tombstoned")), created_at, json.dumps(item.to_dict()),
-        ))
+        self._write(_PUT["items"], item_row(item))
+
+    def put_items(self, items: Iterable[ContextItem]) -> None:
+        self._put_all("items", [item_row(i) for i in items])
 
     def get(self, item_id: str) -> ContextItem | None:
         refuse_nul(item_id)
@@ -763,6 +799,16 @@ class PostgresBackend:
         return first_copy(self._indexed_read(self._reads["COPY_ENTRY"], item_id), item_id,
                           made=made)
 
+    def copy_entries(self, item_ids: Iterable[str], *, made: bool = False
+                     ) -> dict[str, AuditEntry]:
+        # Each looked up as `_indexed_read` looks one up; two ids may share a key.
+        keys = {i: i.replace("\\u0000", "\\u0001") for i in item_ids}
+        refuse_nul(*keys)
+        self._place()
+        found = self._in_savepoint(self._reads["COPY_ENTRIES"], (sorted(set(keys.values())),)) \
+            if keys else []
+        return first_copies({k: (seq, doc) for k, seq, doc in found}, keys, made=made)
+
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:
         """Every object the place needs, as the step defines it (storage.md §3.8), read in a
@@ -841,6 +887,27 @@ class PostgresBackend:
             seq = row[0]
             self.after_commit(lambda: self._advance(seq, entry["hash"]))  # past its COMMIT alone
         return {**entry, "seq": row[0]}
+
+    def audit_append_all(self, entries: list[AuditEntry]) -> list[AuditEntry]:
+        # In a savepoint: an entry refused takes the run's others back with it, and a block it
+        # runs in goes on. `seen` moves to the run's last entry once its COMMIT went through.
+        for entry in entries:
+            refuse_nul(entry["ts"], entry["hash"], entry["prev_hash"])
+        if not entries:
+            return []
+        columns = [[e[k] for e in entries] for k in ("ts", "hash", "prev_hash")]
+        try:
+            with self.atomic():
+                with self.db.transaction():
+                    rows = self.db.execute(AUDIT_APPEND_ALL, [
+                        *columns, [json.dumps(e) for e in entries]]).fetchall()
+                seqs = {hash: seq for seq, hash in rows}
+                last = entries[-1]["hash"]
+                self.after_commit(lambda: self._advance(seqs[last], last))
+        except errors.UniqueViolation as e:
+            raise ChainConflict("an entry already follows a prev_hash of the run, or is one of"
+                                " it") from e
+        return [{**e, "seq": seqs[e["hash"]]} for e in entries]
 
     def audit_last(self) -> dict[str, Any] | None:
         rows = self._all("SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT 1")
