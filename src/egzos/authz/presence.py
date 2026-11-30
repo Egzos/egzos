@@ -59,6 +59,7 @@ from egzos._types import CONTAINER_CONFIG_DEFAULTS, StorageBusy
 from egzos.authz import values
 from egzos.container import OWNER, Container
 from egzos.model import Token
+from egzos.trust import said
 
 # The one default, from the typed contract (container.md §8, 300 s for a window bounded to the
 # manifest's shape): no second constant beside it. It is also the key's upper bound (#117).
@@ -165,6 +166,9 @@ def build_act(c: Container, ref: str, *, token: Token) -> dict[str, Any] | None:
         if not c.trust.decides_over(token, prop):
             return None
         frm, to = c.backend.get_node(prop["from"]), c.backend.get_node(prop["to"])
+        # rest.md §4.5: the paths as the ids stand now, never the ones it was parked with.
+        shown = c.trust.proposal_now(prop)
+        src, dest = said(shown["from_path"]), said(shown["to_path"])
         items = [i for i in (c.backend.get(x) for x in prop["items"]) if i]
         by = prop.get("proposed_by", {})
         return {
@@ -172,7 +176,7 @@ def build_act(c: Container, ref: str, *, token: Token) -> dict[str, Any] | None:
             "subject": prop["id"],
             "ref": "PROPOSAL",
             "filed": _local(prop.get("created_at")),
-            "title": f"Move {len(items)} items outward: {prop['from_path']} → {prop['to_path']}",
+            "title": f"Move {len(items)} items outward: {src} → {dest}",
             "requester": f"agent:{by['client']}" if by.get("principal") == "client" else "you",
             "reason": prop.get("reason"),
             "items": [
@@ -193,16 +197,16 @@ def build_act(c: Container, ref: str, *, token: Token) -> dict[str, Any] | None:
                 for i in items
             ],
             "audience": prop.get("audience", []),
-            "dest": prop["to_path"],
+            "dest": dest,
             # §4 R6: the sentence follows the destination's ring — an exo room's audience is
             # its named external parties, not a subtree.
             "consequence": (
                 TAP_COPY["consequence.exo"].format(name=to.name)
                 if to and to.type == "exo"
-                else TAP_COPY["consequence"].format(destination=prop["to_path"])
+                else TAP_COPY["consequence"].format(destination=dest)
             ),
-            "from": prop["from_path"],
-            "to": prop["to_path"],
+            "from": src,
+            "to": dest,
             "pair": (frm.type if frm else "?", to.type if to else "?"),
             "blocked": (
                 "Contains a quarantined item. It cannot move." if any(i.status == "quarantined" for i in items) else None

@@ -202,3 +202,27 @@ def test_trust_pending_shows_the_uploads_and_staged_lists_the_door_shows(
     assert (out["uploads"], out["staged"]) == ([], [])
     entry = c.ledger.tail(1)[0]["details"]
     assert (entry["staged"], entry["uploads"]) == ([], [])
+
+
+def test_trust_pending_and_a_decision_show_a_place_by_the_name_it_bears_now(
+        two_projects, capsys, monkeypatch):
+    """rest.md §4.5: the command line shows a proposal's places as their ids stand now."""
+    from egzos.authz.presence import Presence, build_act
+
+    c, _narrow, _in_a, _in_b = two_projects
+    beta = c.backend.get_node(c.backend.get_proposal("p-across")["to"])
+    beta.name = "gamma"
+    c.backend.put_node(beta)
+    code, out = _json(capsys, ["trust", "pending"])
+    [across] = [p for p in out["proposals"] if p["id"] == "p-across"]
+    assert code == 0 and across["to_path"].endswith("project:gamma")
+    assert main(["trust", "pending"]) == 0
+    text = capsys.readouterr().out
+    assert "project:gamma" in text and "project:beta" not in text
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "300")
+    owner = c.auth.interactive_token()
+    act = build_act(c, "p-across", token=owner)
+    Presence(c).record(act, via="tap", outcome="approved", windowed=True)
+    code, out = _json(capsys, ["trust", "deny", "p-across"])
+    assert code == 0 and out["status"] == "denied" and out["to_path"].endswith("project:gamma")
+    assert c.backend.get_proposal("p-across")["to_path"].endswith("project:beta")

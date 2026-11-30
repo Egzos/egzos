@@ -140,7 +140,9 @@ def pending_body(c: Container, token: Token) -> dict[str, list[dict[str, Any]]]:
             old = i.id in waiting and created <= cutoff
             (staged if old else items).append(without_lossy_inline(i.to_dict()))
     proposals = [p for p in queue["proposals"] if c.trust.decides_over(token, p)]
-    wire = [{("from" if k == "from_" else k): v for k, v in p.items()} for p in proposals]
+    # §4.5: each proposal's paths as its ids stand now, never the ones it was parked with.
+    wire = [{("from" if k == "from_" else k): v for k, v in c.trust.proposal_now(p).items()}
+            for p in proposals]
     orphans = c.uploads.orphans(token, admin=token.has("admin") and "*" in token.scopes)
     uploads = [{"upload": r["id"], **{k: r[k] for k in ORPHAN_KEYS}} for r in orphans]
     return {"items": items, "proposals": wire, "uploads": uploads, "staged": staged}

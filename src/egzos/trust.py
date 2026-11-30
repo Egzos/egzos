@@ -43,6 +43,14 @@ from egzos.store.blobs import ADDRESS_QUERY, _is_digest
 from egzos.store.nodes import NodeService
 from egzos.store.uploads import Uploads
 
+#: What a page says for an end of a proposal whose place is gone, in place of any name.
+GONE_PLACE = "a place that is gone"
+
+
+def said(path: str | None) -> str:
+    """A shown proposal's path as a page prints it (`Trust.proposal_now`)."""
+    return path if path is not None else GONE_PLACE
+
 
 class TrustError(Exception):
     pass
@@ -784,6 +792,15 @@ class TrustEngine:
         if the proposal did not exist."""
         frm, to = self.backend.get_node(proposal["from"]), self.backend.get_node(proposal["to"])
         return bool(frm and to and self.covers(token, frm) and self.covers(token, to))
+
+    def proposal_now(self, proposal: dict[str, Any]) -> dict[str, Any]:
+        """A proposal as every surface shows it: a copy whose `from_path` and `to_path` are
+        rendered from its ids as they stand now, null for an end whose place is gone (rest.md
+        §4.1's `<proposal>`, §4.5). What is stored, and what it is decided on, are its ids."""
+        def now(node_id: str) -> str | None:
+            node = self.backend.get_node(node_id)
+            return self.nodes.path(node) if node else None
+        return {**proposal, "from_path": now(proposal["from"]), "to_path": now(proposal["to"])}
 
     # -- internals -------------------------------------------------------------------------------
     @staticmethod
