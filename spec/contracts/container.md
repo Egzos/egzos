@@ -57,8 +57,8 @@ A person removes an empty `project` or `thread` at once, and one that holds thin
 made it, with the confirm, with every place and item in it, never where another person's place
 or item is in it or under it (`rest.md` §4.8); `init`'s nodes are never
 removed. A removed node is marked, never read again, and covers nothing. **decided** (v0.7 §AO,
-§AP): **running** for an empty place, for `init`'s nodes and for a removed node; **not running**
-for a place that holds things.
+§AP): **running** for an empty place, for `init`'s nodes, for a removed node and for a place
+that holds things that no other's access names; **not running** for one another's access names.
 
 ### Paths are computed, never stored
 

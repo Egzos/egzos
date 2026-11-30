@@ -1516,7 +1516,7 @@ AO. AMENDMENT — AN APPROVED AGENT SORTS WHAT IT SAVES (the Chief,
 
 AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
     2026-11-29; rest.md §4, §4.1, §4.2, §4.3, §4.8; container.md §2;
-    events.md §1; storage.md §4; Egzos/egzos#482)
+    events.md §1; storage.md §3.8, §4; Egzos/egzos#482)
 ================================================================================
 
 [DECIDED] Decided by the Chief on 2026-11-29. Recorded by the operator,
@@ -1580,9 +1580,15 @@ AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
               access is answered as for any place that cannot go, where
               §AO answered the one refusal.
           (g) One removal is bounded; a larger one is refused, never
-              done in parts. The bounds' values follow a measurement.
-          (h) scopes.remove stays the feature word, named only once the
-              route runs as this says.
+              done in parts. The bounds on items and places follow a
+              measurement; the bound on bytes is provisional.
+          (h) scopes.remove is the feature word, named once the route
+              removes an empty place and one that holds things. A place
+              another's access names is answered as a place that cannot
+              go until that paragraph of rest.md §4.8 runs.
+          (i) Who made a place and whose an item is are read through
+              the store's copy_entry, which answers the entry that made
+              its subject (storage.md §3.8).
 
 ================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)

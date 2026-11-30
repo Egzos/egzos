@@ -374,9 +374,9 @@ class SqliteBackend:
     def deleted_unsettled(self) -> list[DeletedRecord]:
         return [json.loads(doc) for (doc,) in self._indexed_read(DELETED_UNSETTLED)]
 
-    def copy_entry(self, item_id: str) -> AuditEntry | None:
+    def copy_entry(self, item_id: str, *, made: bool = False) -> AuditEntry | None:
         refuse_nul(item_id)
-        return first_copy(self._indexed_read(COPY_ENTRY, item_id), item_id)
+        return first_copy(self._indexed_read(COPY_ENTRY, item_id), item_id, made=made)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:

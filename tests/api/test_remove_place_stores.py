@@ -12,7 +12,7 @@ from egzos.container import OWNER
 from egzos.model import Node, now_iso
 
 KW = {"actor": OWNER, "principal": "interactive"}
-c, door = at_door.c, at_door.door
+c, door, sign = at_door.c, at_door.door, at_door.sign
 
 
 def test_no_reader_returns_a_removed_node(c):
@@ -34,3 +34,35 @@ def test_an_empty_place_is_removed_through_the_door(c, door):
     assert (r.status_code, r.json()) == (200, {"result": "removed"})
     assert c.backend.get_node(notes.id) is None
     assert [e["subject"] for e in c.ledger.tail(50) if e["event"] == "node.remove"] == [notes.id]
+
+
+def _holding(door, alice):
+    top = door.post("/v1/scopes", headers=alice, json={"type": "project", "name": "top"})
+    top = top.json()["node"]["id"]
+    door.post("/v1/items", headers=alice, json={"body": "a note", "scope": top})
+    return top
+
+
+def _leg(door, alice, top, first=None):
+    body = None if first is None else {"confirm": {"challenge": first["challenge"],
+                                                   "proof": "button"}}
+    return door.request("DELETE", f"/v1/scopes/{top}", headers=alice, json=body).json()
+
+
+def test_a_place_that_holds_things_is_removed_with_them_on_both_stores(c, door, sign):
+    top = _holding(door, sign())
+    first = _leg(door, sign(), top)
+    assert first["removes"]["items"] == 1
+    assert _leg(door, sign(), top, first) == {"result": "removed"}
+    assert c.backend.get_node(top) is None and c.backend.query([top]) == []
+
+
+def test_a_change_between_the_legs_concludes_mismatch_on_both_stores(c, door, sign):
+    top = _holding(door, sign())
+    first = _leg(door, sign(), top)
+    door.post("/v1/items", headers=sign(), json={"body": "another", "scope": top})
+    again = _leg(door, sign(), top, first)
+    assert again["result"] == "confirm" and again["removes"]["items"] == 2
+    assert [e["details"].get("reason") for e in c.ledger.tail(50)
+            if e["event"] == "step_up"][-1] == "mismatch"
+    assert c.backend.get_node(top) is not None

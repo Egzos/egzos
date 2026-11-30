@@ -509,7 +509,7 @@ get_deleted(sha256)                              -> DeletedRecord | None
 put_deleted(record)                              -> None                  # insert or replace on sha256; none is ever deleted
 deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, by time then address, from an index
 deleted_unsettled()                              -> list[DeletedRecord]   # not settled, from an index
-copy_entry(item_id)                              -> AuditEntry | None     # the item's earliest entry, where it is its item.copy
+copy_entry(item_id, made=False)                  -> AuditEntry | None     # the item's earliest entry, where it is its item.copy (made: item.add, item.copy or node.create)
 ```
 
 - **A container tells whether its substrate holds the place, exactly.** sqlite adds it at every
@@ -550,7 +550,9 @@ copy_entry(item_id)                              -> AuditEntry | None     # the 
   `subject` is the item, from the chain's index on `subject` and `seq`, and answers it only where
   it is that item's `item.copy`, which Trust appends before anything else about a new copy. It asks
   for the exact subject alone, so an entry its index reads as `?` is not found. Any other entry, or
-  none, is None, read as no agent's copy (§4). **a1p**; running on sqlite, and on
+  none, is None, read as no agent's copy (§4). With `made` it answers the earliest entry where it
+  is the one that made its subject, `item.add`, `item.copy` or a place's `node.create`: who made a
+  place and whose an item is (`rest.md` §4.8). **a1p**; running on sqlite, and on
   Postgres once the owner's schema step has run.
 - **Every index of the place orders its text byte-wise**, as every column the container orders,
   ranges or matches does: sqlite's own order, and on Postgres `COLLATE "C"` on each text key the

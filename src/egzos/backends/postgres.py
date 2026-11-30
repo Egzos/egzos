@@ -601,9 +601,10 @@ class PostgresBackend:
         self._place()
         return [json.loads(doc) for (doc,) in self._all(self._reads["DELETED_UNSETTLED"])]
 
-    def copy_entry(self, item_id: str) -> AuditEntry | None:
+    def copy_entry(self, item_id: str, *, made: bool = False) -> AuditEntry | None:
         refuse_nul(item_id)
-        return first_copy(self._indexed_read(self._reads["COPY_ENTRY"], item_id), item_id)
+        return first_copy(self._indexed_read(self._reads["COPY_ENTRY"], item_id), item_id,
+                          made=made)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:

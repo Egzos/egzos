@@ -144,13 +144,20 @@ def live_node(doc: dict[str, Any]) -> Node | None:
     return None if doc.get("removed_at") else Node.from_dict(doc)
 
 
-def first_copy(rows: list[tuple[int, str]], item_id: str) -> Any:
-    """`copy_entry`'s answer from the first entry its index found for the item: that entry, where
-    it is about the item and is its `item.copy`; anything else is None, read as no copy."""
+#: The entries that make what they are about (rest.md §4.8): `copy_entry(..., made=True)` answers
+#: a subject's earliest entry where it is one of these.
+MAKING = ("item.copy", "item.add", "node.create")
+
+
+def first_copy(rows: list[tuple[int, str]], item_id: str, *, made: bool = False) -> Any:
+    """`copy_entry`'s answer from the first entry its index found for the subject: that entry,
+    where it is about the subject and is its `item.copy`, or with `made` any entry of `MAKING`;
+    anything else is None, read as no copy and no maker."""
     if not rows:
         return None
     entry = {**json.loads(rows[0][1]), "seq": rows[0][0]}
-    return entry if (entry.get("subject"), entry.get("event")) == (item_id, "item.copy") else None
+    events = MAKING if made else ("item.copy",)
+    return entry if entry.get("subject") == item_id and entry.get("event") in events else None
 
 
 class Backend(Protocol):
