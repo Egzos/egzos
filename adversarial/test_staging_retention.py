@@ -14,11 +14,10 @@ agent-proposed artifacts awaiting approval, a path still `TODO(a1p)` (#42) and n
 to attack. That xfail is withdrawn here rather than carried as a finding against intended
 behavior.
 
-The real gap stands: nothing in `src/` reads `blobs_staging_retention_days` to purge anything
-under `staging/`, and `storage.md` [0.3 · 44] names a purge "after `blobs.staging_retention_days`"
-without naming its shape — no method, trigger, clock or audit event to call. That question is
-#198 (a1p, `contract-change`). The purge xfail lands here once #198 settles the shape; #196 stays
-open until then.
+The purge this file once said was owed is retired: v0.7 §Z ("30 days, then ask") replaced R11's
+"30 days cold, then purge", and `storage.md` §4 now says "Staged bytes are never purged on a
+timer". What replaced it runs: `GET /v1/pending` lists an artifact still staged
+past `blobs.staging_retention_days` under `staged`, for its owner to promote or tombstone.
 """
 
 from __future__ import annotations

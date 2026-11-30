@@ -161,6 +161,28 @@ def test_an_ambiguous_tail_is_the_absent_answer_without_fetch(c, door, linked):
     assert ok.status_code == 200  # named in full, the write lands
 
 
+@pytest.mark.parametrize("case", ["tombstoned", "unverified-rule", "quarantined", "pending"])
+def test_a_withheld_item_and_pending_to_a_client_are_the_absent_answer(c, door, case):
+    """§3: a tombstoned item, one the serving policy withholds, and `GET /v1/pending` asked by a
+    `client` principal each answer byte for byte as an absent id does (#170)."""
+    t = _client(c)
+    absent = door.get("/v1/items/01ABSENTABSENTABSENTABSENT", headers=_auth(t))
+    if case == "pending":
+        r = door.get("/v1/pending", headers=_auth(t))
+    else:
+        kind = "rule" if case == "unverified-rule" else "memory"
+        item = c.store.add(body="held", kind=kind, scope=_project(c, "p"), token=c.owner, **KW)
+        if case != "unverified-rule":
+            assert door.get(f"/v1/items/{item.id}", headers=_auth(t)).status_code == 200
+        if case == "tombstoned":
+            c.backend.tombstone(item.id)
+        elif case == "quarantined":
+            c.trust.quarantine(item, token=c.owner, actor=OWNER, reason="test")
+        r = door.get(f"/v1/items/{item.id}", headers=_auth(t))
+    assert (r.status_code, r.content) == (absent.status_code, absent.content) == (404, NOT_FOUND)
+    assert dict(r.headers) == dict(absent.headers)
+
+
 # -- §4: reads -------------------------------------------------------------------------------------
 def test_fetch_carries_the_layering_and_no_trust_key(c, door):
     p = _project(c, "health")
