@@ -79,6 +79,7 @@ query(scopes, *, kinds=None, key=None, statuses=None, text=None,
 tombstone(item_id)                   -> bool
 items_naming(sha256)                 -> list[ContextItem]   # every item naming it, tombstoned ones included
 items_naming_any(sha256s)            -> list[ContextItem]   # the same for several addresses, in one read
+put_items(items)                     -> None                # put for each item, in their order, at once
 ```
 
 **running** (as `Backend.put / get / query / tombstone`). `items_naming` enters with the place for
@@ -89,6 +90,14 @@ fails the lookup rather than be passed over. **a1p**; running on sqlite, and on 
 owner's schema step has run. `items_naming_any` is the same lookup for several addresses in one read of that index, each
 item found once, so that `rest.md` §4.4's bound on an agent's kept bytes reads a fixed number of
 times however many uploads it counts. **a1p**; running as `items_naming` is.
+
+`put_items` writes what `put` writes for each item, in their order, so that every record, and the
+order a later read finds them in, is what the same `put`s one by one leave: an id given twice is
+written once, as its last, at the place of its last. A value `put` refuses is refused for the whole
+call, before anything is written, and an empty list writes nothing. On Postgres it is one statement;
+sqlite, with no network to cross, runs `put`'s statement for each in one call. It writes under the
+lock (§3.6), joining a block it runs in. **a1p** (#482); running on both stores, used by no surface
+yet.
 
 ### The division of labour
 
@@ -153,6 +162,7 @@ put_node(node)                       -> None
 get_node(node_id)                    -> Node | None
 list_nodes(parent=None, type=None)   -> list[Node]
 find_root(type)                      -> Node | None
+put_nodes(nodes)                     -> None
 
 put_token(token)                     -> None
 get_token(token_id)                  -> Token | None
@@ -163,19 +173,39 @@ get_proposal(proposal_id)            -> Proposal | None
 list_proposals(status=None)          -> list[Proposal]
 
 audit_append(entry)                  -> AuditEntry
+audit_append_all(entries)            -> list[AuditEntry]
 audit_last()                         -> AuditEntry | None
 audit_iter()                         -> Iterator[AuditEntry]
 audit_tail(n)                        -> list[AuditEntry]
 ```
 
-**running** (all fourteen, as methods of the skeleton's `Backend`). sqlite by default, postgres at
-Phase 5. **Never delegated to a third-party store.**
+**running** (all sixteen, as methods of the skeleton's `Backend`; `put_nodes` and
+`audit_append_all` are described below). sqlite by default, postgres at Phase 5. **Never delegated to a
+third-party store.**
 
 `audit_append` receives an entry **without** `seq`: the ledger computes `hash` over the entry minus
 `hash` and minus `seq`, and the store assigns `seq` and returns the stored entry
 (`events.md` §3). The store appends; it never computes the chain. **running.** A second entry
 after the same `prev_hash` is refused with `ChainConflict` (§3.6), never the driver's own error, so
 the ledger re-chains. **running.**
+
+**Several at once** (#482). `put_nodes` writes what `put_node` writes for each node, as `put_items`
+does for `put` (§2): the same records in the same order, an id given twice written once, as its
+last, at the place of its last. `audit_append_all` appends a run of entries, each without `seq`,
+as the ledger chains them (the first onto the head, each later one onto the one before it), in
+their order, and answers each as `audit_append` would, with the `seq` the store gave it, one after another. It is
+all or none: where any entry would be refused as `audit_append` refuses one (an entry already
+follows its `prev_hash`), nothing of the run is appended, `ChainConflict` is raised, and a block it
+runs in goes on. Each writes under the lock (§3.6), joining a block it runs in, and is never sent
+twice. On Postgres each is one statement; sqlite, with no network to cross, runs the single
+statement for each in one call. Inside a run (`Ledger.run`, opened only inside a block), the ledger
+chains each entry in memory onto the one before it, the head read once, returns it at once with the
+`seq` after the one before it, which no other writer can take while the block holds the lock, and
+appends the whole run with `audit_append_all` as the run ends without an error; a `seq` other than
+the one returned, or `ChainConflict`, raises, and the block rolls back. A run ended by an error
+appends nothing. **a1p** (#482); running on both stores. `put_nodes` is used by no surface yet;
+`audit_append_all` and the run are used today by a place's removal (`rest.md` §4.8), whose entries
+are already one run.
 
 Node and chain semantics — container types, ring ranks, the chain walk, the serving policy, the
 gate and the container config object — are `container.md`'s, not this document's. This document
@@ -523,6 +553,7 @@ put_deleted(record)                              -> None                  # inse
 deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, by time then address, from an index
 deleted_unsettled()                              -> list[DeletedRecord]   # not settled, from an index
 copy_entry(item_id, made=False)                  -> AuditEntry | None     # the item's earliest entry, where it is its item.copy (made: item.add, item.copy or node.create)
+copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy_entry for each item, in one read
 ```
 
 - **A container tells whether its substrate holds the place, exactly.** sqlite adds it at every
@@ -566,7 +597,10 @@ copy_entry(item_id, made=False)                  -> AuditEntry | None     # the 
   none, is None, read as no agent's copy (§4). With `made` it answers the earliest entry where it
   is the one that made its subject, `item.add`, `item.copy` or a place's `node.create`: who made a
   place and whose an item is (`rest.md` §4.8). **a1p**; running on sqlite, and on
-  Postgres once the owner's schema step has run.
+  Postgres once the owner's schema step has run. `copy_entries` answers what `copy_entry`
+  answers for each of several items, in one read of the same index, each item's first entry found
+  as `copy_entry` finds it; an item it would answer None for is not in the map. **a1p** (#482);
+  running as `copy_entry` is, used by no surface yet.
 - **Every index of the place orders its text byte-wise**, as every column the container orders,
   ranges or matches does: sqlite's own order, and on Postgres `COLLATE "C"` on each text key the
   step defines (the records' columns and the items' documents are byte-wise already), so that no

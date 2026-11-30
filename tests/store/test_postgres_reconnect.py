@@ -296,3 +296,14 @@ def test_only_a_later_connection_is_bounded_in_time(backend, where, monkeypatch)
     _end(backend, where)
     assert backend.get_node("a") is None
     assert [k.get("connect_timeout") for k in opened] == [None, CONNECT_TIMEOUT]
+
+
+def test_a_run_appended_together_moves_seen_to_its_last_entry_once_committed(backend):
+    _bound(backend)
+    run = [{"ts": AT, "hash": f"h{i}", "prev_hash": f"p{i}"} for i in (3, 4)]
+    with pytest.raises(KeyError), backend.atomic():
+        backend.audit_append_all(run)
+        raise KeyError
+    assert backend.seen[1] == "h2"
+    stored = backend.audit_append_all(run)
+    assert backend.seen == (stored[-1]["seq"], "h4")
