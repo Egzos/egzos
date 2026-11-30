@@ -219,12 +219,12 @@ class HomeBinding:
         try:
             import psycopg
 
-            from egzos.backends.postgres import PostgresBackend
+            from egzos.backends.postgres import DatabaseStopped, PostgresBackend
         except ImportError:
             psycopg = None  # type: ignore[assignment]
         if psycopg is None:
             raise HomeBindingError("driver")
-        self._error = psycopg.Error
+        self._error = (psycopg.Error, DatabaseStopped)
         backend, case = None, "unreachable"
         try:
             backend = PostgresBackend(os.environ[DATABASE_URL], SCHEMA)
@@ -289,14 +289,17 @@ class HomeBinding:
 
     def record(self, backend: Any) -> None:
         """At a clean close, the newest entry this home has seen. A database that can no longer be
-        read leaves the entry recorded before, which it still held."""
-        if self.first is None:
+        read leaves the entry recorded before, which it still held; so does a backend a later
+        connection stopped (§3.7), and a head before the newest entry it knows committed."""
+        if self.first is None or backend.stopped:
             return
         try:
             last = backend.audit_last()
         except self._error:
             return
-        if last is not None:
+        seen = backend.seen
+        if last is not None and (seen is None or last["seq"] > seen[0]
+                                 or (last["seq"], last["hash"]) == seen):
             self._write(self.first, last)
 
     def _write(self, first: str, last: dict[str, Any]) -> None:

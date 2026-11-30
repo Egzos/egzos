@@ -413,6 +413,32 @@ def test_a_database_restored_without_its_home_stops(db, tmp_path):
     _stops("restored", tmp_path, place.password, place.url)
 
 
+def test_a_later_connection_to_a_restored_database_stops_and_the_close_records_nothing(
+        db, tmp_path):
+    from psycopg.sql import SQL, Identifier
+
+    from egzos.backends.postgres import DatabaseStopped
+
+    db.use(place := db.place())
+    c = db.open(tmp_path)
+    c.init()
+    _fetch(c)
+    before = (tmp_path / BINDING_FILE).read_bytes()
+    pid = c.backend.db.info.backend_pid
+    with db.owner.transaction():  # restored under the running container, its session ended
+        db.owner.execute(SQL("ALTER TABLE {0}.audit DISABLE TRIGGER audit_append_only; "
+                             "DELETE FROM {0}.audit WHERE seq > 1; ALTER TABLE {0}.audit "
+                             "ENABLE TRIGGER audit_append_only").format(Identifier(place.schema)))
+    db.owner.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    assert any(not db.owner.execute("SELECT 1 FROM pg_stat_activity WHERE pid = %s",
+                                    (pid,)).fetchone() for _ in range(5000))  # gone, no sleep
+    with pytest.raises(DatabaseStopped):
+        _fetch(c)
+    c.close()
+    assert (tmp_path / BINDING_FILE).read_bytes() == before
+    _stops("restored", tmp_path, place.password, place.url)
+
+
 def test_a_close_after_the_database_is_lost_keeps_the_newest_seen_it_recorded(db, tmp_path):
     db.use(db.place())
     c = db.open(tmp_path)

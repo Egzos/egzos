@@ -424,7 +424,7 @@ class PostgresBackend:
         # The home's binding (storage.md §3.7), once its checks pass: the first entry's hash, the
         # newest entry this process knows was committed, `(seq, hash)`, and the stops' words.
         self._first: str | None = None
-        self._seen: tuple[int, str] | None = None
+        self.seen: tuple[int, str] | None = None
         self._words: dict[str, str] = {}
         self.stopped: str | None = None  # the stop a later connection met, for good
 
@@ -434,12 +434,12 @@ class PostgresBackend:
     def bind(self, first: str, last: dict[str, Any], words: dict[str, str]) -> None:
         """Set by the home's binding once its checks pass: every later connection is checked
         against `first` and the newest entry known committed, from `last` on."""
-        self._first, self._seen, self._words = first, (last["seq"], last["hash"]), words
+        self._first, self.seen, self._words = first, (last["seq"], last["hash"]), words
 
     def _advance(self, seq: int, hash: str) -> None:
         """Only on certainty (a COMMIT that went through, or a read outside any block), forward."""
-        if self._seen is not None and seq > self._seen[0]:
-            self._seen = (seq, hash)
+        if self.seen is not None and seq > self.seen[0]:
+            self.seen = (seq, hash)
 
     def _connect(self) -> psycopg.Connection[Any]:
         """A connection in the state every statement here expects: autocommit, the schema first on
@@ -478,13 +478,13 @@ class PostgresBackend:
 
     def _vet(self, db: psycopg.Connection[Any]) -> str | None:
         """The open's checks, read through `db` before it is used: None, or the stop."""
-        if self._first is None or self._seen is None:  # given nothing: a home being made
+        if self._first is None or self.seen is None:  # given nothing: a home being made
             return None
         at = lambda seq: db.execute(  # noqa: E731
             "SELECT hash FROM audit WHERE seq = %s", (seq,)).fetchone()
         if at(1) != (self._first,):
             return "mismatch"
-        return "restored" if at(self._seen[0]) != (self._seen[1],) else None
+        return "restored" if at(self.seen[0]) != (self.seen[1],) else None
 
     def _usable(self) -> bool:
         """Before anything is sent: a connection known to have ended is replaced first."""
