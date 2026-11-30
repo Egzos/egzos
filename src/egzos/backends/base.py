@@ -81,6 +81,31 @@ def place_ready(missing: str | None, said: str | None = None) -> bool:
     return missing is None
 
 
+class PlaceSaid:
+    """What one backend's `deleted_ready` has said (storage.md §3.8; #475): the piece its latest
+    answer found missing, and whether a piece was missing, not a read that failed. The first
+    ready answer after such a piece says, once for that piece's time away, that the place is
+    taken up, so the log never ends on "not ready" while the place is ready; a backend ready from
+    the start, or whose only not-ready lines were reads that failed, says nothing more."""
+
+    def __init__(self) -> None:
+        self.missing: str | None = None  # the piece the latest answer found missing
+        self.waiting = False  # a piece was missing, and the ready line is not yet said
+
+    def answer(self, missing: str | None, *, unread: bool = False) -> bool:
+        """`place_ready`'s answer, its warning as before; `unread`: `missing` is a failed read."""
+        ready = place_ready(missing, self.missing)
+        if missing is not None and not unread:
+            self.waiting = True
+        elif ready and self.waiting:
+            # a warning, as its not-ready line is: a door logs nothing below one (#475)
+            log.warning("the place for deleted bytes is ready now: an approved agent's file is "
+                        "kept at once")
+            self.waiting = False
+        self.missing = missing
+        return ready
+
+
 def naming(docs: Iterable[tuple[str]], path: tuple[str, ...], value: str | frozenset[str]
            ) -> list[Any]:
     """The documents among `docs` whose value at `path` is `value`, or one of them, by id. An

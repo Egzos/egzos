@@ -55,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Two log lines an operator missed** (`storage.md` §3.7, §3.8; #475): the stop for a database
+  that cannot be opened says why in one fixed clause, chosen by the driver's error class or by a
+  fixed phrase its text holds: the certificate is not trusted, the certificate is for another
+  name, timed out, refused, the name did not resolve, the sign-in was refused, or could not
+  connect; a database reached that holds no egzos schema this container may read says only
+  that. The driver's own text, which can echo the connection string, is never shown. And a
+  backend that logged that the place for deleted bytes is not ready logs once more, as a
+  warning so that a door shows it, when it finds the place ready.
 - **An owner sets the confirm's window** (`container.md` §8; #117): `step_up.window_seconds` is
   settable with `egzoscore config set`, a whole number of seconds from `0` to the default `300`
   (shorter, never longer), an admin's act recorded by `config.set` and not itself confirmed; `0`

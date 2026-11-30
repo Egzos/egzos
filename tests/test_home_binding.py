@@ -161,6 +161,59 @@ def test_an_unreachable_database_stops_and_its_url_is_never_shown(tmp_path, monk
     assert not (tmp_path / "egzos.db").exists()
 
 
+@pytest.mark.parametrize(("kind", "why"), [
+    ("timeout", "timeout"), ("untrusted", "untrusted"), ("another-name", "another-name"),
+    ("refused", "refused"), ("sign-in", "sign-in"), ("no-name", "no-name"),  # told by a phrase
+    ("system-timeout", "timeout"),
+    ("unknown", "connect"), ("no-table", "schema"), ("no-usage", "schema"), ("lost", "connect")])
+def test_a_database_that_cannot_be_opened_stops_saying_why_in_fixed_words_never_its_text(
+        tmp_path, monkeypatch, kind, why):
+    """#475: the driver's error, its text echoing the connection string as libpq's can, chooses
+    one fixed clause by its class, or a fixed phrase it holds, and is never shown."""
+    pytest.importorskip("psycopg")
+    from psycopg import InterfaceError, OperationalError, errors
+
+    from egzos.backends import postgres
+
+    echo = f"connection to {REFUSED} failed: "
+    error = {"timeout": errors.ConnectionTimeout(echo + "connection timeout expired"),
+             "untrusted": OperationalError(echo + "SSL error: certificate verify failed"),
+             "another-name": OperationalError(
+                 echo + 'server certificate for "db.example" does not match host name "127.0.0.1"'),
+             "refused": OperationalError(echo + "Connection refused"),
+             "sign-in": OperationalError(echo + 'password authentication failed for user "x"'),
+             "no-name": OperationalError(echo + "failed to resolve host 'db.example'"),
+             "system-timeout": OperationalError(echo + "Connection timed out"),
+             "unknown": InterfaceError(echo),
+             "no-table": errors.UndefinedTable(echo + 'relation "audit" does not exist'),
+             "no-usage": errors.InsufficientPrivilege(echo + "permission denied for schema"),
+             "lost": OperationalError(echo + "server closed the connection unexpectedly")}[kind]
+
+    def fail(*args):
+        raise error
+
+    class Opened:  # the connection opened, and its first read fails; it keeps no string
+        def __init__(self, *args):
+            self.db = self
+
+        def close(self):
+            pass
+
+        audit_last = fail
+
+    if kind in ("no-table", "no-usage", "lost"):
+        monkeypatch.setattr(postgres, "PostgresBackend", Opened)
+    else:
+        monkeypatch.setattr(postgres.PostgresBackend, "_connect", fail)
+    monkeypatch.setenv(DATABASE_URL, REFUSED)
+    err = _stops("unreachable", tmp_path, PASSWORD, REFUSED, echo, "egzos_user", "127.0.0.1",
+                 "db.example")
+    assert err.why == why and str(err).endswith(binding._WHY[why])
+    assert ("holds no egzos" in str(err)) is (why == "schema")
+    assert ("cannot be reached" in str(err)) is (why != "schema")
+    assert not (tmp_path / "egzos.db").exists()
+
+
 # -- the object store's own stops, before any database is reached ------------------------------
 @pytest.mark.parametrize("changed", [
     {"EGZOS_BLOBS_S3_SECRET_ACCESS_KEY": None},
@@ -354,7 +407,7 @@ def test_a_home_stops_on_another_database_and_on_an_empty_one(db, tmp_path):
 def test_a_database_with_no_schema_the_container_may_read_stops(db, tmp_path):
     place = db.place()
     db.use(place._replace(schema="no_such_schema"))
-    _stops("unreachable", tmp_path, place.password, place.url)
+    assert _stops("unreachable", tmp_path, place.password, place.url).why == "schema"
 
 
 def test_a_chain_with_no_binding_stops_a_new_home_and_one_that_lost_it(db, tmp_path):

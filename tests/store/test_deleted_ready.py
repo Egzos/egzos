@@ -6,12 +6,14 @@ connection and the owner's, so `test_backend_agnostic.py` exempts it."""
 
 from __future__ import annotations
 
+import logging
 import os
 
 import pytest
 
 from egzos._types import NotIndexed
 from egzos.backends import sqlite
+from egzos.backends.base import PlaceSaid
 from egzos.backends.sqlite import SqliteBackend
 from egzos.model import ContextItem
 
@@ -128,6 +130,40 @@ def test_sqlite_without_a_piece_as_defined_is_not_ready_and_its_lookups_read_not
                                        for t in ("items", "uploads", "deleted_blobs", "audit"))]
     if "CREATE" in change:  # defined otherwise: the next open makes it again as written
         assert SqliteBackend(tmp_path / "container.db").items_naming(SHA) == []
+
+
+READY = "the place for deleted bytes is ready now: an approved agent's file is kept at once"
+UNREAD = "the store could not be read"
+
+
+@pytest.mark.parametrize(("answers", "told"), [
+    (["index items_sha256", None, None, "index items_sha256", None], 2),  # once for each time away
+    ([None, None], 0),  # ready from the start
+    ([UNREAD, None, None], 0),  # a read that failed, then worked: no piece appeared
+    (["index items_sha256", UNREAD, None], 1),
+])
+def test_the_ready_line_follows_a_missing_piece_once_and_nothing_else(caplog, answers, told):
+    caplog.set_level(logging.WARNING, logger="egzos.backends.base")
+    said = PlaceSaid()
+    for missing in answers:
+        assert said.answer(missing, unread=missing == UNREAD) is (missing is None)
+    assert [r.getMessage() for r in caplog.records if r.getMessage() == READY] == [READY] * told
+
+
+def test_sqlite_says_once_when_a_missing_piece_appears_and_never_when_ready_from_the_start(
+        tmp_path, caplog):
+    caplog.set_level(logging.WARNING, logger="egzos.backends.base")
+    backend = SqliteBackend(tmp_path / "container.db")
+    backend.db.executescript("DROP INDEX deleted_blobs_due")
+    assert backend.deleted_ready() is False
+    SqliteBackend(tmp_path / "container.db").db.close()  # the next open makes it again
+    assert backend.deleted_ready() is True and backend.deleted_ready() is True
+    assert caplog.messages == [
+        "the place for deleted bytes is not ready: index deleted_blobs_due", READY]
+    caplog.clear()
+    ready = SqliteBackend(tmp_path / "other.db")
+    assert ready.deleted_ready() is True and ready.deleted_ready() is True
+    assert caplog.messages == []
 
 
 def _every_read(backend):
@@ -391,3 +427,14 @@ def test_an_index_left_invalid_by_a_build_that_failed_is_not_ready(where, make_b
         " WHERE indexrelid = %s::regclass", (f"{where.schema}.items_sha256",)).fetchone()
     assert (valid, text) == (False, _PLACE_DEFS["items_sha256"][0].format(s=where.schema))
     assert make_backend().deleted_ready() is False
+
+
+@on_postgres
+def test_postgres_says_once_when_a_missing_piece_appears(where, make_backend, caplog):
+    caplog.set_level(logging.WARNING, logger="egzos.backends.base")
+    backend = make_backend()
+    _owner(where, "REVOKE SELECT ON {s}.items FROM {s}")
+    assert backend.deleted_ready() is False
+    _owner(where, "GRANT SELECT ON {s}.items TO {s}")  # the step's grant, made while it runs
+    assert backend.deleted_ready() is True and backend.deleted_ready() is True
+    assert caplog.messages == ["the place for deleted bytes is not ready: grants", READY]
