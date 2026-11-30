@@ -128,13 +128,18 @@ def held(backend: Any, sha: str, *, but: str | None = None) -> bool:
     return _holds(backend, _naming(backend, sha), but, {})
 
 
-def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None) -> bool:
+def deletable(backend: Any, sha: str, *, removing: ContextItem | None = None,
+              naming: Mapping[str, ContextItem] | None = None,
+              uploads: dict[str, Any] | None = None) -> bool:
     """Whether bytes at `sha` may go: nothing holds the address and, with `removing`, the artifact
-    being removed is an agent's file naming it. Asked under the lock, with the place there. Any
-    failure, a lookup's or a document the walk cannot read, keeps the bytes: it is logged once, by
-    its kind alone, and answered False."""
+    being removed is an agent's file naming it. Asked under the lock, with the place there. A
+    caller that has read in the same block what names the address (`naming`) and the items'
+    uploads (`uploads`, by item id) passes them, and they are not read again. Any failure, a
+    lookup's or a document the walk cannot read, keeps the bytes: it is logged once, by its kind
+    alone, and answered False."""
     try:
-        naming, uploads = _naming(backend, sha), {}
+        naming = _naming(backend, sha) if naming is None else naming
+        uploads = {} if uploads is None else uploads
         if removing is not None and not (
                 removing.kind == "artifact" and removing.content.get("sha256") == sha
                 and agent_file(backend, removing, naming, uploads)):

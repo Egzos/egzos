@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import calendar
 import contextlib
+import dataclasses
 import logging
 import math
 import re
@@ -81,6 +82,16 @@ class Staged(NamedTuple):
     name: str | None
     sha256: str
     size: int
+
+
+class Read(NamedTuple):
+    """What a removal of several items read once in its block, under the lock (rest.md §4.8):
+    every upload record, every item naming each address its artifacts name, by address, kept
+    as the block writes it (an item it tombstones is held here tombstoned), and each such item's
+    upload or None, as `upload_of` answers it."""
+    uploads: list[UploadRecord]
+    naming: dict[str, dict[str, ContextItem]]
+    upload_of: dict[str, UploadRecord | None]
 
 
 class Admission(NamedTuple):
@@ -844,13 +855,16 @@ class Uploads:
                 self.blobs.discard(record["sha256"])
         return True
 
-    def _shared(self, sha: str, *, upload: str | None = None, item: str | None = None) -> bool:
+    def _shared(self, sha: str, *, upload: str | None = None, item: str | None = None,
+                read: Read | None = None) -> bool:
         """Whether anything but `upload` and `item` still needs the staged bytes at `sha`: an
         upload staged and not yet written, or an item whose bytes are staged there (`_staged_at`).
-        Staging is content-addressed, so all of them share one staged copy."""
+        Staging is content-addressed, so all of them share one staged copy. With `read`, what the
+        block has read already is not read again."""
+        records = self.backend.list_uploads() if read is None else read.uploads
         return any(r["id"] != upload and r["sha256"] == sha and r["staged"] and not r["discarded"]
-                   and r["item"] is None for r in self.backend.list_uploads()
-                   ) or (held := self._staged_at(sha)) is None or bool(held - {item})
+                   and r["item"] is None for r in records
+                   ) or (held := self._staged_at(sha, read)) is None or bool(held - {item})
 
     # -- the staged deletes that wait for a COMMIT (storage.md §3.6, §4) ---------------------------
     def release(self, sha: str) -> None:
@@ -891,16 +905,18 @@ class Uploads:
                 self.blobs._drop(name)
         return len(gone) + len(own)
 
-    def _staged_at(self, sha: str) -> set[str] | None:
+    def _staged_at(self, sha: str, read: Read | None = None) -> set[str] | None:
         """The live items whose bytes are staged at `sha`: an artifact written from an upload that
         was never promoted, and every copy of one (a copy names its source's address,
         `trust._do_copy`), until it, or an item it was copied through, is promoted: a move that
         lowers a promoted item's status never puts its bytes back in staging. `None` where what
         names the address could not be read: nothing is decided on a guess, and a caller keeps
-        the bytes."""
-        records = {r["item"]: r for r in self.backend.list_uploads() if r["item"] is not None}
+        the bytes. With `read`, what the block has read already is not read again."""
+        records = {r["item"]: r for r in (self.backend.list_uploads() if read is None
+                                          else read.uploads) if r["item"] is not None}
         try:  # every item naming the address, tombstoned ones and those in a removed place included
-            every = {i.id: i for i in self.backend.items_naming(sha) if i.kind == "artifact"}
+            every = {i.id: i for i in (self.backend.items_naming(sha) if read is None
+                                       else read.naming[sha].values()) if i.kind == "artifact"}
         except NotIndexed:  # a store with no index holds no removed place's items: every item
             every = {i.id: i for i in self.backend.query(
                 [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
@@ -937,13 +953,16 @@ class Uploads:
             self.place = self.backend.deleted_ready()
         return self.place
 
-    def tombstonable(self, token: Token, item: ContextItem | None) -> bool:
+    def tombstonable(self, token: Token, item: ContextItem | None,
+                     node: Node | None = None) -> bool:
         """Whether `token` may tombstone `item`: a person, never an agent, holding `organize`
-        where the item sits, and an item live and not quarantined. Anything else is §3's refusal."""
+        where the item sits, and an item live and not quarantined. Anything else is §3's refusal.
+        `node`, the item's place as read in the same block, is not read again."""
         if (item is None or item.status == "quarantined" or token.principal != "interactive"
                 or not token.has("organize")):
             return False
-        node = self.backend.get_node(item.scope)
+        if node is None or node.id != item.scope:
+            node = self.backend.get_node(item.scope)
         return node is not None and self.store.covers is not None and self.store.covers(token, node)
 
     def tombstone(self, token: Token, item_id: str, *,
@@ -967,30 +986,78 @@ class Uploads:
                 return None
             if unpromoted_only and self.promoted(item):
                 raise Promoted
-            sha = item.content.get("sha256") if item.kind == "artifact" else None
-            held = self._staged_at(sha) if isinstance(sha, str) else set()
-            staged = held is not None and item.id in held
-            # storage.md §4: an agent's kept file no person promoted, its address held by nothing
-            # else, sends its bytes to the place for deleted bytes, where the place is there.
-            aside = (not staged and isinstance(sha, str) and _DIGEST.fullmatch(sha) is not None
-                     and self._place() and deletable(self.backend, sha, removing=item))
-            if not (staged and not self._shared(sha, item=item.id)):
-                sha = None
-            self.backend.tombstone(item.id)
-            # Before the entry, inside the lock, so the entry claims only bytes there were; their
-            # delete waits for the COMMIT, and a failure from here on rolls the tombstone back.
-            released = sha is not None and self.blobs.discard(sha)
-            details: dict[str, Any] = {"kind": item.kind, "status": item.status}
-            if released:
-                details["staged_deleted"] = sha
-            entry = self.ledger.append("item.tombstone", actor=token.owner,
-                                       principal=token.principal, subject=item.id,
-                                       scope=item.scope, **details)
-            at = item.content.get("sha256")
-            if aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
-                              tombstone=entry):  # the promoted copy goes after the COMMIT
-                self.backend.after_commit(lambda: settle(self.backend, self.blobs, at))
+            self._tombstone(token, item)
         return item
+
+    def tombstone_all(self, token: Token, items: list[ContextItem], nodes: dict[str, Node],
+                      aside: set[str]) -> bool:
+        """Tombstone each of `items`, as read in the caller's block with their places `nodes`, as
+        `tombstone` tombstones one (`_tombstone`), in that block: every upload record and what
+        names each address is read once for all of them. Each address whose bytes go to the place
+        for deleted bytes with no record there before is added to `aside`. False, at the first item
+        `token` may not tombstone, and the caller's block rolls back what was written."""
+        with self.backend.atomic():
+            shas = {i.content["sha256"] for i in items
+                    if i.kind == "artifact" and isinstance(i.content.get("sha256"), str)}
+            read: Read | None = Read(self.backend.list_uploads(), {s: {} for s in shas}, {})
+            try:
+                for named in self.backend.items_naming_any(shas) if shas else []:
+                    if named.content.get("sha256") in read.naming:
+                        read.naming[named.content["sha256"]][named.id] = named
+            except Exception:  # noqa: BLE001 - not read at once: each item reads its own
+                read = None
+            if read is not None:
+                records = {r["item"]: r for r in read.uploads if r["item"] is not None}
+                read.upload_of.update({i: records.get(i) for held in read.naming.values()
+                                       for i in held})
+            for item in items:
+                if not self.tombstonable(token, item, nodes.get(item.scope)):
+                    return False
+                self._tombstone(token, item, read, aside)
+        return True
+
+    def _tombstone(self, token: Token, item: ContextItem, read: Read | None = None,
+                   fresh: set[str] | None = None) -> None:
+        """The one tombstone of `item`, as read under the lock in the caller's block, with its
+        entry, its staged bytes' release and an agent's kept file set aside (`tombstone`). With
+        `read`, what the block read is used and kept as it writes; `fresh` gains each address set
+        aside with no record there before."""
+        sha = item.content.get("sha256") if item.kind == "artifact" else None
+        held = self._staged_at(sha, read) if isinstance(sha, str) else set()
+        staged = held is not None and item.id in held
+        # storage.md §4: an agent's kept file no person promoted, its address held by nothing
+        # else, sends its bytes to the place for deleted bytes, where the place is there.
+        aside = (not staged and isinstance(sha, str) and _DIGEST.fullmatch(sha) is not None
+                 and self._place() and deletable(
+                     self.backend, sha, removing=item,
+                     naming=None if read is None else read.naming[sha],
+                     uploads=None if read is None else read.upload_of))
+        if not (staged and not self._shared(sha, item=item.id, read=read)):
+            sha = None
+        self.backend.tombstone(item.id)
+        if read is not None and item.content.get("sha256") in read.naming:
+            read.naming[item.content["sha256"]][item.id] = dataclasses.replace(
+                item, lifecycle={**item.lifecycle, "tombstoned": True})
+        # Before the entry, inside the lock, so the entry claims only bytes there were; their
+        # delete waits for the COMMIT, and a failure from here on rolls the tombstone back.
+        released = sha is not None and self.blobs.discard(sha)
+        details: dict[str, Any] = {"kind": item.kind, "status": item.status}
+        if released:
+            details["staged_deleted"] = sha
+        entry = self.ledger.append("item.tombstone", actor=token.owner,
+                                   principal=token.principal, subject=item.id,
+                                   scope=item.scope, **details)
+        at = item.content.get("sha256")
+        if aside and fresh is not None:
+            try:
+                record = self.backend.get_deleted(at)
+                if record is None or record["purged"]:
+                    fresh.add(at)
+            except Exception:  # noqa: BLE001 - not read: `move` reads it again, and raises
+                pass
+        if aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
+                          tombstone=entry):  # the promoted copy goes after the COMMIT
+            self.backend.after_commit(lambda: settle(self.backend, self.blobs, at))
 
     # -- what `GET /v1/pending` lists ------------------------------------------------------------
     def orphans(self, token: Token, *, admin: bool) -> list[UploadRecord]:
