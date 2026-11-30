@@ -1554,19 +1554,26 @@ AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
           (a) Who made a place, and whose an item is, is read from the
               entry that made it (rest.md §4.8), so what a person's own
               terminals and agents made or saved counts as that
-              person's. In a container that serves one person only,
-              what the container itself made counts as that person's.
+              person's. In a container that has only ever served one
+              person, what the container itself made counts as that
+              person's. What has no maker stops a removal as another
+              person's does.
           (b) A place that holds things goes only for the person who
               made it or for whom it was made (put to the Chief on
               2026-11-29; not yet answered).
           (c) A place that holds an item the person cannot read is not
-              removed.
+              removed. The notice counts every place and item that
+              would go.
           (d) The route's own checks come first on each request: where
               the rules now refuse the place, the second answers as the
               first would. Where what the first found changed before
               the second, nothing goes and the new counts are shown.
-          (e) The person's own upload in progress is discarded with the
-              place; another person's does not stop it and is left.
+              The yes is tied to the ids of what the first found and
+              to each item as it then stood.
+          (e) For a place that holds things: the person's own upload in
+              progress is discarded with it; another person's, an open
+              proposal and bytes inside their 30 days do not stop it
+              and are left. An empty place is empty as §AO has it.
           (f) A place another's access names, or under which it names
               one, goes only as §AO has it, with both lists in one
               confirm.
