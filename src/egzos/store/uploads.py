@@ -850,7 +850,7 @@ class Uploads:
         Staging is content-addressed, so all of them share one staged copy."""
         return any(r["id"] != upload and r["sha256"] == sha and r["staged"] and not r["discarded"]
                    and r["item"] is None for r in self.backend.list_uploads()
-                   ) or bool(self._staged_at(sha) - {item})
+                   ) or (held := self._staged_at(sha)) is None or bool(held - {item})
 
     # -- the staged deletes that wait for a COMMIT (storage.md §3.6, §4) ---------------------------
     def release(self, sha: str) -> None:
@@ -891,14 +891,22 @@ class Uploads:
                 self.blobs._drop(name)
         return len(gone) + len(own)
 
-    def _staged_at(self, sha: str) -> set[str]:
+    def _staged_at(self, sha: str) -> set[str] | None:
         """The live items whose bytes are staged at `sha`: an artifact written from an upload that
         was never promoted, and every copy of one (a copy names its source's address,
         `trust._do_copy`), until it, or an item it was copied through, is promoted: a move that
-        lowers a promoted item's status never puts its bytes back in staging."""
+        lowers a promoted item's status never puts its bytes back in staging. `None` where what
+        names the address could not be read: nothing is decided on a guess, and a caller keeps
+        the bytes."""
         records = {r["item"]: r for r in self.backend.list_uploads() if r["item"] is not None}
-        every = {i.id: i for i in self.backend.query(
-            [n.id for n in self.backend.list_nodes()], kinds=["artifact"], include_tombstoned=True)}
+        try:  # every item naming the address, tombstoned ones and those in a removed place included
+            every = {i.id: i for i in self.backend.items_naming(sha) if i.kind == "artifact"}
+        except NotIndexed:  # a store with no index holds no removed place's items: every item
+            every = {i.id: i for i in self.backend.query(
+                [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
+                include_tombstoned=True)}
+        except Exception:  # noqa: BLE001 - not read
+            return None
 
         def staged(item: ContextItem | None) -> bool:
             while item is not None and not self.promoted(item):
@@ -960,7 +968,8 @@ class Uploads:
             if unpromoted_only and self.promoted(item):
                 raise Promoted
             sha = item.content.get("sha256") if item.kind == "artifact" else None
-            staged = isinstance(sha, str) and item.id in self._staged_at(sha)
+            held = self._staged_at(sha) if isinstance(sha, str) else set()
+            staged = held is not None and item.id in held
             # storage.md §4: an agent's kept file no person promoted, its address held by nothing
             # else, sends its bytes to the place for deleted bytes, where the place is there.
             aside = (not staged and isinstance(sha, str) and _DIGEST.fullmatch(sha) is not None

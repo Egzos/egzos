@@ -179,6 +179,15 @@ def test_a_copy_whose_holders_cannot_be_read_stays_and_is_logged_once(make_backe
         "bytes were kept: what holds their address could not be read (OSError)"]
 
 
+def test_bytes_whose_holders_cannot_be_read_count_as_held(make_backend, blobs, monkeypatch):
+    """Where what names an address cannot be read, nothing is decided on a guess: the bytes count
+    as held, so no staged delete and no sweep takes them."""
+    uploads = _uploads(make_backend, blobs)
+    monkeypatch.setattr(uploads.backend, "items_naming",
+                        lambda _: (_ for _ in ()).throw(OSError("x")))
+    assert uploads._staged_at(SHA) is None and uploads._shared(SHA)
+
+
 @pytest.mark.parametrize("who", [*sorted(WHO), "an agent, no place"])
 def test_one_call_writes_the_upload_staged_and_spent_its_item_and_their_entries(
         make_backend, blobs, staged, monkeypatch, who):

@@ -40,6 +40,7 @@ from egzos.backends.base import (
     ChainConflict,
     deleted_row,
     first_copy,
+    live_node,
     naming,
     place_ready,
     refuse_nul,
@@ -479,17 +480,18 @@ class PostgresBackend:
     def get_node(self, node_id: str) -> Node | None:
         refuse_nul(node_id)
         doc = self._get("nodes", id=node_id)
-        return Node.from_dict(doc) if doc is not None else None
+        return live_node(doc) if doc is not None else None
 
     def list_nodes(self, parent: str | None = None, type: str | None = None) -> list[Node]:
         refuse_nul(parent, type)
-        return [Node.from_dict(d) for d in self._list("nodes", parent=parent, type=type)]
+        found = (live_node(d) for d in self._list("nodes", parent=parent, type=type))
+        return [n for n in found if n is not None]
 
     def find_root(self, type: str) -> Node | None:
         refuse_nul(type)
         rows = self._all("SELECT doc FROM nodes WHERE type = %s AND parent IS NULL "
-                         "ORDER BY write_order LIMIT 1", (type,))  # sqlite's first, by rowid
-        return Node.from_dict(json.loads(rows[0][0])) if rows else None
+                         "ORDER BY write_order", (type,))  # sqlite's first, by rowid
+        return next((n for r in rows if (n := live_node(json.loads(r[0]))) is not None), None)
 
     # -- items --------------------------------------------------------------------------
     def put(self, item: ContextItem) -> None:

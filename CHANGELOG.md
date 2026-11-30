@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A person removes an empty project or thread** (`rest.md` §4, §4.8, `DELETE /v1/scopes/{id}`;
+  `container.md` §2, `events.md` §1, `storage.md` §3; v0.7 §AO, §AP): an `interactive` person
+  holding `organize` and `fetch` removes a place that holds nothing, with `node.remove`. A removed
+  place is read by nothing, and no save, upload, move, copy or new place lands in one. A place that
+  holds things, and one another's access names, answer the `409` until their code lands, and
+  `scopes.remove` is not named yet.
 - **An approved agent sorts what it saves, in the contract** (`rest.md` §4, §4.1, §4.3, §4.5–§4.8,
   `identity.md` §4, `capabilities.md` §1, `container.md` §2, §7, `events.md` §1, `storage.md` §3,
   `context-item.md` §6, v0.7 §AO; #479): an approved agent given "Read, save and sort" makes

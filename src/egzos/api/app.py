@@ -70,6 +70,7 @@ from egzos.ledger import attributed
 from egzos.mcp.http import StreamableHttp
 from egzos.model import CONTAINER_TYPES, KINDS, ContextItem, Node, Token
 from egzos.places import children, place
+from egzos.places import remove as remove_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
 from egzos.serving import readable
@@ -916,8 +917,12 @@ def create_app(
         if not delta or token.principal != "interactive":
             # Nobody new would see it: the silent pass. Or a client principal, whose widening act
             # parks for a person to decide, and whose `confirm` is ignored (§4.2 item 6).
-            r = (c.trust.move if act == "move" else c.trust.copy)(
-                item, to, token=token, actor=token.owner)
+            try:
+                r = (c.trust.move if act == "move" else c.trust.copy)(
+                    item, to, token=token, actor=token.owner)
+            except TrustError:  # what the gate read changed under the lock, the place included
+                d.probe(token, item_id)
+                return refusal()
             if r.get("gate") == "pending":
                 return _json(200, {"result": "pending", "proposal": r["proposal"]["id"]})
             landed = c.store.get(item.id) if act == "move" else r["item"]
@@ -1062,6 +1067,24 @@ def create_app(
             d.probe(token, item_id)
             return refusal()
         return _json(200, {"result": "tombstoned"})
+
+    # -- removing a place (§4.8): an empty one, at once ----------------------------------------
+    @app.delete("/v1/scopes/{node_id}")
+    async def remove_place(request: Request, node_id: str):
+        token: Token = request.state.token
+        _only(request.query_params, set())
+        if (token.principal != "interactive" or not token.has("organize")
+                or not token.has("fetch")):
+            d.probe(token, node_id)  # one who may not act here never makes the door read a body
+            return refusal()
+        presented(await optional_body(request))  # its shape is checked; an empty place needs none
+        result = remove_node(c, token, node_id)
+        if result is None:
+            d.probe(token, node_id)
+            return refusal()
+        if result == "not_empty":
+            return _json(409, {"error": "not_empty"})
+        return _json(200, {"result": "removed"})
 
     @app.post("/v1/items/{item_id}/promote")
     async def promote(request: Request, item_id: str):
@@ -1507,8 +1530,12 @@ def create_app(
             if len(lines) == limit:
                 break
             subject = e["subject"]
+            # A removed place's own lines are read by the place it was in (§4.8): no read finds
+            # the node itself, and every place that was made was made under a parent.
+            gone = (e["event"] in ("node.create", "node.remove") and e["scope"] is not None
+                    and subject is not None and c.backend.get_node(subject) is None)
             if (e["details"].get("outcome") != "refused"
-                    and (sees(subject) or (own is not None and own(subject)))
+                    and (sees(subject) or gone or (own is not None and own(subject)))
                     and (e["scope"] is None or sees(e["scope"]))):
                 lines.append({k: e[k] for k in ("ts", "event", "subject", "scope")})
                 positions.append(e["seq"])

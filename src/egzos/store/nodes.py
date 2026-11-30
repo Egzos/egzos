@@ -161,6 +161,8 @@ class NodeService:
             raise StructureError(f"creating a {type} needs admin at the parent scope")
         node = Node(id=ulid(), type=type, name=name, parent=parent.id)
         with self.backend.atomic():  # the node and its entry, together (GHSA-2478-6jv5-83ff)
+            if self.backend.get_node(parent.id) is None:  # read again under the lock (rest.md §4.8)
+                raise StructureError("scope not found")
             self.backend.put_node(node)
             self.ledger.append(
                 "node.create",

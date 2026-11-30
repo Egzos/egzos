@@ -30,6 +30,7 @@ from egzos.backends.base import (
     ChainConflict,
     deleted_row,
     first_copy,
+    live_node,
     naming,
     place_ready,
     refuse_nul,
@@ -216,7 +217,7 @@ class SqliteBackend:
     def get_node(self, node_id: str) -> Node | None:
         refuse_nul(node_id)
         row = self.db.execute("SELECT doc FROM nodes WHERE id=?", (node_id,)).fetchone()
-        return Node.from_dict(json.loads(row[0])) if row else None
+        return live_node(json.loads(row[0])) if row else None
 
     def list_nodes(self, parent: str | None = None, type: str | None = None) -> list[Node]:
         refuse_nul(parent, type)
@@ -227,16 +228,16 @@ class SqliteBackend:
         if type is not None:
             sql += " AND type=?"
             args.append(type)
-        return [
-            Node.from_dict(json.loads(r[0])) for r in self.db.execute(sql + " ORDER BY rowid", args)
-        ]
+        rows = self.db.execute(sql + " ORDER BY rowid", args)
+        found = (live_node(json.loads(r[0])) for r in rows)
+        return [n for n in found if n is not None]
 
     def find_root(self, type: str) -> Node | None:
         refuse_nul(type)
-        row = self.db.execute(
-            "SELECT doc FROM nodes WHERE type=? AND parent IS NULL", (type,)
-        ).fetchone()
-        return Node.from_dict(json.loads(row[0])) if row else None
+        rows = self.db.execute(
+            "SELECT doc FROM nodes WHERE type=? AND parent IS NULL ORDER BY rowid", (type,)
+        )
+        return next((n for r in rows if (n := live_node(json.loads(r[0]))) is not None), None)
 
     # -- items --------------------------------------------------------------------------
     def put(self, item: ContextItem) -> None:

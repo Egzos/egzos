@@ -137,6 +137,13 @@ def deleted_row(record: Any) -> tuple[str, str, bool, bool, str]:
             json.dumps(record))
 
 
+def live_node(doc: dict[str, Any]) -> Node | None:
+    """The node a stored document holds, or None where it is marked removed (storage.md §3): a
+    removal is a `put_node` with `removed_at` set, and `get_node`, `list_nodes` and `find_root`
+    never return a removed node."""
+    return None if doc.get("removed_at") else Node.from_dict(doc)
+
+
 def first_copy(rows: list[tuple[int, str]], item_id: str) -> Any:
     """`copy_entry`'s answer from the first entry its index found for the item: that entry, where
     it is about the item and is its `item.copy`; anything else is None, read as no copy."""

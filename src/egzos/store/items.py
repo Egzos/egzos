@@ -158,6 +158,11 @@ class Store:
         # One block: the thread, the item and their entries land together, or none of them, so a
         # busy lock refuses before anything is written (storage.md §3.6; GHSA-2478-6jv5-83ff).
         with self.backend.atomic():
+            # The place, or the inbox a capture opens its thread in, read again under the lock:
+            # nothing lands in a place that is gone (rest.md §4.8, "Where a write lands").
+            landing = opened_thread.parent if opened_thread is not None else scope.id
+            if landing is None or self.backend.get_node(landing) is None:
+                raise StoreError("scope not found")
             if file is not None:  # the bytes first, so the entries keep their order
                 self.blobs.put(data)
                 self.ledger.append("blob.put", actor=actor, principal=principal, subject=sha,
