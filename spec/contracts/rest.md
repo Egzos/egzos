@@ -295,15 +295,15 @@ spec's job).
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, running) | none; `context.fetch` on a refusal |
 | `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, running) | `upload.discard` |
-| `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen; for an agent's grant, an item it saved and a destination as §4.8 says, never parking a proposal (**decided**, v0.7 §AO; not running until its code lands) | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose` |
+| `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen; for an agent's grant, an item it saved and a destination as §4.8 says, never parking a proposal (**decided**, v0.7 §AO; not running until its code lands) | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose`; for an agent's grant, `context.fetch` where it moves nothing (§4.8) |
 | `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen; never an agent's grant, which §3's refusal answers (**decided**, v0.7 §AO; not running until its code lands) | — (new: v0.7 §V) | as move, with `item.copy` |
 | `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzos trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale` |
 | `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzos trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
 | `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
 | `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor`; for an agent's grant, also `organize` and `fetch` on the parent (**decided**, v0.7 §AO; not running until its code lands), and §4.8's rules (not running until their code lands) | `egzos mk` | `node.create` |
-| `DELETE /v1/scopes/{id}` | remove an empty project or thread (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.remove` |
-| `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` on it | — (new: v0.7 §AO) | `node.keep` |
+| `DELETE /v1/scopes/{id}` | remove an empty project or thread: at once, or with the confirm where another's access names it (§4.8) | an `interactive` principal holding `organize` and `fetch` on it; where another's access names it, one who could end that access (§4.3, §4.8) | — (new: v0.7 §AO) | `node.remove`; where another's access names it: `context.fetch` (first leg), then `step_up` and `node.remove` |
+| `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.keep`; `context.fetch` where there is nothing to keep (§4.8) |
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
 | `GET /v1/limits` | what this door serves, and its upload limits (§4.6) | any valid token | `egzos_limits` | `context.fetch` (`read: limits`) |
@@ -434,8 +434,8 @@ the row does not name is `400` (§3).
 | `POST /v1/items/{id}/promote` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "promoted", "item": <item>}` |
 | `DELETE /v1/items/{id}` | `{"confirm"?}` | `{"result": "tombstoned"}`; a promoted item's: `{"result": "confirm", …, "tombstones"}` (§4.2) first |
 | `POST /v1/scopes` | `{"type", "name", "parent"?}` | `{"node": <node>}` |
-| `DELETE /v1/scopes/{id}` | — | `{"result": "removed"}`; `409` `{"error": "not_empty"}` to a caller that covers it (§4.8) |
-| `POST /v1/scopes/{id}/keep` | — | `{"node": <node>}` (§4.8) |
+| `DELETE /v1/scopes/{id}` | `{"confirm"?}` | `{"result": "removed"}`; where another's access names it: `{"result": "confirm", …, "revokes"}` (§4.2) first; `409` `{"error": "not_empty"}` to a caller that covers it (§4.8) |
+| `POST /v1/scopes/{id}/keep` | — | `{"node": <node>}`, the node as it now stands, kept or as it was (§4.8) |
 | `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
 | `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"` and `"agent_kept_max_bytes"` (§4.6), and `"agent_places_max"`, `"agent_place_name_max"` and `"agent_item_moves_max"` (§4.6; **decided**, v0.7 §AO; not running until its code lands) |
@@ -1663,7 +1663,7 @@ reads back to exactly the same values (**a1p**, **running**).
 | `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?` | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `item.add`, `blob.put`; `context.fetch` on a refusal |
 | `egzos_upload_discard` | `upload` | `{"ok": true}` | `DELETE /v1/uploads/{id}` | `upload.discard`; `context.fetch` on a refusal |
 | `egzos_make_place` | `name`, `kind`, `under?` | `{"ok": true, "place": <node>}` | `POST /v1/scopes`, for a thread or a project | `node.create`; `context.fetch` on a refusal |
-| `egzos_move` | `item`, `to` | `{"ok": true, "result": "moved", "item": {"id", "scope"}}` | `POST /v1/items/{id}/move`, never parking a proposal | `item.move` with `gate.pass.silent`; `context.fetch` on a refusal |
+| `egzos_move` | `item`, `to` | `{"ok": true, "result": "moved", "item": {"id", "scope"}}` | `POST /v1/items/{id}/move`, never parking a proposal | `item.move` with `gate.pass.silent`; `context.fetch` where it moves nothing, and on a refusal |
 
 `egzos_make_place` answers `{"ok": false, "reason": "name_taken", "place": <id>}`,
 `{"ok": false, "reason": "name_too_close"}` and `{"ok": false, "reason": "too_many_places"}` as its
@@ -1820,7 +1820,8 @@ project, and no place inside a place an agent made that is itself inside a place
 
 **How many.** An agent's grant holds at most `agent_places_max` places it made for one person that
 stand and carry its `made_by`. One more answers `429` with `{"error": "too_many_places"}` and §3's
-headers, as does a place the nesting rule refuses. The places it counts are those it made at `POST /v1/scopes` or
+headers, as does a place the nesting rule refuses: one answer for both, so that it tells nothing of
+who made the places above. The places it counts are those it made at `POST /v1/scopes` or
 with §4.7's `egzos_make_place`. **decided**, and **not running** until its code lands.
 
 **An agent's place name.** A place an agent's grant makes is named with 1 to
@@ -1878,9 +1879,11 @@ times, the item is unverified, and its `provenance.approved_by` and `provenance.
 null; and only into an inbox, a thread or a project, never into a thread inside the inbox. The
 door decides this again, with the grant and the audience read again, under the write lock in
 which the move lands. Any other move by an agent's grant is §3's refusal, with its probe. A move by
-an agent's grant that would widen the audience is §3's refusal and parks no proposal. A move to
-the place the item is in answers `moved`, moves nothing, and appends no `item.move` and no gate
-entry. **decided**, and **not running** until its code lands.
+an agent's grant that would widen the audience is §3's refusal and parks no proposal. Its move to
+the place the item is in answers `moved`, moves nothing, counts no move against
+`agent_item_moves_max`, leaves `lifecycle.sort` as it is, and appends `context.fetch`, as a read of
+the item does; it is not a move, so it appends no `item.move` and no gate entry. **decided**, and
+**not running** until its code lands.
 
 **Where a write lands.** Every write that lands an item or a place in a place (a move, a copy, a
 confirmed move, an approved proposal, a save, an upload's finish, a place made) finds that place
@@ -1897,10 +1900,25 @@ runs under the same write lock as the writes that land in a place, marks the nod
 registration or a token that names one covers nothing there. The inbox, the personal root and
 `global` are never removed. **decided**, and **not running** until its code lands.
 
+**Removing a place another's access names.** A place that no grant, registration or token
+serving anyone but the caller names is removed at once, as above. A place that one names is
+removed only by one who could end that access under §4.3: an admin over `["*"]`, as a gated
+revoke is (§4.3, "Ending someone else's access takes the confirm"); and only with §4.2's confirm.
+For anyone else it is §3's refusal. The first leg answers `newly: []` and, in `"revokes"` (and its
+`context.fetch`'s `details.revokes`), the node and each grant, registration or token whose access
+there ends; its challenge is bound to the node's id and to what `"revokes"` names, so a second leg
+that finds another set concludes `mismatch` (§4.2 item 3). The second leg is held to §4.3's rules
+for a gated revoke, the fresh sign-in included, and then appends `step_up` and `node.remove`; the
+emptiness is checked again under the write lock in which the node is removed. **a1p**, and **not
+running** until its code lands.
+
 **Keeping a place.** A person keeps a place an agent made with `POST /v1/scopes/{id}/keep`:
 `made_by` becomes null and the place stops counting toward that agent's bound; `named_by` stays
 until a person renames the place (§4.5), and a person's rename makes both null. It appends
-`node.keep`. **decided**, and **not running** until its code lands.
+`node.keep`. It needs `organize` and `fetch` on the place, as removing it does, since it answers
+the node. Kept on a place no agent made, or one already kept, it answers the node as it is,
+changes nothing, appends no `node.keep`, and appends `context.fetch`, as a read of the node does.
+**a1p**, and **not running** until its code lands.
 
 **Seeing what it sorted.** The places carrying an agent's `made_by` (`GET /v1/scopes`) and the
 items carrying its `lifecycle.sort` (`GET /v1/find`, §4.3's reads) are what that agent sorted, its
