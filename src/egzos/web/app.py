@@ -62,6 +62,7 @@ from egzos.authz.presence import (
 from egzos.authz.values import same as _same
 from egzos.backends.base import malformed
 from egzos.container import OWNER, Container, passing
+from egzos.serving import exact_inline
 from egzos.store.find import QueryError, find, shown
 from egzos.trust import TrustError
 from egzos.web.strings import S, around, number_free, t
@@ -620,7 +621,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
     def item_context(request: Request, item, node, *, full: bool, arm: str | None,
                      message: tuple[str, str] | None) -> dict[str, Any]:
         content = item.content or {}
-        body = content.get("body") or content.get("inline") or ""
+        body = content.get("body") or exact_inline(content) or ""  # never a lossy copy (#407)
         cut = (not full) and len(body) > BODY_CUT
         path = boat.c.nodes.path(node)
         derived = (item.provenance or {}).get("derived_from")

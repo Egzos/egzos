@@ -33,6 +33,14 @@ class StoreError(Exception):
 BODY_KINDS: tuple[str, ...] = tuple(k for k in KINDS if k != "artifact")
 
 
+def exact(content: dict[str, Any], data: bytes) -> None:
+    """context-item.md §3 (#407): `inline` only for valid UTF-8, so it is the blob itself."""
+    try:
+        content["inline"] = data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+
 class Store:
     def __init__(
         self,
@@ -111,7 +119,7 @@ class Store:
             mime = mimetypes.guess_type(str(file))[0] or "application/octet-stream"
             content.update(sha256=sha, mime=mime, size=len(data), filename=Path(file).name)
             if len(data) <= self.inline_blob_limit and mime.startswith("text/"):
-                content["inline"] = data.decode("utf-8", errors="replace")
+                exact(content, data)
             title_body = content.get("inline")
         elif upload is not None:
             # rest.md §4.4 item 3: the bytes are staged already, and promoted now where the write
@@ -123,8 +131,7 @@ class Store:
                 self.ledger.append("blob.put", actor=actor, principal=principal, subject=sha,
                                    scope=scope.id, size=upload["size"], mime=upload["mime"])
                 if upload["size"] <= self.inline_blob_limit and upload["mime"].startswith("text/"):
-                    data = self.blobs.get(sha) or b""
-                    content["inline"] = data.decode("utf-8", errors="replace")
+                    exact(content, self.blobs.get(sha) or b"")
             elif promote and not self.blobs.exists(sha):
                 # storage.md §3.6: promoted nowhere and stored nowhere, so nothing was staged.
                 raise StoreError("nothing staged")

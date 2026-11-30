@@ -166,6 +166,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`egzos_remember` refuses an empty text as the door does** (`rest.md` §4.7; #428): an empty text
   and one over the door's limit get `invalid_request`, saving and recording nothing, as
   `POST /v1/items` does.
+- **A small text file whose bytes are not valid UTF-8 reads back whole** (`context-item.md` §3,
+  `rest.md` §6 item 1; #407): such a file (Windows-1252 or UTF-16 text, a cut multi-byte
+  sequence) is written with no `inline`. `GET /v1/items/{id}`, `GET /v1/fetch` and `egzos_get`
+  serve it with a grant that redeems to the bytes written, and no answer carries a lossy
+  `inline`. An item written before keeps its record; every read leaves its lossy `inline` off,
+  so no migration is needed, and a copy of it stores none.
 
 ## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
 

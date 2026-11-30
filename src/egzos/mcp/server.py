@@ -35,7 +35,7 @@ from egzos.container import Container
 from egzos.mcp.wire import inert_logs, stdio_wire
 from egzos.model import Node, Token
 from egzos.places import children, granted
-from egzos.serving import in_force, limits, readable
+from egzos.serving import exact_inline, in_force, limits, readable
 from egzos.store.blobs import grant_url
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef
@@ -115,7 +115,8 @@ INBOX = (
 GET = (
     "Read one item by its id, as `GET /v1/items/{id}` serves it: one block, the item's text "
     "between fences, and for a file its `name`, `mime`, `size` and `sha256` beside them. A text "
-    "file up to `inline_max_bytes` (egzos_limits) rides in `content`, with no `download`. For "
+    "file up to `inline_max_bytes` (egzos_limits) whose bytes are UTF-8 rides in `content`, with "
+    "no `download`. For "
     "another file you may read, the answer carries `download`: its `url` is fetched once by your "
     "own code, with no bearer, before `expires_at`. A file whose bytes are still staged (an "
     "agent's, until its person promotes it) carries no `download`. An item you may not read "
@@ -435,7 +436,7 @@ def build(
                fence: str) -> dict[str, Any]:
         """rest.md §4.7's `<block>`: the item's text inside the fence, every other string a key
         beside it, and for an artifact its file, read as stored."""
-        body = item["content"].get("body") or item["content"].get("inline") or ""
+        body = item["content"].get("body") or exact_inline(item["content"]) or ""  # #407
         block = {
             "id": item["id"],
             "kind": item["kind"],
@@ -646,7 +647,8 @@ def build(
         answer: dict[str, Any] = {"banner": GET_BANNER, "fence": fence, "items": [
             _block(found.to_dict(), nodes.path(node), found.status, None, fence)]}
         public = origin()
-        if found.kind == "artifact" and "inline" not in found.content and public is not None:
+        bytes_by_grant = exact_inline(found.content) is None  # a lossy `inline` rides none (#407)
+        if found.kind == "artifact" and bytes_by_grant and public is not None:
             grant = container.trust.authorize_pull(token, found)
             if grant is not None:  # beside the block, never inside it (rest.md §4.1's `grant`)
                 answer["download"] = {"url": public.rstrip("/") + grant_url(grant),
