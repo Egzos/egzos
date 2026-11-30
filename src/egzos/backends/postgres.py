@@ -411,9 +411,24 @@ class PostgresBackend:
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
+        # The home's binding (storage.md §3.7), once its checks pass: the first entry's hash, the
+        # newest entry this process knows was committed, `(seq, hash)`, and the stops' words.
+        self._first: str | None = None
+        self._seen: tuple[int, str] | None = None
+        self._words: dict[str, str] = {}
 
     def __repr__(self) -> str:
         return f"<PostgresBackend schema={self._schema!r}>"  # never the connection string
+
+    def bind(self, first: str, last: dict[str, Any], words: dict[str, str]) -> None:
+        """Set by the home's binding once its checks pass: every later connection is checked
+        against `first` and the newest entry known committed, from `last` on."""
+        self._first, self._seen, self._words = first, (last["seq"], last["hash"]), words
+
+    def _advance(self, seq: int, hash: str) -> None:
+        """Only on certainty (a COMMIT that went through, or a read outside any block), forward."""
+        if self._seen is not None and seq > self._seen[0]:
+            self._seen = (seq, hash)
 
     def _connect(self) -> psycopg.Connection[Any]:
         """A connection in the state every statement here expects: autocommit, the schema first on
@@ -771,11 +786,18 @@ class PostgresBackend:
             ).fetchone()
             if row is None:
                 raise ChainConflict("an entry already follows that prev_hash, or is this one")
+            seq = row[0]
+            self.after_commit(lambda: self._advance(seq, entry["hash"]))  # past its COMMIT alone
         return {**entry, "seq": row[0]}
 
     def audit_last(self) -> dict[str, Any] | None:
         rows = self._all("SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT 1")
-        return {**json.loads(rows[0][1]), "seq": rows[0][0]} if rows else None
+        if not rows:
+            return None
+        last = {**json.loads(rows[0][1]), "seq": rows[0][0]}
+        if not self._depth:  # outside any block every row read is committed
+            self._advance(last["seq"], last["hash"])
+        return last
 
     def audit_iter(self) -> Iterator[dict[str, Any]]:
         # A page at a time, so a walk of a long chain holds one page; an entry appended during

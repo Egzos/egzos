@@ -262,6 +262,7 @@ class HomeBinding:
         if _hash_at(backend, bound["seen"]["seq"]) != bound["seen"]["hash"]:
             return "restored"
         self._write(bound["first"], last)
+        self._bind(backend, last)
         return None
 
     def making(self, backend: Any) -> bool:
@@ -279,6 +280,12 @@ class HomeBinding:
         first, last = _hash_at(backend, 1), backend.audit_last()
         if first is not None and last is not None:
             self._write(first, last)
+            self._bind(backend, last)
+
+    def _bind(self, backend: Any, last: dict[str, Any]) -> None:
+        """The backend checks every later connection as the open checks, in these words."""
+        backend.bind(self.first, last, {c: str(HomeBindingError(c)) for c in ("mismatch",
+                                                                             "restored")})
 
     def record(self, backend: Any) -> None:
         """At a clean close, the newest entry this home has seen. A database that can no longer be
