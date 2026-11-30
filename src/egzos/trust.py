@@ -36,7 +36,7 @@ from egzos._types import (
     UploadAddress,
     UploadRecord,
 )
-from egzos.backends.base import Backend
+from egzos.backends.base import Backend, mutated
 from egzos.ledger import Ledger
 from egzos.model import RING_RANK, ROLE_BUNDLES, ContextItem, Node, Token, canonical, now_iso
 from egzos.store.blobs import ADDRESS_QUERY, _is_digest
@@ -465,6 +465,7 @@ class TrustEngine:
             self._may_quarantine(item, token)
             affected = [item.id]
             item.trust = {"status": "quarantined", "reason": reason, "at": now_iso()}
+            item.lifecycle = mutated(item.lifecycle, now_iso())  # context-item.md §6
             self.backend.put(item)
             # propagates immediately to descendants via derived_from (v0.3 §5)
             for other in self._all_items():
@@ -475,6 +476,7 @@ class TrustEngine:
                         "reason": f"derived from {item.id}",
                         "at": now_iso(),
                     }
+                    other.lifecycle = mutated(other.lifecycle, now_iso())
                     self.backend.put(other)
                     affected.append(other.id)
             self.ledger.append(
@@ -809,7 +811,7 @@ class TrustEngine:
         frm = item.scope
         item.scope = to.id
         item.visibility["ring"] = to.type
-        item.lifecycle["updated_at"] = now_iso()
+        item.lifecycle = mutated(item.lifecycle, now_iso())  # context-item.md §6
         self.backend.put(item)
         self.ledger.append(
             "item.move", actor=actor, principal=principal, subject=item.id, scope=to.id, from_=frm

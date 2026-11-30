@@ -45,9 +45,10 @@ from egzos.backends.base import (
     naming,
     place_ready,
     refuse_nul,
+    tombstoned,
     utc,
 )
-from egzos.model import ContextItem, Node, Token
+from egzos.model import ContextItem, Node, Token, now_iso
 from egzos.store.deleted import kept_by_agent_id
 
 log = logging.getLogger(__name__)
@@ -700,8 +701,7 @@ class PostgresBackend:
         item = self.get(item_id)
         if not item:
             return False
-        item.lifecycle["tombstoned"] = True
-        self.put(item)
+        self.put(tombstoned(item, now_iso()))
         return True
 
     def items_naming(self, sha256: str) -> list[ContextItem]:

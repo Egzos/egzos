@@ -574,10 +574,11 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      version (§4.5); a promote, `trust.status` and the version; a move, `scope`; a quarantine,
      `trust.status`; a tombstone ends the item, and a second leg on a tombstoned item is §3's
      refusal; a copy leaves its source as it was; a title pass, where one runs, moves the version
-     with the title it writes. The running code moves the version on a promote alone today, which
-     is why a rename is served only where it moves the version too and every confirm on an item
-     is bound to the three (§4.6). A place's rename is bound to the node's name as the first leg
-     read it and to the body's new `name` (§4.5) (**a1p**). A place's removal is bound to the
+     with the title it writes. The running code moves the version on a promote, a move, a
+     quarantine and a tombstone (**a1p**, #305, running). A rename is served only where it moves
+     the version too and every confirm on an item is bound to the three (§4.6). A place's rename
+     is bound to the node's name as the first leg read it and to the body's new `name` (§4.5)
+     (**a1p**). A place's removal is bound to the
      node's id, to the ids of every place and item the first leg found, each item's
      `lifecycle.version`, `scope` and `trust.status` as it read them, and the ids of every held or
      orphaned upload of the caller's that names them, and to the set of grants, registrations and

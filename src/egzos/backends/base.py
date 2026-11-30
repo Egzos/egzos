@@ -13,6 +13,7 @@ a third seam already: the blob store sits inside the store module (v0.5 §D, R5)
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
@@ -142,6 +143,19 @@ def live_node(doc: dict[str, Any]) -> Node | None:
     removal is a `put_node` with `removed_at` set, and `get_node`, `list_nodes` and `find_root`
     never return a removed node."""
     return None if doc.get("removed_at") else Node.from_dict(doc)
+
+
+def mutated(lifecycle: dict[str, Any], now: str) -> dict[str, Any]:
+    """`lifecycle` after one mutation of its item (context-item.md §6): `version` up by one and
+    `updated_at` at `now`. A move, a quarantine and a tombstone each take it once, in the write
+    that changes the item."""
+    return {**lifecycle, "updated_at": now, "version": int(lifecycle.get("version", 1)) + 1}
+
+
+def tombstoned(item: ContextItem, now: str) -> ContextItem:
+    """`item` as its tombstone writes it: `tombstoned` set, one mutation (`mutated`). Every store
+    writes a tombstone through this, one item or many, so the change cannot differ between them."""
+    return dataclasses.replace(item, lifecycle={**mutated(item.lifecycle, now), "tombstoned": True})
 
 
 #: The entries that make what they are about (rest.md §4.8): `copy_entry(..., made=True)` answers
