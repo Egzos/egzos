@@ -17,14 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   private reader of promoted bytes, holding a few pieces whatever the file's size, which the
   removal's check now reads through, and a private writer of a transfer's own copy under its own
   name, of at most its declared size, which an object store sends a part at a time and which is
-  whole at its name only once closed; a copy not kept is closed, then deleted. Nothing calls the
-  writer yet; no answer or entry changes.
+  whole at its name only once closed; a copy not kept is closed, then deleted. No answer or
+  entry changes.
 - **A transfer's body can be hashed and written a piece at a time** (`rest.md` §4.4 item 2a;
   #283): `Uploads.receiving` takes a body in pieces under the transfer's own name, refusing the
   piece that would pass the declared size with nothing of it written, and keeps the copy only
   where length and sha256 match; the locked step answers from it exactly as from the same bytes
-  whole, and every other end deletes what was written. Nothing calls it yet; no answer or entry
-  changes.
+  whole, and every other end deletes what was written. No answer or entry changes.
 
 ### Changed
 
@@ -41,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A receiving mark carries a lease** (`rest.md` §4.4 item 2; #405): a transfer's receiving
   mark carries a lease that the door reading its body renews; the mark lapses at its cut-off or a
   minute after its door last renewed it.
+- **The door takes an upload's body a piece at a time** (`rest.md` §4.4 item 2; `storage.md`
+  §3.6, §4; #283): on both routes, an upload's body is read, hashed and written a piece at a time
+  under its transfer's own name, so the door holds a few pieces of a body at once, whatever its
+  size; a body of the wrong length or hash is deleted at its end. A request that is answered, on a
+  store that works, gets the answer and the entry it got before.
 
 ### Fixed
 

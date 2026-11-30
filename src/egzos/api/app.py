@@ -73,17 +73,17 @@ from egzos.places import children, place
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
 from egzos.serving import readable
-from egzos.store.blobs import ADDRESS_QUERY, grant_url
+from egzos.store.blobs import ADDRESS_QUERY, PIECE, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
 from egzos.store.uploads import (
     LEASE_SECONDS,
     Admission,
+    Receiving,
     Staged,
     TooManyBytes,
     TooManyUploads,
-    Uploads,
     issue,
     valid_open,
 )
@@ -179,26 +179,36 @@ async def _bounded(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-async def _exactly(request: Request, size: int, until: float, clock: Callable[[], float],
-                   stop: Callable[[], bool] = lambda: False) -> bytearray | None:
-    """An upload's bytes (rest.md §4.4 item 2): exactly `size` of them, or None. The door reads at
-    most `size` bytes, and none at all when the declared length already says otherwise. It is
-    still read whole into memory, once, into one buffer that grows as its bytes arrive. A client
+async def _taken(request: Request, pieces: _Pieces, size: int, until: float,
+                 clock: Callable[[], float], stop: Callable[[], bool] = lambda: False
+                 ) -> Staged | None:
+    """An upload's bytes (rest.md §4.4 item 2), taken a piece at a time: what `Receiving.done`
+    answers once exactly `size` of them have arrived, or None. The door reads at most `size`
+    bytes, and none at all when the declared length already says otherwise. What arrives gathers
+    into a piece of `PIECE` bytes; a full piece, or the last, goes to a stage worker and is
+    awaited before the next receive, so one piece fills while none or one is written. A client
     gone away is None; one still sending at `until`, or once `stop` holds (`_received`), is
     `Stalled`."""
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdigit() or int(declared) != size):
         return None
-    body, more = bytearray(), True
+    piece, count, more = bytearray(), 0, True
     while more:
         message = await _received(request.receive, until, clock, stop)
         if message["type"] != "http.request":
             return None  # http.disconnect
         chunk, more = message.get("body", b""), message.get("more_body", False)
-        if len(body) + len(chunk) > size:
+        count += len(chunk)
+        if count > size:
             return None
-        body += chunk
-    return body if len(body) == size else None
+        piece += chunk
+        while len(piece) >= PIECE or (piece and not more):
+            with memoryview(piece) as view:
+                part = bytes(view[:PIECE])
+            del piece[:PIECE]
+            if not await pieces.run(pieces.receiving.take, part):
+                return None
+    return await pieces.run(pieces.receiving.done) if count == size else None
 
 
 async def _received(receive: Callable[[], Awaitable[Any]], until: float,
@@ -217,28 +227,47 @@ async def _received(receive: Callable[[], Awaitable[Any]], until: float,
         pending.cancel()
 
 
-async def _staged(uploads: Uploads, data: bytearray, taken: Admission,
-                  workers: ThreadPoolExecutor) -> Staged:
-    """`Uploads.stage` on one of the door's own `workers`, outside the write lock (rest.md §4.4
-    item 2a), so bodies waiting for one are only those admitted, and wait behind nothing else. A
-    request cancelled meanwhile leaves the worker writing: its copy is deleted, and its read
-    freed, once the worker is done; a body no worker takes frees its read at once."""
-    try:
-        work = asyncio.get_running_loop().run_in_executor(
-            workers, uploads.stage, data, taken.record, taken.name)
-    except BaseException:
-        uploads.unmark(taken.record["id"], taken.name)
-        raise
-    try:
-        return await asyncio.shield(work)
-    except BaseException:
-        def done(work: asyncio.Future[Staged]) -> None:
-            if not (work.cancelled() or work.exception()):
-                uploads.abandon(work.result())
-            uploads.unmark(taken.record["id"], taken.name)
+class _Pieces:
+    """One transfer's `Receiving`, driven from the loop: each call runs on a stage worker, of the
+    door's workers as they are at that call, since they change between runs of the door."""
 
-        work.add_done_callback(done)
-        raise
+    def __init__(self, receiving: Receiving, workers: Callable[[], ThreadPoolExecutor]):
+        self.receiving, self.workers = receiving, workers
+        self.last: asyncio.Future[Any] | None = None
+
+    async def run(self, call: Callable[..., Any], *args: Any) -> Any:
+        """`call` on a stage worker. A request cancelled meanwhile leaves the worker running."""
+        self.last = asyncio.get_running_loop().run_in_executor(self.workers(), call, *args)
+        return await asyncio.shield(self.last)
+
+    def end(self) -> asyncio.Future[None]:
+        """`drop` on a stage worker once the call in flight has ended, so a copy is never deleted
+        under a worker writing it; done once it has run. Where no call was handed to a worker,
+        nothing was written, and it is done at once."""
+        loop = asyncio.get_running_loop()
+        ended = loop.create_future()
+        if self.last is None:
+            ended.set_result(None)
+            return ended
+
+        def dropped(work: asyncio.Future[Any]) -> None:
+            if not work.cancelled():
+                work.exception()  # `drop` logs its own failure; the sweep deletes what it left
+            if not ended.done():
+                ended.set_result(None)
+
+        def drop(work: asyncio.Future[Any]) -> None:
+            if not work.cancelled():
+                work.exception()  # the request answered it, or was cancelled before it ended
+            try:  # never on the loop; workers take no more only as the program ends, and then
+                then = loop.run_in_executor(self.workers(), self.receiving.drop)
+            except RuntimeError:  # a later open's sweep deletes the copy
+                ended.set_result(None)
+                return
+            then.add_done_callback(dropped)
+
+        self.last.add_done_callback(drop)
+        return ended
 
 
 async def _object(request: Request, allowed: set[str], required: set[str], *,
@@ -340,6 +369,7 @@ def create_app(
     c = container
     own = origin  # the middleware's `origin` is the request's header
     workers = ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
+    endings: set[asyncio.Future[None]] = set()  # copies of ended transfers still being deleted
     c.uploads.lease_seconds = LEASE_SECONDS  # this door's marks carry leases its closer renews
 
     @contextlib.asynccontextmanager
@@ -366,11 +396,12 @@ def create_app(
                 yield
         finally:
             task.cancel()
-            # A body still staging on this run's workers finishes, and its read is freed, before
-            # the door ends; one handed to the next run's workers, put in place first so a request
-            # reaching them meanwhile finds workers that take it, is finished when they shut down.
+            # A piece still written on this run's workers is finished before the door ends; the
+            # next piece goes to the next run's workers, put in place first so a request reaching
+            # them meanwhile finds workers that take it, and is finished when they shut down.
             ended, workers = workers, ThreadPoolExecutor(STAGE_WORKERS, thread_name_prefix="stage")
             await asyncio.to_thread(ended.shutdown)
+            await asyncio.gather(*endings)  # and a copy cut short there is deleted, its read freed
 
     def public() -> str:
         """The container's public origin (identity.md §2), read on every request so that a
@@ -741,11 +772,30 @@ def create_app(
         """An admitted transfer's bytes, read up to its cut-off, staged, then recorded; `lost`
         traces §3's refusal where its upload is no longer one it may stage."""
         upload_id = taken.record["id"]
+        pieces = _Pieces(c.uploads.receiving(taken.record, taken.name), lambda: workers)
+
+        def freed(ended: asyncio.Future[None]) -> None:
+            """The read freed once the copy is deleted, never before; the door's end waits."""
+            endings.add(ended)
+            ended.add_done_callback(lambda _: (endings.discard(ended),
+                                               c.uploads.unmark(upload_id, taken.name)))
+
+        async def dropped() -> None:
+            """The copy deleted before the step that follows; a request cancelled meanwhile has
+            its read freed once it is."""
+            ended = pieces.end()
+            try:
+                await asyncio.shield(ended)
+            except BaseException:
+                freed(ended)
+                raise
+
         try:
-            data = await _exactly(
-                request, taken.record["size"], taken.until, c.uploads.clock,
+            staged = await _taken(
+                request, pieces, taken.record["size"], taken.until, c.uploads.clock,
                 lambda: taken.name in c.uploads.dropped or not c.uploads.leased(taken.name))
         except Stalled:
+            await dropped()
             try:
                 cut = c.uploads.cut(token, upload_id, taken.name, address=address)
             except BaseException:
@@ -755,10 +805,15 @@ def create_app(
                 return invalid()
             lost()  # its hour passed (on item 2's route) or it was discarded meanwhile
             return refusal()
-        except BaseException:
+        except Exception:
+            await dropped()
             c.uploads.unmark(upload_id, taken.name)
             raise
-        staged = None if data is None else await _staged(c.uploads, data, taken, workers)
+        except BaseException:
+            freed(pieces.end())
+            raise
+        if staged is None:
+            await dropped()  # a body of the wrong length: what was written of it goes first
         outcome = c.uploads.commit_bytes(token, upload_id, staged, taken.name, address)
         if outcome is None:
             lost()
