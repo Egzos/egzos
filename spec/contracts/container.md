@@ -333,9 +333,9 @@ them, and each is a constant in `model.py`. F1 needs **two** configurable values
 each, and R11 **two** more, so the freeze introduced **one object** rather than six ad-hoc settings,
 defined here. The sixth, `blobs.staging_retention_days`, **runs** with the upload (`rest.md` §4.4):
 `GET /v1/pending` reads it. Another, `step_up.window_seconds`, **runs** too (**a1p**, #117,
-running): `egzos config set` sets it to a whole number of seconds from `0` to `300`, its default,
-one length for every ring pair's window (each window still covers only its pair and shape), so the
-key shortens the window or puts the default back and never lengthens it: a deployment can
+running): `egzoscore config set` sets it to a whole number of seconds from `0` to `300`, its
+default, one length for every ring pair's window (each window still covers only its pair and shape),
+so the key shortens the window or puts the default back and never lengthens it: a deployment can
 make the gate stricter than the default, never weaker (the upper bound is this reading's, not the
 freeze's). **a1p** (#117, running): setting it is an admin's act by the owner's token, recorded
 by `config.set` as every key here is, and is not itself confirmed, so putting the default back
@@ -346,9 +346,9 @@ and the press opens nothing the person was not shown. Contract
 v1.1 adds the provider's five, the container's public origin and the confirm's one
 (`identity.md` §2) and the upload's `blobs.upload_max_bytes` and `blobs.agent_kept_max_bytes`
 (`rest.md` §4.4), and those **run**:
-`egzos config set` and `egzos link` set them, `config.set` records each change, and the identity,
-door, confirm and upload code reads them on every request. That is **fifteen keys**; the table
-below has fifteen rows. (The counts are
+`egzoscore config set` and `egzoscore link` set them, `config.set` records each change, and the
+identity, door, confirm and upload code reads them on every request. That is **fifteen keys**; the
+table below has fifteen rows. (The counts are
 spelled out because a sentence here once outlived its table.) Only a key some code reads is
 settable: a key set but never read would tell the owner something false.
 

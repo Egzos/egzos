@@ -104,6 +104,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in its body alone (§4.2, §4.3, #374). `container.md` §4 and §7 replace two `TODO(a1p)`
   paragraphs: a refusal without `fetch` carries `withheld: 0`, and a node is created only under a
   parent the token covers (#486).
+- **More of what already runs is in the contracts** (no behaviour changes): a move's trust status
+  and `details.reset` (#121), the grant routes' act names, `revokes` keys and `sub` rule (#299),
+  staged deletes after the COMMIT (#351), and `egzoscore` where a verb is this program's alone
+  (#395).
 
 ### Fixed
 

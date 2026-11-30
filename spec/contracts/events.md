@@ -44,17 +44,17 @@ drift a reader resolves by guessing.
 | `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
 | `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch | running |
 | `item.move` | an item's scope changes | running |
-| `gate.pass.silent` | a move with **zero** audience delta, carrying `audience_delta: none` | running |
+| `gate.pass.silent` | a move with **zero** audience delta, carrying `audience_delta: none`; a move's entry carries `details.reset`, the ids of moved items it reset from `verified` to `unverified`, empty where none (`rest.md` §4.1 item 7; **a1p**, #121) | running |
 | `gate.propose` | a move with a nonzero audience delta is parked as a proposal | running |
 | `approval.promote` | an item is promoted to verified (human-only) | running |
-| `approval.execute` | a parked proposal is approved and executed (human-only) | running |
+| `approval.execute` | a parked proposal is approved and executed (human-only), carrying `details.reset`, the ids of moved items it reset from `verified` to `unverified`, empty where none (`rest.md` §4.1 item 7; **a1p**, #121) | running |
 | `approval.deny` | a proposal is denied — a human "no" | running |
 | `approval.stale` | a proposal is refused because its manifest changed since it was filed (TOCTOU; freeze item 39) | running |
 | `trust.quarantine` | an item is quarantined; carries every `affected` id | running |
 | `step_up` | a presence check concludes, whatever its `outcome` (the MVP tap, ahead of Phase 2.2) | running |
 | `token.mint` | a token is minted | running |
 | `token.revoke` | a token is revoked | running |
-| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes it deleted that nothing else held (`rest.md` §4) | running |
+| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351) | running |
 | `blob.grant` | Trust mints a `BlobGrant` (**F5**; `rest.md` §6) | running |
 | `authz.login` | a login attempt at `/login` is evaluated (AS §12 row (a)) | decided, not running |
 | `authz.redeem` | a device-code redemption at `/device` is evaluated (row (b)) | decided, not running |
@@ -74,7 +74,7 @@ drift a reader resolves by guessing.
 | `item.copy` | a copy is made: `subject` the new item, `details.from` the source (`rest.md` §4.1, v0.7 §V) | running |
 | `identity.credential` | a confirm credential is added or removed, or the attempt is refused: `op: add · remove`, `outcome`, `reason` (`rest.md` §4.3); never key material | running |
 | `upload.put` | an upload's bytes arrive: `outcome: staged`, or `refused` with `reason: length · hash · already`, `too_many_uploads` where an agent's bytes, or bytes an address delivers after its upload's hour, meet its person's 16, and `stalled · too_many_transfers`, on `rest.md` §4.4 item 2's route and on item 2a's, and `receiving` on item 2's alone | running |
-| `upload.discard` | an upload no item was written from is discarded, with its staged bytes unless another upload holds them: `bytes_deleted` (`rest.md` §4.4) | running |
+| `upload.discard` | an upload no item was written from is discarded, with its staged bytes unless another upload holds them: `bytes_deleted`, whether it decided their deletion, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4.4, `storage.md` §3.6; **a1p**, #351) | running |
 | `blob.delete` | an agent's kept file no person promoted is removed, in the tombstone's atomic step, and its bytes are in the place for deleted bytes with their record; the later deletion of its copy in the promoted store appends nothing, and the address may still resolve where a later write holds it. `subject` the `sha256`, `scope` the item's; `details`: `item`, `tombstone` (the `item.tombstone`'s `seq`), `purge_after` (UTC, 30 days after the removal; a later removal of the same address moves it) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run) | running |
 | `node.remove` | a person removes an empty place at once (`rest.md` §4.8, v0.7 §AO): `subject` the node, `scope` its parent; `details`: `type`, `name`, `made_by` (null where no agent's grant made it). Where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first: **running** where it held things, and **decided, not running** where another's access named it until its code lands | running |
 | `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT. `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open and while the REST door or the lifeboat runs) | running |
