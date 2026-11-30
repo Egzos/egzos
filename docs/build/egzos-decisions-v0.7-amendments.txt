@@ -894,7 +894,8 @@ AK. AMENDMENT — A PERSON RENAMES AN ITEM OR A PLACE; THE DOOR SAYS WHAT IT
           under which; left out because pure capture names inbox
           threads from titles that may repeat.
 
-[LATER]   Removing a place, in its own change.
+[LATER]   Removing a place, in its own change (§AO removes an empty
+          one; §AP one that holds things).
 
 [LATER]   Renaming a place of a type other than a project or a thread;
           this change renames those two.
@@ -902,10 +903,10 @@ AK. AMENDMENT — A PERSON RENAMES AN ITEM OR A PLACE; THE DOOR SAYS WHAT IT
 [LATER]   A person who is not the container's admin renaming a place
           they made; it needs a rule for names a rename re-points.
 
-[OPEN→CHIEF] What removing a place that still holds things should do:
-          refuse it, or one act that sends what it holds to the inbox
-          first, under the gate. It belongs to the later change that
-          removes a place.
+[DECIDED, §AP] What removing a place that still holds things should
+          do: neither. The place goes with what it holds, after a
+          notice of the counts and the person's yes; a place that holds
+          another person's things is not removed (§AP).
 
 [OPEN→CHIEF] Whether two places side by side may share a name. The draft
           lets them, as today; a path that names both is refused as
@@ -1513,6 +1514,52 @@ AO. AMENDMENT — AN APPROVED AGENT SORTS WHAT IT SAVES (the Chief,
           (7) This is the Chief's yes to the changes this section names
               in the frozen contracts.
 
+AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
+    2026-11-29; rest.md §4, §4.1, §4.2, §4.3, §4.8; container.md §2;
+    events.md §1; storage.md §4; Egzos/egzos#482)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-11-29. Recorded by the operator,
+          enacted by the merge of the contract change; the Chief may
+          veto by reverting. Each rule below is carried into the
+          contracts marked not running until its code lands.
+
+          The Chief's ruling: a thread that holds files from more than
+          one person cannot be removed; a thread the person made can be
+          removed with its files, after a notice of how many files are
+          in it and the person's yes; the same for a project, with how
+          many threads and files. It settles §AK's open question and
+          replaces §AO's rule that a person removes only an empty place.
+
+          (1) Who. Only a person, never an agent and never a tool,
+              removes a place, and only one they made or that was made
+              for them, holding organize and fetch on it. Who made a
+              place, and whose an item is, is read from the entry that
+              made it (rest.md §4.8).
+          (2) An empty place goes at once.
+          (3) A place that holds things takes the confirm: the first
+              request removes nothing and names how many places are
+              under it and how many items are in it and under it; the
+              second, with the confirm, removes them all in one step, or
+              nothing. Where that changed between the two, nothing goes
+              and the new counts are shown.
+          (4) Never removed: a place that holds, in it or under it, an
+              item or a place that is not the person's, or an item the
+              person cannot read. Another person's upload in progress
+              does not stop it; it is left.
+          (5) Each item goes as removing that one item goes today
+              (rest.md §4).
+          (6) A place another's access names, or under which it names
+              one, goes only as §AO has it, with both lists in one
+              confirm.
+          (7) One removal is bounded (rest.md §4.8); a larger one is
+              refused, never done in parts.
+          (8) scopes.remove stays the feature word, named only once the
+              route runs as this says.
+
+          a1p: the bounds' values; in a container that serves one person
+          only, what the container itself made counts as that person's.
+
 
 ================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
@@ -1550,8 +1597,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 
   [OPEN→CHIEF]: §AI's two (the new command's first version; signing its
   macOS builds); §AJ's two (the name a terminal shows by default; what
-  its machine line holds by default); §AK's two (removing a place that
-  still holds things, for its later change; unique names among siblings).
+  its machine line holds by default); §AK's one (unique names among
+  siblings; removing a place that still holds things is settled in §AP).
 
 ================================================================================
 END OF v0.7 AMENDMENT SET

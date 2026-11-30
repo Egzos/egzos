@@ -302,7 +302,7 @@ spec's job).
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
 | `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
 | `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor`; for an agent's grant, also `organize` and `fetch` on the parent (**decided**, v0.7 §AO; not running until its code lands), and §4.8's rules (not running until their code lands) | `egzos mk` | `node.create` |
-| `DELETE /v1/scopes/{id}` | remove an empty project or thread: at once, or with the confirm where another's access names it (§4.8) | an `interactive` principal holding `organize` and `fetch` on it; where another's access names it, one who could end that access (§4.3, §4.8) | — (new: v0.7 §AO) | `node.remove`; where another's access names it: `context.fetch` (first leg), then `step_up` and `node.remove` |
+| `DELETE /v1/scopes/{id}` | remove a project or a thread its caller made: an empty one at once; one that holds things with the confirm, with every place and item in it (§4.8); with the confirm where another's access names it or a place under it (§4.8) | an `interactive` principal holding `organize` and `fetch` on it that made it, or for whom it was made (§4.8); where another's access names it or a place under it, also one who could end that access (§4.3, §4.8) | — (new: v0.7 §AO, §AP) | at once: `node.remove`, and `upload.discard` for each of the caller's uploads it discards; where it holds things or another's access names it or a place under it: `context.fetch` (first leg), then `step_up`, `item.tombstone` for each item (and `blob.delete` where §4 says), `upload.discard` for each of the caller's uploads it discards, and `node.remove` for each place, the place itself last |
 | `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.keep`; `context.fetch` where there is nothing to keep (§4.8) |
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
@@ -434,7 +434,7 @@ the row does not name is `400` (§3).
 | `POST /v1/items/{id}/promote` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "promoted", "item": <item>}` |
 | `DELETE /v1/items/{id}` | `{"confirm"?}` | `{"result": "tombstoned"}`; a promoted item's: `{"result": "confirm", …, "tombstones"}` (§4.2) first |
 | `POST /v1/scopes` | `{"type", "name", "parent"?}` | `{"node": <node>}` |
-| `DELETE /v1/scopes/{id}` | `{"confirm"?}` | `{"result": "removed"}`; where another's access names it: `{"result": "confirm", …, "revokes"}` (§4.2) first; `409` `{"error": "not_empty"}` to a caller that covers it (§4.8) |
+| `DELETE /v1/scopes/{id}` | `{"confirm"?}` | `{"result": "removed"}`; where it holds things or another's access names it or a place under it: `{"result": "confirm", …}` (§4.2) first, carrying `"removes"` where it holds things and `"revokes"` where access ends; `409` `{"error": "not_empty"}` to a caller that covers it where §4.8 does not let it go (§4.8) |
 | `POST /v1/scopes/{id}/keep` | — | `{"node": <node>}`, the node as it now stands, kept or as it was (§4.8) |
 | `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
@@ -530,7 +530,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
 1. **Two legs, one route.** A confirm-gated request — a move or copy whose audience delta is
    non-empty, asked by an `interactive` principal holding `publish`; or approve, deny or promote;
    or, **a1p** (§4, #296), a tombstone of an item a person promoted; or, **a1p** (§4.5, v0.7 §AK),
-   a rename of an item that is verified or that a person promoted, or of a place — sent
+   a rename of an item that is verified or that a person promoted, or of a place; or, **decided**
+   (§4.8, v0.7 §AP; not running), the removal of a place that holds things — sent
    **without** a `confirm` field moves and decides nothing. After the route's own checks pass
    (coverage and capability first, `container.md` §6's order, so a token that may not do the act gets
    §3's refusal whatever the delta), it answers `{"result": "confirm", "newly": [<name>],
@@ -566,7 +567,11 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      with the title it writes. The running code moves the version on a promote alone today, which
      is why a rename is served only where it moves the version too and every confirm on an item
      is bound to the three (§4.6). A place's rename is bound to the node's name as the first leg
-     read it and to the body's new `name` (§4.5) (**a1p**);
+     read it and to the body's new `name` (§4.5) (**a1p**). A place's removal is bound to the
+     node's id, to the ids of every place and item the first leg found and of every held or
+     orphaned upload of the caller's that names them, and to the set of grants, registrations and
+     tokens serving anyone but the caller that name it or a place under it, an empty set included;
+     not to the counts alone (§4.8) (**decided**, v0.7 §AP; not running);
    - verifies the proof (`identity.md` §5);
    - spends the challenge.
 
@@ -584,8 +589,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    check. The answer to the caller is the same whatever the reason: `{"result": "confirm", …}` with a
    fresh challenge and the act's first-leg fields as they now stand: the new `newly`, where the
    delta changed, and the act's own field where its first leg carries one: `tombstones`,
-   `registers`, `signs_in` or `revokes` (**running**), or `renames` (**a1p**, v0.7 §AK, not
-   running).
+   `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, not
+   running), or `removes` (**decided**, v0.7 §AP, not running).
    The ledger says which case it was; the response does not (`capabilities.md` §6 clause 3).
 5. **A challenge is single use and lives `step_up.window_seconds`, at least 60 seconds.** A proof
    that concludes spends its challenge whether it is confirmed or refused, as §6's grant is spent at
@@ -840,7 +845,7 @@ the CLI or the lifeboat (`identity.md` §4).
     it. The door takes each place as an id alone (above; **running**), and finds it at each leg:
     one that names no node the caller covers is §3's refusal; and a place that has left the caller's coverage is §3's refusal by the bound. In each
     case nothing is registered. No route or command moves a place (**running**), and a person
-    removes only an empty place, as §4.8 has it (**decided**, v0.7 §AO; **not running** until its
+    removes a place only as §4.8 has it (**decided**, v0.7 §AO, §AP; **not running** until its
     code lands, and until then no route or command removes a place),
     and a place is renamed only as §4.5 has it (**not running** until its code lands); these
     answers do not turn on which act changed it. Two rules are owed before
@@ -1892,33 +1897,82 @@ confirmed move, an approved proposal, a save, an upload's finish, a place made) 
 again, by its id, under the write lock in which it lands, and lands nothing where the place is
 gone. **a1p**, and **not running** until its code lands.
 
-**Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}` where it
-is empty: no live item is in it; no live place is under it; no held or orphaned upload names it;
-no open proposal names it; and no artifact removed from it has its bytes in the place for deleted
-bytes within their 30 days (`storage.md` §4). Where that place cannot be read, or the place is not
-empty, the answer, to a caller that covers it, is `409` with `{"error": "not_empty"}`. The removal
-runs under the same write lock as the writes that land in a place, with what the caller holds on
-the place read again under it, marks the node removed (`storage.md` §3), and appends `node.remove`. No read finds a removed node, and a grant, a
-registration or a token that names one covers nothing there. The inbox, the personal root and
-`global` are never removed. **decided**, and **not running** until its code lands.
+**Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}` where
+they made it, or it was made for them (the Chief, v0.7 §AP). Who made a place is read from its
+`node.create` entry (`events.md` §1): its actor where that is a person, or the person in its
+`details.for` where an agent made it. An item is the caller's where the entry that made it, its
+`item.add` or, for a copy, its `item.copy`, names the caller as its actor or in its
+`details.for`. In a container that serves one person only, a place or an item whose actor is
+`self`, the container's own, counts as that person's (**a1p**). Any other place or item whose
+entry names no person, or whose entry cannot be read, has no maker here and is not the
+caller's. **decided**, and **not running** until its code lands.
+
+The rules under which a place is never removed (below) are read first, for every removal, empty
+or not.
+
+- **An empty place goes at once**: no live item is in it and no live place is under it. It
+  answers `{"result": "removed"}`; a held or orphaned upload of the caller's that names it is
+  discarded with it, with its `upload.discard`, as below.
+- **A place that holds things takes the confirm** (§4.2). The first request removes nothing. Its
+  first leg answers `newly: []` and names what would go, `"removes": {"node", "type", "name",
+  "places", "items"}`: how many live places are under it and how many live items are in it and
+  under it; its `context.fetch` carries the same as `details.removes`. The second leg, with the
+  confirm, removes the place, every place under it and every item in them, in one atomic step, or
+  nothing. Once it finds the challenge live, unspent and bound to this request (§4.2 item 3), the
+  second leg reads again the rules under which a place is never removed (below). Where they now
+  refuse it, or where what the first leg found no longer holds (an item, a place or another's
+  access added, removed or moved since), it concludes `mismatch` (§4.2 item 4) and removes
+  nothing; the answer is §4.2 item 4's, a fresh challenge and the new `removes`, and the next
+  first leg answers as the rules say. A terminal's token may
+  ask both legs; it concludes none (§4.2 item 3), and the act is finished in a browser.
+- **Each item goes as `DELETE /v1/items/{id}` removes one** (§4), with its `item.tombstone`, its
+  staged bytes released and an agent's kept file's bytes put in the place for deleted bytes with
+  `blob.delete`, as §4 says; the place's confirm stands for each item's own. A held or orphaned
+  upload of the caller's that names the place or a place under it is discarded with it, as
+  `DELETE /v1/uploads/{id}` discards one, with its `upload.discard`. Each place is marked removed (`storage.md` §3), the
+  places under it first, each with `node.remove`.
+- **These are never removed**, and the answer, to a caller that covers the place, is `409` with
+  `{"error": "not_empty"}`, the same for each: a place the caller did not make and that was not
+  made for them; a place under which a live place was made by or for another person; a place in
+  which, or under which, a live item is not the caller's, or is one the caller cannot read (§4.3's
+  reads). These rules are read before the bound: a place whose removal would touch more than
+  `place_remove_max_items` items or `place_remove_max_places` places, or put more than
+  `place_remove_max_aside_bytes` of bytes in the place for deleted bytes, is not removed either,
+  and where that is the only reason the `409` also carries `"removes"` (**a1p**: the values follow
+  the measurement of one removal under the write lock). The inbox, the personal root and `global`
+  are never removed.
+- **What does not stop it**: an open proposal that names the place or an item in it (it is left as
+  removing one item leaves it today, and nothing it names lands in a removed place, "Where a write
+  lands"); another person's held or orphaned upload (it is left, and its finish finds the place
+  gone, §4.4); and bytes in the place for deleted bytes within their 30 days (`storage.md` §4).
+
+The removal runs under the same write lock as the writes that land in a place, with what the
+caller holds on the place, who made each place, whose each item is, and every grant, registration
+or token serving anyone but the caller that names the place or a place under it read again under
+it. No read finds a removed node, and a grant, a registration or a token that names one covers
+nothing there. **decided**, and **not running** until its code lands.
 
 **Removing a place another's access names.** A place that no grant, registration or token
-serving anyone but the caller names is removed at once, as above. A place that one names is
-removed only by one who could end that access under §4.3: an admin over `["*"]`, as a gated
+serving anyone but the caller names, and under which no place is so named, is removed as above.
+A place that one names, or under which one names a place, is removed only by its maker who could
+also end that access under §4.3: an admin over `["*"]`, as a gated
 revoke is (§4.3, "Ending someone else's access takes the confirm"); and only with §4.2's confirm.
-For anyone else it is §3's refusal. The first leg answers `newly: []` and, in `"revokes"` (and its
+For anyone else who covers the place it is the `409` "Removing a place" gives, and §3's refusal
+for one who does not. The first leg answers `newly: []` and, in `"revokes"` (and its
 `context.fetch`'s `details.revokes`), the node and each grant, registration or token whose access
-there ends; its challenge is bound to the node's id and to what `"revokes"` names, so a second leg
-that finds another set concludes `mismatch` (§4.2 item 3). The second leg is held to §4.3's rules
-for a gated revoke, the fresh sign-in included, and then appends `step_up` and `node.remove`; the
-emptiness is checked again under the write lock in which the node is removed. **a1p**, and **not
-running** until its code lands.
+there ends, at the place and under it; where the place holds things, the same first leg carries
+`"removes"` as above. Its challenge is bound to the node's id, to what `"revokes"` names and to
+the ids `"removes"` counted (§4.2 item 3), so a second leg that finds another set concludes `mismatch` (§4.2 item
+3). The second leg is held to §4.3's rules for a gated revoke, the fresh sign-in included, and then
+appends `step_up` and the entries "Removing a place" names; every rule of that paragraph is read
+again under the write lock in which the node is removed. **a1p**, and **not running** until its
+code lands.
 
 **Keeping a place.** A person keeps a place an agent made with `POST /v1/scopes/{id}/keep`:
 `made_by` becomes null and the place stops counting toward that agent's bound; `named_by` stays
 until a person renames the place (§4.5), and a person's rename makes both null. It appends
 `node.keep`. **decided**, and **not running** until its code lands. It needs `organize` and
-`fetch` on the place, as removing it does, since it answers the node, read again under the write
+`fetch` on the place, as removing it does (removing also needs its maker), since it answers the node, read again under the write
 lock in which it lands. Kept on a place no agent
 made, or one already kept, it answers the node as it is, changes nothing, appends no `node.keep`,
 and appends `context.fetch`, as a read of the node does. **a1p**, and **not running** until its

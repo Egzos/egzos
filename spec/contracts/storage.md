@@ -811,6 +811,8 @@ store's `promote` keeps its name).
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.
+  A file brought back never lands in a removed place (`rest.md` §4.8, "Where a write lands";
+  **decided**, v0.7 §AP).
 
 The `BlobStore` methods for the move and the purge enter with this code (`set_aside`, `purge`,
 §4's block; **running** on both stores, `set_aside` called by the move and `purge` by the

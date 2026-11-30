@@ -13,8 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `identity.md` §4, `capabilities.md` §1, `container.md` §2, §7, `events.md` §1, `storage.md` §3,
   `context-item.md` §6, v0.7 §AO; #479): an approved agent given "Read, save and sort" makes
   threads and projects in the places its person chose and moves what it saved; its places and moves
-  are marked; a person removes an empty place, with the confirm where it ends another's access, and
-  keeps one; a move to the place an item is in is read, not moved. Not running until its code lands.
+  are marked; a person removes a place they made (see the next entry), with the confirm where it
+  ends another's access, and keeps one; a move to the place an item is in is read, not moved. Not running until its code lands.
+- **A person removes a place they made, with what it holds, in the contract** (`rest.md` §4,
+  §4.1, §4.2, §4.3, §4.8, `container.md` §2, `events.md` §1, `storage.md` §4, v0.7 §AP): an empty
+  place goes at once; one that holds things goes, with every place and item in it, after a first
+  request that names how many and the person's confirm; a place that holds another person's place
+  or item is not removed. Not running until its code lands.
 - **A finish asked again answers the saved file again** (`rest.md` §4.7; #405):
   `egzos_upload_finish`, asked again by its opener within the upload's hour, answers `ok` with
   `again: true` and the file's `id`, `scope`, `name`, `size` and `sha256` as they were saved, from
