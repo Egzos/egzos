@@ -69,6 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The door logs an `internal` answer, and a `busy` for want of a connection** (`rest.md` §3;
+  #509): for `internal`, one error line naming the failure's class, and its frames at debug, never
+  its message, as the MCP tools and the command line log theirs (#338); until now the door
+  answered `500` and logged nothing. For the `busy` it answers before a route while no connection
+  to the database can be used (#508), one warning in fixed words. Each kind gets at most one line
+  a minute, the next one saying how many it left out, since a request needs no credential to
+  reach either answer while a store is failing. No answer changes.
 - **Two log lines an operator missed** (`storage.md` §3.7, §3.8; #475): the stop for a database
   that cannot be opened says why in one fixed clause, chosen by the driver's error class or by a
   fixed phrase its text holds: the certificate is not trusted, the certificate is for another
