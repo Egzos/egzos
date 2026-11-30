@@ -334,6 +334,24 @@ def _arm(client, boat, url, version=1):
                      post(client, boat, url, {"version": version}).text).group(1)
 
 
+def test_the_window_copy_follows_the_stored_key_with_no_variable(lb, monkeypatch):
+    """#117: the tap page reads the container's key, not the process's environment alone."""
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    boat, client, item = lb
+    boat.c.set_config("step_up.window_seconds", 120, token=boat.c.require_token())
+    url = f"/items/{item.id}/promote"
+    r = post(client, boat, url, {"version": 1, "arm": _arm(client, boat, url)})
+    tap = r.headers["location"]
+    page = client.get(tap).text
+    assert "org policy 2:00" in page and "2-minute window" in page
+    post(client, boat, tap, {"step": "arm"}, csrf=False)
+    post(client, boat, tap, {"step": "confirm"}, csrf=False)
+    assert boat.c.backend.get(item.id).status == "verified"
+    assert boat.presence.window_status()["state"] == "open"
+    boat.c.set_config("step_up.window_seconds", 0, token=boat.c.require_token())
+    assert boat.presence.window_status() is None  # stored 0: no window, whatever the chain holds
+
+
 def test_an_act_that_fails_inside_a_window_reverts_to_ready_with_the_error_line(lb, monkeypatch):
     # R9 error: back to ready, a red line, nothing changed — and decide put it on the chain.
     boat, client, item = lb
@@ -653,6 +671,30 @@ def test_a_refused_pending_approval_is_on_the_chain_and_closes_the_window(lb, mo
     assert [s["outcome"] for s in steps[-2:]] == ["approved", "closed"]
     assert steps[-1]["reason"] == "refused"
     assert boat.presence.window_status() is None  # the signature's window closed with the refusal
+
+
+@pytest.mark.parametrize("shown", [0, 300])
+def test_a_pending_approve_opens_a_window_only_when_its_page_showed_one(lb, monkeypatch, shown):
+    """#117: armed with the key at `shown`, 300 at the confirm: a window opens only if shown."""
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    boat, client, _ = lb
+    t = boat.c.require_token()
+    boat.c.set_config("step_up.window_seconds", shown, token=t)
+    root = boat.c.nodes.user_root()
+    org = boat.c.nodes.create("org", "o", root, token=t, actor=OWNER, principal="interactive")
+    a = boat.c.nodes.create("project", "a", org, token=t, actor=OWNER, principal="interactive")
+    b = boat.c.nodes.create("project", "b", org, token=t, actor=OWNER, principal="interactive")
+    boat.c.auth.mint(principal="client", owner=OWNER, client="w", role="reader", scopes=[b.id],
+                     actor=OWNER, by_principal="interactive")  # an audience: the move parks
+    item = boat.c.store.add(body="n", scope=a, token=t, actor=OWNER, principal="interactive")
+    pid = boat.c.trust.move(item, b, token=t, actor=OWNER)["proposal"]["id"]
+    armed = post(client, boat, f"/pending/{pid}", {"step": "arm"}).text
+    form = dict(re.findall(r'name="(arm|mode)" value="([^"]+)"', armed))
+    boat.c.set_config("step_up.window_seconds", 300, token=t)
+    post(client, boat, f"/pending/{pid}", {"step": "confirm", **form})
+    steps = [e["details"] for e in boat.c.ledger.tail(20) if e["event"] == "step_up"]
+    assert steps[-1]["outcome"] == "approved"
+    assert (steps[-1]["window_closes"] is not None) == bool(shown)
 
 
 def test_a_promote_of_an_item_no_longer_pending_is_refused_on_the_chain(lb):

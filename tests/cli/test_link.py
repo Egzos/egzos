@@ -60,7 +60,7 @@ def test_config_get_reads_defaults_and_set_changes_one(home, capsys):
     assert code == 0 and out == {"identity.audience": "authenticated-egzos"}
     code, out = _json(capsys, ["config", "set", "identity.algorithms", "HS256"])
     assert code == 1
-    code, out = _json(capsys, ["config", "set", "step_up.window_seconds", "0"])
+    code, out = _json(capsys, ["config", "set", "chain.personal_root", "between"])
     assert code == 1
     code, out = _json(capsys, ["config", "get", "nope"])
     assert code == 1

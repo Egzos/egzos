@@ -751,7 +751,9 @@ def config_set(
     unset: bool = typer.Option(False, "--unset", help="Set the key to absent"),
 ):
     """Change one setting: an admin act, recorded as `config.set`. Only the keys this version
-    reads are settable (identity.*, confirm.allow_button); the others are built-in constants."""
+    reads are settable (identity.*, confirm.allow_button, blobs.upload_max_bytes,
+    blobs.staging_retention_days, blobs.agent_kept_max_bytes, step_up.window_seconds); the
+    others are built-in constants."""
     c = _container()
     token = _admin(c, "changing the config")
     if unset == (value is not None):

@@ -86,6 +86,87 @@ def test_window_zero_means_every_act_taps(box, monkeypatch):
     assert p.require(ACT, timeout=10, opener=_person("--deny")) == "denied"
 
 
+def test_window_zero_set_through_config_makes_every_act_tap(box, monkeypatch):
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    # #117: the container's key, not the process's variable
+    box.set_config("step_up.window_seconds", 0, token=box.auth.interactive_token())
+    p = Presence(box)
+    assert p.require(ACT, timeout=10, opener=_person()) == "approved"
+    assert _step_ups(box)[-1]["window_closes"] is None
+    assert p.require(ACT, timeout=10, opener=_person("--deny")) == "denied"
+
+
+def test_the_tap_page_states_the_containers_window(box, monkeypatch):
+    """#117: `Presence.require` hands the tap page the stored key, so its text follows it."""
+    import urllib.request
+
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    pages: list[str] = []
+
+    def opener(url):
+        def look_then_press():
+            pages.append(urllib.request.urlopen(url, timeout=10).read().decode())
+            human_tap.main([url])
+        threading.Thread(target=look_then_press, daemon=True).start()
+        return True
+
+    for stored, copy in ((0, "No window opens."), (120, "2-minute window")):  # 0 first: none opens
+        box.set_config("step_up.window_seconds", stored, token=box.auth.interactive_token())
+        assert Presence(box).require(ACT, timeout=10, opener=opener) == "approved"
+        assert copy in pages[-1]
+
+
+def test_the_containers_key_is_the_window_and_the_variable_only_shortens(box, monkeypatch):
+    """container.md §8, #117: stored if set, else 300, rounded up to whole minutes; the process's
+    `EGZOS_STEP_UP_WINDOW_SECONDS`, when set, can only shorten it; the confirm reads the same."""
+    from egzos.authz.presence import window_seconds
+
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    assert window_seconds(box) == box.confirm.window_seconds() == 300  # absent: the default
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "60")
+    assert window_seconds(box) == 60  # absent, the variable shortens the default
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS")
+    for stored, window in ((90, 120), (120, 120), (61, 120), (0, 0)):
+        box.set_config("step_up.window_seconds", stored, token=box.auth.interactive_token())
+        assert window_seconds(box) == box.confirm.window_seconds() == window
+    box.set_config("step_up.window_seconds", 300, token=box.auth.interactive_token())
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "120")
+    assert window_seconds(box) == box.confirm.window_seconds() == 120
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "")
+    assert window_seconds(box) == 300
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "60")  # stored 300: the variable shortens
+    assert window_seconds(box) == box.confirm.window_seconds() == 60
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "3600")  # never longer than stored
+    assert window_seconds(box) == box.confirm.window_seconds() == 300
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "0")  # 0 whatever is stored
+    assert window_seconds(box) == 0
+    box.set_config("step_up.window_seconds", 0, token=box.auth.interactive_token())
+    monkeypatch.setenv("EGZOS_STEP_UP_WINDOW_SECONDS", "300")  # stored 0 stays 0
+    assert window_seconds(box) == box.confirm.window_seconds() == 0
+    assert not Presence(box).window_open(("user", "user"))
+
+
+def test_config_set_changes_the_window_with_no_new_container(tmp_path, monkeypatch):
+    from egzos.authz.presence import window_seconds
+    from egzos.cli import main
+
+    monkeypatch.setenv("EGZOS_HOME", str(tmp_path))
+    monkeypatch.delenv("EGZOS_STEP_UP_WINDOW_SECONDS", raising=False)
+    monkeypatch.delenv("EGZOS_TOKEN", raising=False)
+    assert main(["init"]) == 0
+    c = Container(tmp_path)
+    p = Presence(c)
+    assert p.record(ACT, via="tap", outcome="approved", windowed=True)  # 300 s: a window
+    assert main(["config", "set", "step_up.window_seconds", "0"]) == 0
+    assert window_seconds(c) == c.confirm.window_seconds() == 0
+    assert p.record(ACT, via="tap", outcome="approved", windowed=True) is None
+    assert not p.window_open(("user", "user"))
+    assert main(["config", "set", "step_up.window_seconds", "90"]) == 0
+    assert window_seconds(c) == 120
+    assert main(["config", "set", "step_up.window_seconds", "301"]) == 1  # never longer
+    assert window_seconds(c) == 120
+
+
 def test_deny_and_expiry_leave_a_trace_and_open_no_window(box):
     p = Presence(box)
     assert p.require(ACT, timeout=10, opener=_person("--deny")) == "denied"
@@ -333,6 +414,19 @@ def test_radius_zero_is_asserted_not_left_to_the_browser():
     assert "button,summary,.box,.note,.alarm,.chip,.stamp,table{border-radius:var(--egz-radius)}" \
         in TAP_STYLE  # §7: radius 0, from the token
     assert "button{-webkit-appearance:none;appearance:none}" in TAP_STYLE  # no native chrome
+
+
+def test_no_window_opens_when_the_pressed_page_showed_none():
+    """#117: the key read at render was 0; raised to 300 before the confirm, no window opens."""
+    from egzos.authz.presence import Tap
+
+    policy = [0]
+    calls = []
+    tap = Tap(ACT, decide=lambda o, w: calls.append((o, w)) or "done", window=lambda: policy[0])
+    tap.post("arm")
+    policy[0] = 300
+    tap.post("confirm")
+    assert calls == [("approved", False)]
 
 
 def test_a_failed_act_reverts_to_ready_with_the_error_line_and_a_lapse_says_nothing():

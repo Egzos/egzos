@@ -37,6 +37,7 @@ from urllib.parse import unquote, urlsplit
 import jwt
 
 from egzos._types import (
+    CONTAINER_CONFIG_DEFAULTS,
     REGISTRATION_KINDS,
     AgentRegistration,
     IdentityState,
@@ -74,12 +75,14 @@ IDENTITY_KEYS = (
 #: the upload reads (`rest.md` §4.4).
 SETTABLE_KEYS = (
     *IDENTITY_KEYS, "identity.origin", "confirm.allow_button", "blobs.upload_max_bytes",
-    "blobs.staging_retention_days", "blobs.agent_kept_max_bytes",
+    "blobs.staging_retention_days", "blobs.agent_kept_max_bytes", "step_up.window_seconds",
 )
 #: The bounds of the numeric keys: an upload, or an agent's kept bytes, of 1 byte to 1 TiB; 0 days
-#: to a century.
+#: to a century; the confirm's window, 0 (no grace period: every act asks) to the typed default
+#: (#117): the key shortens the window or restores the default, never lengthens it.
 _NUMBERS = {"blobs.upload_max_bytes": (1, 1 << 40), "blobs.staging_retention_days": (0, 36500),
-            "blobs.agent_kept_max_bytes": (1, 1 << 40)}
+            "blobs.agent_kept_max_bytes": (1, 1 << 40),
+            "step_up.window_seconds": (0, CONTAINER_CONFIG_DEFAULTS["step_up_window_seconds"])}
 
 _NO_CLAIM_CHECKS = {
     # PyJWT verifies the signature; the claims are checked below, in §3's order, by this module.
@@ -305,7 +308,8 @@ def validate(key: str, value: Any) -> Any:
         if isinstance(value, str) and value.isdigit() and value.isascii():
             value = int(value)
         if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
-            raise ConfigError(f"{key}: a whole number from {low} to {high}")
+            why = " (the default: shorter, never longer)" if key == "step_up.window_seconds" else ""
+            raise ConfigError(f"{key}: a whole number from {low} to {high}{why}")
         return value
     raise ConfigError(f"{key}: not a key this container sets")
 

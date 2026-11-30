@@ -16,8 +16,10 @@ Every presence check is one `step_up` entry, whatever its outcome (`approved`, `
 `unavailable`, or `window` when an open window covered it), with the source → destination ring
 pair. With `step_up.window_seconds` set, a signature opens a window for that ring pair BOUNDED TO
 THE MANIFEST'S SHAPE (up to K items of the signed kinds), read back from the chain; `egzoscore trust
-close-window` appends the entry that ends every window. The policy defaults to the contract's 300 s
-(container.md §8); `EGZOS_STEP_UP_WINDOW_SECONDS=0` makes every act tap, and #117 holds the default.
+close-window` appends the entry that ends every window. The policy is the container's key, set by
+`egzoscore config set` from 0 to the default 300 (shorter, never longer), else the contract's 300 s
+(container.md §8, #117); `0` makes every act tap. `EGZOS_STEP_UP_WINDOW_SECONDS`, when set, can
+only shorten it for one process.
 
 The CLI's page opens in the browser; its URL is printed only when no browser could be opened AND
 stdout is a terminal: an agent's shell tool is not a terminal, so it never receives a URL to press.
@@ -59,7 +61,7 @@ from egzos.container import OWNER, Container
 from egzos.model import Token
 
 # The one default, from the typed contract (container.md §8, 300 s for a window bounded to the
-# manifest's shape): no second constant beside it. `EGZOS_STEP_UP_WINDOW_SECONDS=0` opts out.
+# manifest's shape): no second constant beside it. It is also the key's upper bound (#117).
 DEFAULT_WINDOW_SECONDS = CONTAINER_CONFIG_DEFAULTS["step_up_window_seconds"]
 ARM_SECONDS = 10
 CHIPS = 6
@@ -67,12 +69,20 @@ ROWS = 12  # §2.2 item 5: 12 rows, then `+ N more`
 REASON_MAX = 480  # §2.2 item 4: then `…` and *Show full reason*
 
 
-def window_seconds() -> int:
-    """`step_up.window_seconds` (container.md §8). `0` is a value: no window, every act taps."""
+def window_seconds(container: Container | None = None) -> int:
+    """`step_up.window_seconds` (container.md §8). `0` is a value: no window, every act taps.
+
+    The container's key as it stands now (a plain read each call: a `config set` takes effect on
+    the next act), else the typed default when no container is in reach.
+    `EGZOS_STEP_UP_WINDOW_SECONDS`, set to a number, can only SHORTEN that for this process: the
+    window is the smaller of the two, never longer than what the owner stored."""
+    if container is not None:
+        seconds = max(0, int(container.config_value("step_up.window_seconds")))
+    else:
+        seconds = DEFAULT_WINDOW_SECONDS
     raw = os.environ.get("EGZOS_STEP_UP_WINDOW_SECONDS")
-    if raw is None or raw == "":
-        return DEFAULT_WINDOW_SECONDS
-    seconds = max(0, int(raw))
+    if raw is not None and raw != "":
+        seconds = min(seconds, max(0, int(raw)))
     # The policy is in whole minutes (§13 `presence.text` has only the N-minute form): round up.
     return -(-seconds // 60) * 60
 
@@ -246,7 +256,7 @@ class Presence:
     def window_open(self, pair: tuple[str, str], shape: dict[str, Any] | None = None) -> bool:
         """Whether an open window covers this ring pair — and, given a shape, this many items of
         these kinds. A window only ever covers what fits the shape that was signed."""
-        seconds = window_seconds()
+        seconds = window_seconds(self.c)
         if seconds == 0:
             return False
         now = _iso(_now())
@@ -266,7 +276,7 @@ class Presence:
     def window_status(self) -> dict[str, Any] | None:
         """For the lifeboat shell (R1): the newest signed window, open or lapsed. A lapsed window
         shows until the next act or tap, i.e. until a newer presence check is on the chain."""
-        seconds = window_seconds()
+        seconds = window_seconds(self.c)
         if seconds == 0:
             return None
         now = _iso(_now())
@@ -313,7 +323,7 @@ class Presence:
     ) -> str | None:
         """One `step_up` per presence check, whatever the outcome. Returns the window's close."""
         closes = None
-        seconds = window_seconds()
+        seconds = window_seconds(self.c)
         if outcome == "approved" and windowed and seconds:
             closes = _iso(_now() + seconds)
         self.c.ledger.append(
@@ -356,7 +366,8 @@ class Presence:
                       file=sys.stderr, flush=True)
                 raise
 
-        tap = Tap(act, container=self.c.home.name, host=host, decide=decided)
+        tap = Tap(act, container=self.c.home.name, host=host, decide=decided,
+                  window=lambda: window_seconds(self.c))
         httpd.RequestHandlerClass = tap.handler()
         url = f"http://{host}/tap/{tap.token}"
         # The opener runs on its own thread: some browsers' launchers wait for the browser, and the
@@ -537,8 +548,12 @@ class Tap:
     """One page, one decision. The token is single-use: after a decision every request is refused."""
 
     def __init__(self, act: dict[str, Any], *, container: str = "egzos", host: str = "",
-                 decide=None, stylesheet: str | None = None):
+                 decide=None, stylesheet: str | None = None, window=window_seconds):
         self.act = act
+        # The window's read: the host hands its container's (#117); alone, the default, which the
+        # variable can only shorten.
+        self.window = window
+        self.window_shown = 0  # the window the last page rendered: none opens past what it said
         self.stylesheet = stylesheet
         # The host's callback: performs the decision and returns the container's outcome line, so
         # the page never shows an outcome before the container has answered (lifeboat.md §15).
@@ -560,7 +575,7 @@ class Tap:
     def page(self, armed: bool, note: str = "", error: str = "") -> str:
         a = self.act
         e = _e
-        seconds = window_seconds()
+        seconds = self.window_shown = self.window()
         def stamp(word: str) -> str:
             return f"<span class='stamp stamp--{e(word)}'>{e(word)}</span>"
 
@@ -689,7 +704,8 @@ class Tap:
             self.armed_mode = "once" if step == "arm_once" else "window"
             return 200, self.page(armed=True, note=TAP_COPY["act.confirm.sr"])
         if step == "confirm" and self.armed_until > _now():
-            self.windowed = self.armed_mode == "window"
+            # The page the person pressed on said whether a window opens: never more than that.
+            self.windowed = self.armed_mode == "window" and self.window_shown > 0
             self.outcome = "approved"
             return self._answer()
         # R9: a confirm after the 10 s, or any other press, reverts to Sign and approve, un-armed.
@@ -709,7 +725,7 @@ class Tap:
     def _decided(self) -> str:
         if self.decide is not None:
             return self.decide(self.outcome, self.windowed)
-        seconds = window_seconds()
+        seconds = self.window()
         closes = (_iso(_now() + seconds)
                   if self.outcome == "approved" and self.windowed and seconds else None)
         return outcome_text(self.act, self.outcome or "", closes=closes)

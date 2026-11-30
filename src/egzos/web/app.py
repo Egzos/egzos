@@ -236,7 +236,8 @@ class Lifeboat:
         return nonce
 
     def arm_was_windowed(self, token: str | None) -> bool:
-        """Whether a window covered the act when this nonce was armed (R9 lapsed needs it)."""
+        """Whether a window covered the act when this nonce was armed (R9 lapsed needs it); for a
+        pending approve, whether the armed page showed a window."""
         entry = self._arms.get(token or "")
         return bool(entry) and entry[4]
 
@@ -711,6 +712,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
             return text
 
         tap = Tap(act, container=boat.c.home.name, host=boat.host, decide=perform,
+                  window=lambda: window_seconds(boat.c),
                   stylesheet="/static/tap.css")
         boat.taps[tap.token] = {"tap": tap, "return": return_target(f"/items/{item.id}")}
         return RedirectResponse(f"/tap/{tap.token}", status_code=303)
@@ -804,7 +806,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
                 reason = act.get("reason") or ""
                 audience = act.get("audience", [])
                 people = sum(1 for a in audience if a.get("principal") == "interactive")
-                seconds = window_seconds()
+                seconds = window_seconds(boat.c)
                 detail = {
                     "id": open_id,
                     "ref": t("ref.proposal", id=short_id(open_id),
@@ -827,6 +829,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
                         f" · org policy {seconds // 60}:{seconds % 60:02d} · close early at any time"
                         if seconds else None
                     ),
+                    # True when a window WOULD open (it offers the no-window choice).
                     "nowindow": bool(seconds),
                     "blocked": act.get("blocked"),
                     "arm": arm,
@@ -894,20 +897,21 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         if act.get("blocked"):
             return RedirectResponse(f"/pending/{pid}", status_code=303)
         if step in ("arm", "arm_once"):
-            mode = "once" if step == "arm_once" else "window"
-            ctx = pending_context(request, pid, arm={"mode": mode,
-                                                     "token": boat.arm(mode, pid, state)},
-                                  message=None)
+            arm = {"mode": "once" if step == "arm_once" else "window"}
+            ctx = pending_context(request, pid, arm=arm, message=None)
+            # The nonce keeps whether this armed page showed a window: none opens past it (#117).
+            arm["token"] = boat.arm(arm["mode"], pid, state, windowed=ctx["detail"]["nowindow"])
             # The armed page shows the whole proposal again: a read on the chain like any view.
             boat.read("pending", subject=pid, proposals=[r["id"] for r in ctx["rows"]],
                       notices=[n["id"] for n in ctx["notices"]])
             return boat.render(request, "pending.html", {**ctx, "refresh": ARM_SECONDS})
         mode = form.get("mode", "window")
+        shown = boat.arm_was_windowed(form.get("arm"))
         if step == "confirm" and mode in ("once", "window") and boat.armed(
             mode, pid, state, form.get("arm")
         ):
             try:
-                boat.outcomes[pid] = boat.decide(act, "approved", windowed=mode == "window",
+                boat.outcomes[pid] = boat.decide(act, "approved", windowed=mode == "window" and shown,
                                                  via="lifeboat")
             except Exception:  # noqa: BLE001 — the tap spec R9 error: decide recorded it
                 boat.outcomes[pid] = ("error", S["act.error"])
