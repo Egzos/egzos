@@ -30,6 +30,7 @@ from egzos._types import (
     DeletedRecord,
     NotIndexed,
     Registration,
+    StorageAway,
     StorageBusy,
     ThrottleSurface,
     UploadRecord,
@@ -66,6 +67,15 @@ UNBOUND = "the container stops (unbound): the database holds a chain made since 
 class DatabaseStopped(RuntimeError):
     """A later connection failed the binding's checks (storage.md §3.7): nothing more is read or
     written for the life of the process. Never `StorageBusy`: the door answers `internal`."""
+
+
+class DatabaseAway(psycopg.OperationalError, StorageAway):
+    """What a read outside any block raises where it found no connection to run on: the driver's
+    class, as before, so what catches a failed read still does, and `StorageAway`, which the door
+    can name without the driver. Its text is fixed: it never names the database."""
+
+
+AWAY = "the connection to the database has ended"
 
 
 #: How long a writer waits for the container's write lock before it raises `StorageBusy`
@@ -624,19 +634,28 @@ class PostgresBackend:
     def _read(self, read: Callable[[], Any]) -> Any:
         """`read`, which writes nothing (every write takes `atomic()`), run on a connection known
         to be usable. Outside any block, one that fails because its connection ended is run once
-        more on a new one; inside a block, or nested in a read, it fails as it is."""
+        more on a new one, and one left with no connection to run on (no new one could be opened,
+        or the new one ended too) raises `StorageAway` (#508); inside a block, or nested in a
+        read, it fails as it is."""
         if self._depth or self._reading:
             return read()
         if not self._usable():
-            raise psycopg.OperationalError("the connection to the database has ended")
+            raise DatabaseAway(AWAY)
         self._reading = True
         try:
             try:
                 return read()
-            except (psycopg.OperationalError, psycopg.InterfaceError):
-                if not self.db.broken or not self._replace():
+            except (psycopg.OperationalError, psycopg.InterfaceError) as e:
+                if not self.db.broken:
                     raise
-            return read()  # once: a second failure is not retried
+                if not self._replace():
+                    raise DatabaseAway(AWAY) from e
+            try:
+                return read()  # once: a second failure is not retried
+            except (psycopg.OperationalError, psycopg.InterfaceError) as e:
+                if not self.db.broken:
+                    raise
+                raise DatabaseAway(AWAY) from e  # the new one ended too: the next use opens another
         finally:
             self._reading = False
 
@@ -759,6 +778,8 @@ class PostgresBackend:
         if self._indexed is None:
             self.deleted_ready()
             if self._indexed is None:  # not read: no caller falls back to a scan on a guess
+                if self.db.broken and not self._depth and not self.stopped:
+                    raise DatabaseAway(AWAY)  # as any read outside a block with no connection
                 raise psycopg.OperationalError("the database could not be read")
         if not self._indexed:
             raise NotIndexed("the place for deleted bytes' indexes are not there")

@@ -270,6 +270,15 @@ only after authentication and its route's checks, but for §2's token check itse
 well-formed container token value reaches alike, so a `503` there names no token either. **a1p**
 (#331).
 
+**A read that finds no connection to the database before a route runs answers `busy` as well**:
+a read the door makes there (of its configuration, the allowed origins among them, the throttle's,
+or one a provider token's checks make) raised `StorageAway` (`storage.md` §3.6). It can come
+before any credential is read and is the same for every caller, with a credential or without, so
+it names no token and no fact of the request; no route ran, so nothing of an act was written, and
+no entry is appended, the chain being out of reach too. Inside a route such a read answers
+`internal`: an act of the request may already have been written. **a1p** (#508), running on
+postgres.
+
 **Any other failure answers `500` with `{"error":"internal"}`** and the same four headers, never a
 stack, a path, a driver's message or an exception's text. **running** (the door's catch-all);
 **a1p**, binding it (#331).

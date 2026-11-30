@@ -50,7 +50,7 @@ from starlette.responses import Response, StreamingResponse
 
 from egzos._ids import is_ulid
 from egzos._term import REF_MAX, traced
-from egzos._types import StorageBusy
+from egzos._types import StorageAway, StorageBusy
 from egzos.api import addresses
 from egzos.api.blobs import PULL_HEADERS, redeem
 from egzos.api.throttle import Throttle, throttle_key
@@ -462,13 +462,7 @@ def create_app(
     async def the_door(request: Request, call_next):
         origin = request.headers.get("origin")
         cors: dict[str, str] = {}
-        if origin is not None and origin in d.origins():
-            cors = {
-                "Access-Control-Allow-Origin": origin,
-                "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
-                "Access-Control-Allow-Methods": METHODS,
-                "Vary": "Origin",
-            }
+        in_route = False
 
         def out(response: Response) -> Response:
             for key, value in HEADERS.items():  # §4.1's headers on MCP's answers too
@@ -476,11 +470,28 @@ def create_app(
             response.headers.update(cors)
             return response
 
+        async def route(admitted: Request) -> Response:
+            nonlocal in_route
+            in_route = True  # from here on an act of the request may have been written
+            return await call_next(admitted)
+
         try:
-            return await admit(request, call_next, out, cors)
+            if origin is not None and origin in d.origins():
+                cors = {
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
+                    "Access-Control-Allow-Methods": METHODS,
+                    "Vary": "Origin",
+                }
+            return await admit(request, route, out, cors)
         except StorageBusy:  # §3: the write lock was not taken in time, the token check's included
             return out(busy())
-        except Exception:  # noqa: BLE001 — never a stack, a path or an exception's text
+        except Exception as e:  # noqa: BLE001 — never a stack, a path or an exception's text
+            if isinstance(e, StorageAway) and not in_route:
+                # §3 (#508): a read found no connection to the database before any route ran
+                # (the origins, the metadata, the throttle or the token check), so nothing of an
+                # act was written: `busy`, to every caller alike. Inside a route it is `internal`.
+                return out(busy())
             return out(_json(500, {"error": "internal"}))
 
     async def admit(request: Request, call_next, out, cors: dict[str, str]) -> Response:

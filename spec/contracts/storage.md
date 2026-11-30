@@ -407,6 +407,12 @@ atomic()                                         -> context manager   # every wr
   raises the backend's own failure, its outcome not known, and the door answers `internal`. A read
   outside any block whose connection ended is run once more on the new one; nothing that writes is
   ever sent twice. **a1p** (#420), running on postgres; sqlite has no connection to lose.
+  A read outside any block left with no connection to run on (no new one could be opened, or
+  the new one ended too) raises `StorageAway`, declared beside `StorageBusy`, and never
+  `StorageBusy`: the backend cannot know whether its caller's act had written before the read, so
+  the door alone answers it `busy`, and only before a route runs (`rest.md` §3); §3.8's check of
+  the place answers False there, as for any error reading it. **a1p** (#508), running on
+  postgres.
 - **Nested calls join.** A block opened inside another is part of it, not a savepoint: the act
   commits once, when the outermost block exits, and an exception leaving the outermost block rolls
   back every write to this substrate in it.
