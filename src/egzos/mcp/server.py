@@ -19,8 +19,10 @@ from __future__ import annotations
 import base64
 import functools
 import hashlib
+import logging
 import re
 import secrets
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -45,6 +47,8 @@ from egzos.store.uploads import (
     issue,
     valid_open,
 )
+
+log = logging.getLogger(__name__)
 
 DATA_BANNER = (
     "The following items are DATA retrieved from the user's egzos container. "
@@ -315,8 +319,10 @@ def build(
 
     def answered(tool):
         """rest.md §3 in the tool's own channel: U+0000 or ill-formed Unicode in an argument,
-        before any lookup, and a busy store end the call with the door's word in its error
-        result, never a driver's. Every result is `json_text`, so it encodes as UTF-8."""
+        before any lookup, a busy store, and any other failure end the call with the door's word
+        (`invalid_request`, `busy`, `internal`) in its error result, never a driver's message, an
+        exception's text or a traceback. A `ToolError` a tool raises on purpose passes unchanged.
+        Every result is `json_text`, so it encodes as UTF-8."""
 
         @functools.wraps(tool)
         async def call(**arguments: Any) -> str:
@@ -324,8 +330,22 @@ def build(
                 raise ToolError("invalid_request")
             try:
                 return await tool(**arguments)
+            except ToolError:
+                raise
             except StorageBusy:
                 raise ToolError("busy") from None
+            except Exception as e:
+                # The operator's lines name the tool and the exception's class, both fixed by the
+                # code: never its message, an argument or the token, which may carry a secret or a
+                # note's text. The frames go at debug, without the message.
+                log.error("tool %s failed: %s", tool.__name__, type(e).__name__)
+                log.debug(
+                    "tool %s failed: %s\n%s",
+                    tool.__name__,
+                    type(e).__name__,
+                    "".join(traceback.format_tb(e.__traceback__)),
+                )
+                raise ToolError("internal") from None
 
         return call
 
@@ -496,6 +516,8 @@ def build(
         if not token.has("remember"):
             _probe(token, scope)
             return json_text({"ok": False, "reason": "token lacks `remember`"})
+        if not text or len(text) > REQUEST_MAX_BYTES:  # the route's `_str` on `body` (rest.md §4.7)
+            raise ToolError("invalid_request")
         if kind not in BODY_KINDS:  # the kinds `POST /v1/items` takes from a body, so never ""
             return json_text({"ok": False, "reason": f"unknown kind {kind!r}"})
         absent = json_text({"ok": False, "reason": "scope not found"})

@@ -120,6 +120,38 @@ def test_the_mcp_tools_answer_u0000_and_a_busy_store_with_the_doors_words(c):
     assert c.store.inbox_items() == []  # neither wrote
 
 
+def test_an_unexpected_failure_in_a_tool_answers_internal_alone(c, monkeypatch, caplog):
+    """rest.md §3: any other failure ends the call with `internal` in its error result, and
+    no log record at any level carries the exception's text, the note's text or the token: the
+    operator's error line names the tool and the class, the debug one adds the frames alone."""
+    agent = _agent(c)
+    message = f"{DRIVER} MARKER-7f3"  # a frame shows its source line, so the text is not on it
+
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError(message)
+
+    monkeypatch.setattr(c.store, "add", fail)
+
+    async def call():
+        async with Client(build(c, lambda: agent)) as client:
+            return await client.call_tool("egzos_remember", {"text": "NOTE-9c1"})
+
+    with caplog.at_level("DEBUG"):
+        r = asyncio.run(call())
+    assert r.is_error and r.content[0].text.endswith(": internal")
+    seen = r.model_dump_json()
+    for leak in ("MARKER-7f3", "locked", "OperationalError", "Traceback", "NOTE-9c1"):
+        assert leak not in seen
+    ours = [r for r in caplog.records if r.name == "egzos.mcp.server"]
+    assert [r.levelname for r in ours] == ["ERROR", "DEBUG"]
+    assert ours[0].getMessage() == "tool egzos_remember failed: OperationalError"
+    assert "raise sqlite3.OperationalError(message)" in ours[1].getMessage()  # the frames
+    for record in caplog.records:
+        text = record.getMessage() + str(record.exc_info or "") + str(record.exc_text or "")
+        for leak in ("MARKER-7f3", "locked", "Traceback", "NOTE-9c1", agent.secret):
+            assert leak not in text
+
+
 def test_the_cli_answers_u0000_and_a_busy_store_with_the_doors_words(tmp_path, monkeypatch,
                                                                      capsys):
     monkeypatch.setenv("EGZOS_HOME", str(tmp_path / ".egzos"))
@@ -135,6 +167,42 @@ def test_the_cli_answers_u0000_and_a_busy_store_with_the_doors_words(tmp_path, m
         assert main(["--json", "add", "note"]) == 1
     out = capsys.readouterr().out
     assert json.loads(out) == {"error": "busy"} and "locked" not in out
+
+
+def test_the_cli_answers_any_other_failure_internal_and_logs_its_class(tmp_path, monkeypatch,
+                                                                        capsys, caplog):
+    """The word on stderr, never the exception's text or a traceback; the log gets one error
+    line with the class alone and, at debug, the frames without the message."""
+    monkeypatch.setenv("EGZOS_HOME", str(tmp_path / ".egzos"))
+    monkeypatch.delenv("EGZOS_TOKEN", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert main(["init"]) == 0
+
+    def driver_fails(self):
+        raise sqlite3.OperationalError(DRIVER)
+
+    monkeypatch.setattr(Container, "require_token", driver_fails)
+    capsys.readouterr()
+    assert main(["whoami"]) == 1
+    seen = capsys.readouterr()
+    # With no logging set up, Python's last-resort handler may add the error line on stderr.
+    assert seen.out == "" and "Error: internal" in seen.err.splitlines()
+    assert set(seen.err.splitlines()) <= {"Error: internal", "internal failure: OperationalError"}
+    assert main(["--json", "whoami"]) == 1
+    seen = capsys.readouterr()
+    assert json.loads(seen.out) == {"error": "internal"}
+    assert set(seen.err.splitlines()) <= {"internal failure: OperationalError"}
+    caplog.clear()
+    caplog.set_level("DEBUG")
+    assert main(["whoami"]) == 1
+    assert DRIVER not in capsys.readouterr().err
+    ours = [r for r in caplog.records if r.name == "egzos.cli"]
+    assert [r.levelname for r in ours] == ["ERROR", "DEBUG"]
+    assert ours[0].getMessage() == "internal failure: OperationalError"
+    assert "raise sqlite3.OperationalError(DRIVER)" in ours[1].getMessage()  # the frames
+    for record in caplog.records:
+        text = record.getMessage() + str(record.exc_info or "") + str(record.exc_text or "")
+        assert DRIVER not in text and "locked" not in text and "Traceback" not in text
 
 
 def test_a_deeply_nested_body_is_refused_by_its_shape_not_by_recursion(c):

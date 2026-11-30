@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 
@@ -152,8 +153,6 @@ class _AgentConfig:
         self.entries, self.reject_duplicates, self.calls = entries, reject_duplicates, []
 
     def run(self, cmd, **kw):
-        import subprocess
-
         self.calls.append(cmd[:3])
         assert cmd[:2] == ["claude", "mcp"]
         name = cmd[cmd.index("user") + 1]
@@ -161,7 +160,7 @@ class _AgentConfig:
             found = self.entries.pop(name, None) is not None
             return subprocess.CompletedProcess(cmd, 0 if found else 1)
         if self.reject_duplicates and name in self.entries:
-            raise subprocess.CalledProcessError(1, cmd)
+            return subprocess.CompletedProcess(cmd, 1)
         self.entries[name] = cmd[cmd.index("--") + 1 :]
         return subprocess.CompletedProcess(cmd, 0)
 
@@ -180,9 +179,14 @@ def test_connect_apply_replaces_an_entry_written_under_the_old_command(
     for _ in range(2):  # a second run replaces the first, as the first replaced the old one
         capsys.readouterr()
         assert main(["--json", "connect", "--apply"]) == 0
-        assert json.loads(capsys.readouterr().out)["applied"] is True
+        out = json.loads(capsys.readouterr().out)
+        assert out["applied"] is True and out["replaced"] is True
     assert list(agent.entries) == ["egzos"]  # one entry, under the name it always had
     assert agent.entries["egzos"] == ["/opt/bin/egzoscore", "serve", "--mcp"]
+    assert main(["connect", "--apply"]) == 0
+    text = capsys.readouterr().out
+    assert "registered with Claude Code.\nreplaced the earlier `egzos` entry" in text
+    assert "stays live until `egzoscore token revoke`" in text
 
 
 def test_connect_apply_is_not_stopped_by_an_agent_with_no_entry_yet(tmp_path, monkeypatch, capsys):
@@ -191,8 +195,13 @@ def test_connect_apply_is_not_stopped_by_an_agent_with_no_entry_yet(tmp_path, mo
     agent = _AgentConfig({}, reject_duplicates=True)
     monkeypatch.setattr("egzos.cli.subprocess.run", agent.run)
     monkeypatch.setattr("egzos.cli.shutil.which", lambda name: f"/opt/bin/{name}")
+    capsys.readouterr()
     assert main(["--json", "connect", "--apply"]) == 0
+    assert "replaced" not in json.loads(capsys.readouterr().out)
     assert agent.entries == {"egzos": ["/opt/bin/egzoscore", "serve", "--mcp"]}
+    agent.entries.clear()
+    assert main(["connect", "--apply"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("registered with Claude Code.")
 
 
 def test_connect_prints_the_executable_as_egzoscore(tmp_path, monkeypatch, capsys):
@@ -203,3 +212,44 @@ def test_connect_prints_the_executable_as_egzoscore(tmp_path, monkeypatch, capsy
     capsys.readouterr()
     assert main(["--json", "connect"]) == 0
     assert json.loads(capsys.readouterr().out)["command"][-3:] == ["egzoscore", "serve", "--mcp"]
+
+
+@pytest.mark.parametrize("earlier", [True, False], ids=["replaced", "first"])
+def test_a_failed_add_revokes_its_token_and_never_shows_the_secret(
+    tmp_path, monkeypatch, capsys, caplog, earlier
+):
+    """A `claude mcp add` that answers non-zero ends the command in fixed words: the token minted
+    for it is revoked, an earlier entry it took away is named, and the secret is in no output and
+    no log record."""
+    from egzos.container import Container
+
+    monkeypatch.setenv("EGZOS_HOME", str(tmp_path))
+    monkeypatch.delenv("EGZOS_TOKEN", raising=False)
+    assert main(["init"]) == 0
+    c = Container(tmp_path)
+    before = {t.id for t in c.backend.list_tokens()}
+    entries = {"egzos": ["/usr/local/bin/egzos", "serve", "--mcp"]} if earlier else {}
+    secrets = []
+
+    def run(cmd, **kwargs):
+        if cmd[2] == "remove":
+            return subprocess.CompletedProcess(cmd, 0 if entries.pop(cmd[-1], None) else 1)
+        secrets.extend(a.split("=", 1)[1] for a in cmd if a.startswith("EGZOS_TOKEN="))
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr("egzos.cli.subprocess.run", run)
+    monkeypatch.setattr("egzos.cli.shutil.which", lambda name: f"/opt/bin/{name}")
+    capsys.readouterr()
+    caplog.set_level("DEBUG")
+    assert main(["connect", "--apply"]) == 1
+    seen = capsys.readouterr()
+    words = "`claude mcp add` failed (status 1); the token minted for it is revoked"
+    gone = ("; the earlier `egzos` entry is gone, and the token it held stays live until "
+            "`egzoscore token revoke`")
+    assert seen.out == words + (gone if earlier else "") + "\n"
+    minted = [t for t in Container(tmp_path).backend.list_tokens() if t.id not in before]
+    assert len(minted) == 1 and minted[0].revoked
+    assert len(secrets) == 1 and Container(tmp_path).auth.use(secrets[0]) is None
+    logged = "".join(r.getMessage() + str(r.exc_info or "") for r in caplog.records)
+    for leak in ("egz_", secrets[0]):
+        assert leak not in seen.out + seen.err + logged

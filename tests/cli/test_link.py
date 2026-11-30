@@ -198,3 +198,24 @@ def test_grant_rm_ends_the_agents_serving_that_person_on_the_record(home, capsys
     ended = [e for e in Container(home).ledger.tail(5) if e["event"] == "identity.revoke"]
     assert [(e["actor"], e["details"]["kind"]) for e in ended] == [("self", "user"),
                                                                    ("self", "agent")]
+
+
+def test_grant_ls_writes_the_mark_right_after_the_id(home, capsys):
+    _json(capsys, ["link", "--issuer", ISSUER, "--client-id", "c-1", "--sub", "me"])
+    c = Container(home)
+    for client_id, revoked in (("a1", False), ("a2", True)):
+        c.backend.put_agent_registration({
+            "client_id": client_id, "sub": "me", "name": "helper  REVOKED",
+            "capabilities": ["fetch"], "scopes": ["*"], "created_at": "2026-11-14T00:00:00Z",
+            "revoked": revoked})
+    c.identity.grant_user("bob", name="bob", role="reader", scopes=["*"], actor="self",
+                          principal="interactive")
+    c.identity.revoke_user("bob", actor="self", principal="interactive")
+    capsys.readouterr()
+    assert main(["grant", "ls"]) == 0
+    lines = {ln.split()[0] if not ln.startswith("agent ") else ln.split()[1]: ln
+             for ln in capsys.readouterr().out.splitlines()}
+    assert "[revoked]" not in lines["a1"] and lines["a1"].startswith("agent a1 for me  helper")
+    assert lines["a2"].startswith("agent a2 [revoked] for me  helper  REVOKED")
+    assert lines["bob"].startswith("bob [revoked]  bob")
+    assert "[revoked]" not in lines["me"]

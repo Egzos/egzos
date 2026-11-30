@@ -1,0 +1,136 @@
+# Copyright 2026 Ali Sasanian
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+"""What `egzoscore trust pending` and `ls` serve a token that may read less than everything:
+`trust pending` the items in places it covers and the proposals it decides over, `ls` only what it
+covers and holds `fetch` for; the rest is absent (capabilities.md §6). And
+`credential rm`, which removes a credential only as it stands under the lock (rest.md §4.3)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from egzos.cli import main
+from egzos.container import OWNER, Container
+
+KW = {"actor": OWNER, "principal": "interactive"}
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("EGZOS_HOME", str(tmp_path / ".egzos"))
+    monkeypatch.delenv("EGZOS_TOKEN", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert main(["init"]) == 0
+    return tmp_path / ".egzos"
+
+
+def _json(capsys, argv):
+    capsys.readouterr()
+    code = main(["--json", *argv])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _without_fetch(c, token):
+    stored = c.backend.get_token(token.id)
+    stored.capabilities = [x for x in stored.capabilities if x != "fetch"]
+    c.backend.put_token(stored)
+
+
+def _proposal(c, pid, frm, to, item):
+    c.backend.put_proposal({
+        "id": pid, "status": "open", "kind": "move", "items": [item.id], "from": frm.id,
+        "to": to.id, "from_path": c.nodes.path(frm), "to_path": c.nodes.path(to), "audience": [],
+        "audience_delta": [], "blast_radius": 0, "manifest": "m", "reason": "r",
+        "proposed_by": {"actor": OWNER, "principal": "interactive", "client": "cli"},
+        "created_at": "2026-11-29T00:00:00Z"})
+
+
+@pytest.fixture
+def two_projects(home):
+    c = Container(home)
+    owner = c.auth.interactive_token()
+    a = c.nodes.create("project", "alpha", c.nodes.user_root(), token=owner, **KW)
+    b = c.nodes.create("project", "beta", c.nodes.user_root(), token=owner, **KW)
+    t = c.nodes.create("thread", "inner", a, token=owner, **KW)
+    in_a = c.store.add(body="in alpha", scope=a, token=owner, **KW)
+    in_b = c.store.add(body="in beta", scope=b, token=owner, **KW)
+    _proposal(c, "p-inside", a, t, in_a)
+    _proposal(c, "p-across", a, b, in_a)
+    narrow = c.auth.mint(principal="interactive", owner=OWNER, client="tab", role="admin",
+                         scopes=[a.id], actor=OWNER, by_principal="interactive")
+    return c, narrow, in_a, in_b
+
+
+def test_trust_pending_shows_only_what_the_token_reads_or_decides(two_projects, capsys,
+                                                                   monkeypatch):
+    c, narrow, in_a, in_b = two_projects
+    code, out = _json(capsys, ["trust", "pending"])  # the owner sees the whole queue
+    assert code == 0 and {i["id"] for i in out["items"]} == {in_a.id, in_b.id}
+    assert {p["id"] for p in out["proposals"]} == {"p-inside", "p-across"}
+    monkeypatch.setenv("EGZOS_TOKEN", narrow.secret)
+    code, out = _json(capsys, ["trust", "pending"])
+    assert code == 0 and [i["id"] for i in out["items"]] == [in_a.id]
+    assert [p["id"] for p in out["proposals"]] == ["p-inside"]
+    entry = c.ledger.tail(1)[0]["details"]
+    assert entry["items"] == [in_a.id] and entry["proposals"] == ["p-inside"]
+    assert entry["withheld"] == 0
+    capsys.readouterr()
+    assert main(["trust", "pending"]) == 0
+    text = capsys.readouterr().out
+    assert in_b.id not in text and "p-across" not in text and "beta" not in text
+
+
+def _ls_answers(c, capsys, monkeypatch, token):
+    """What `ls --scope alpha`, `ls` and `ls --inbox` answer this token, and what each appends."""
+    monkeypatch.setenv("EGZOS_TOKEN", token.secret)
+    seen = []
+    for argv in (["ls", "--scope", "project:alpha"], ["ls"], ["ls", "--inbox"]):
+        before = len(c.ledger.tail(1000))
+        code, out = _json(capsys, argv)
+        appended = [e["details"] for e in c.ledger.tail(1000)[before:]]
+        seen.append((code, out, [(e["view"], e["items"], e["withheld"]) for e in appended]))
+    return seen
+
+
+def test_ls_answers_a_token_without_fetch_as_one_that_covers_nothing(home, capsys, monkeypatch):
+    c = Container(home)
+    owner = c.auth.interactive_token()
+    a = c.nodes.create("project", "alpha", c.nodes.user_root(), token=owner, **KW)
+    c.store.add(body="in alpha", scope=a, token=owner, **KW)
+    c.store.add(body="captured", token=owner, **KW)
+    beta = c.nodes.create("project", "beta", c.nodes.user_root(), token=owner, **KW)
+    elsewhere = c.auth.mint(principal="client", owner=OWNER, client="far", role="reader",
+                            scopes=[beta.id], actor=OWNER, by_principal="interactive")
+    blind = c.auth.mint(principal="client", owner=OWNER, client="blind", role="contributor",
+                        scopes=["*"], actor=OWNER, by_principal="interactive")
+    _without_fetch(c, blind)
+    uncovered = _ls_answers(c, capsys, monkeypatch, elsewhere)
+    assert uncovered[0][:2] == (1, {"error": "scope not found"}) and uncovered[0][2] == []
+    assert uncovered[1][1] == [] and uncovered[2][1] == []
+    assert _ls_answers(c, capsys, monkeypatch, blind) == uncovered
+
+
+def test_credential_rm_reads_again_under_the_lock(home, capsys, monkeypatch):
+    c = Container(home)
+    c.backend.put_credential({
+        "id": "cred-1", "person": "user:alice", "credential_id": "x", "public_key": "y",
+        "sign_count": 0, "rp_id": "egzos.io", "name": "phone", "created_at": "2026-11-29T00:00:00Z",
+        "last_used": None, "removed": False})
+    real_get = type(c.backend).get_credential
+    raced = []
+
+    def get_credential(self, credential_id):
+        seen = real_get(self, credential_id)
+        if not raced:  # another removal lands between this first read and the lock
+            raced.append(True)
+            other = Container(home)
+            other.confirm.remove(other.auth.interactive_token(), seen)
+        return seen
+
+    monkeypatch.setattr(type(c.backend), "get_credential", get_credential)
+    code, out = _json(capsys, ["credential", "rm", "cred-1"])
+    assert code == 1 and out == {"error": "no credential with that id"}
+    removals = [e for e in Container(home).ledger.tail(50) if e["event"] == "identity.credential"]
+    assert len(removals) == 1
