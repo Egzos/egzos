@@ -79,8 +79,6 @@ class Store:
         actor: str,
         principal: str,
     ) -> ContextItem:
-        if not token.has("remember"):
-            raise StoreError("token lacks `remember`")
         if body is None and file is None and upload is None:
             raise StoreError("nothing to add")
         kind = kind or ("artifact" if file or upload else "memory")
@@ -95,9 +93,13 @@ class Store:
             opened_thread = Node(id=ulid(), type="thread", name="", parent=inbox.id)
             scope = opened_thread
 
-        # remember is same-scope only (v0.3 §5): the token must cover where the write lands.
+        # remember is same-scope only (v0.3 §5): the token must cover where the write lands. A
+        # token lacking `remember` gets the uncovered answer, at the same place, so neither the
+        # text nor what was checked first tells the two apart (capabilities.md §6 clause 1).
         anchor = scope if opened_thread is None else self.nodes.inbox()
-        if self.covers is not None and anchor is not None and not self.covers(token, anchor):
+        covers = self.covers
+        uncovered = covers is not None and anchor is not None and not covers(token, anchor)
+        if not token.has("remember") or uncovered:
             raise StoreError("scope not found")  # silence-not-errors
 
         content: dict[str, Any] = {}

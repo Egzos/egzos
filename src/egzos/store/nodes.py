@@ -156,9 +156,10 @@ class NodeService:
             raise StructureError(f"cannot create a container of type {type!r}")
         if type == "uxo":
             raise StructureError("uxo is undefined and is not instantiated until defined (R11)")
-        # Structure-creation is a permission (v0.3 §2): threads/projects baseline, the rest admin.
+        # Structure-creation is a permission (v0.3 §2): threads/projects baseline, the rest admin,
+        # refused as a parent that is absent (capabilities.md §6 clause 1).
         if type not in BASELINE_CREATE and not token.has("admin"):
-            raise StructureError(f"creating a {type} needs admin at the parent scope")
+            raise StructureError("scope not found")
         node = Node(id=ulid(), type=type, name=name, parent=parent.id)
         with self.backend.atomic():  # the node and its entry, together (GHSA-2478-6jv5-83ff)
             if self.backend.get_node(parent.id) is None:  # read again under the lock (rest.md §4.8)

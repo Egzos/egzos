@@ -515,12 +515,12 @@ def build(
         # neither answer turns on what `scope` names (rest.md §3).
         if not token.has("remember"):
             _probe(token, scope)
-            return json_text({"ok": False, "reason": "token lacks `remember`"})
+            return SCOPE_ABSENT  # as a scope that is absent (capabilities.md §6 clause 1)
         if not text or len(text) > REQUEST_MAX_BYTES:  # the route's `_str` on `body` (rest.md §4.7)
             raise ToolError("invalid_request")
         if kind not in BODY_KINDS:  # the kinds `POST /v1/items` takes from a body, so never ""
             return json_text({"ok": False, "reason": f"unknown kind {kind!r}"})
-        absent = json_text({"ok": False, "reason": "scope not found"})
+        absent = SCOPE_ABSENT
         reads = token.has("fetch")  # paths are named only to who could list them (rest.md §3)
         try:
             node = _scope(scope, token) if scope else None
