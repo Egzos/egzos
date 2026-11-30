@@ -172,6 +172,88 @@ def test_a_read_that_found_no_connection_after_the_act_is_internal(c, monkeypatc
     assert [item.content["body"] for _, item in c.store.inbox_items()] == ["once"]  # saved once
 
 
+def test_the_door_logs_an_internal_failure_by_its_class_and_each_class_once_a_period(
+        c, monkeypatch, caplog):
+    """rest.md §3 (#509): the operator's error line names the failure's class, the debug one adds
+    the frames, and no record at any level carries the exception's text, the note's text or the
+    token. A class already logged in the period logs nothing; its next line says how many it left
+    out. `busy` and a refusal log nothing."""
+    from egzos.api.app import FAILURE_LINE_SECONDS
+
+    agent, door, now = _agent(c), Door(c), [1000.0]
+    door.clock = lambda: now[0]
+    message = f"{DRIVER} MARKER-7f3"  # a frame shows its source line, so the text is not on it
+
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError(message)
+
+    def busy(*args, **kwargs):
+        raise StorageBusy(message)
+
+    client = TestClient(create_app(c, door=door))
+    post = lambda: client.post("/v1/items", headers=_bearer(agent),  # noqa: E731
+                               json={"body": "NOTE-9c1"})
+    with caplog.at_level("DEBUG"):
+        assert client.get("/v1/fetch").status_code == 401  # a refusal
+        monkeypatch.setattr(c.store, "add", busy)
+        _shape(post(), 503, b'{"error":"busy"}')
+        ours = lambda: [r for r in caplog.records if r.name == "egzos.api.app"]  # noqa: E731
+        assert ours() == []  # neither is a failure of the door's
+        monkeypatch.setattr(c.store, "add", fail)
+        for _ in range(3):
+            _shape(post(), 500, b'{"error":"internal"}')
+        assert [r.levelname for r in ours()] == ["ERROR", "DEBUG"]  # once, for the three
+        assert ours()[0].getMessage() == "internal failure: OperationalError"
+        assert "raise sqlite3.OperationalError(message)" in ours()[1].getMessage()  # the frames
+        monkeypatch.setattr(c.store, "add", lambda **kw: {}["a class of its own"])
+        _shape(post(), 500, b'{"error":"internal"}')
+        assert ours()[2].getMessage() == "internal failure: KeyError"  # each class has its line
+        monkeypatch.setattr(c.store, "add", fail)
+        now[0] += FAILURE_LINE_SECONDS
+        _shape(post(), 500, b'{"error":"internal"}')
+    assert [r.getMessage() for r in ours() if r.levelname == "ERROR"] == [
+        "internal failure: OperationalError", "internal failure: KeyError",
+        "internal failure: OperationalError (2 more since its last line)"]
+    for record in caplog.records:
+        text = record.getMessage() + str(record.exc_info or "") + str(record.exc_text or "")
+        for leak in ("MARKER-7f3", "locked", "Traceback", "NOTE-9c1", agent.secret):
+            assert leak not in text
+
+
+def test_the_door_logs_a_busy_answered_for_want_of_a_connection_once_a_period(c, monkeypatch,
+                                                                              caplog):
+    """rest.md §3 (#508, #509): the `busy` answered before a route because a read found no
+    connection leaves one warning in fixed words, the next one after the period saying how many it
+    left out; a `busy` for the write lock leaves none, as before."""
+    from egzos.api.app import FAILURE_LINE_SECONDS
+
+    agent, door, now = _agent(c), Door(c), [1000.0]
+    door.clock = lambda: now[0]
+    client = TestClient(create_app(c, door=door))
+
+    def away(*args, **kwargs):
+        raise StorageAway(f"{DRIVER} MARKER-7f3")
+
+    def busy(*args, **kwargs):
+        raise StorageBusy(f"{DRIVER} MARKER-7f3")
+
+    ours = lambda: [(r.levelname, r.getMessage()) for r in caplog.records  # noqa: E731
+                    if r.name == "egzos.api.app"]
+    with caplog.at_level("DEBUG"):
+        monkeypatch.setattr(Throttle, "holds", busy)
+        _shape(client.get("/v1/fetch", headers=_bearer(agent)), 503, b'{"error":"busy"}')
+        assert ours() == []  # the write lock's `busy`: no line
+        monkeypatch.setattr(Throttle, "holds", away)
+        for _ in range(3):
+            _shape(client.get("/v1/fetch", headers=_bearer(agent)), 503, b'{"error":"busy"}')
+        assert ours() == [("WARNING", "no usable connection to the database: busy answered")]
+        now[0] += FAILURE_LINE_SECONDS
+        _shape(client.get("/v1/fetch"), 503, b'{"error":"busy"}')
+    assert ours()[1:] == [("WARNING", "no usable connection to the database: busy answered "
+                                      "(2 more since its last line)")]
+    assert not [r for r in caplog.records if "MARKER-7f3" in r.getMessage() + str(r.exc_info)]
+
+
 def test_the_mcp_tools_answer_u0000_and_a_busy_store_with_the_doors_words(c):
     agent = _agent(c)
     server = build(c, lambda: agent)

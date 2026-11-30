@@ -41,6 +41,7 @@ import json
 import logging
 import re
 import time
+import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -328,6 +329,11 @@ def _str(value: Any, *, optional: bool = False, limit: int = REF_MAX) -> str | N
     return value
 
 
+#: The door's line for a kind of failure is written at most once in this many seconds (#509): a
+#: request needs no credential to reach the door's catch-all while a store is failing.
+FAILURE_LINE_SECONDS = 60.0
+
+
 class Door:
     """The door over one container: the credential, the throttle and the routes' shared reads."""
 
@@ -337,6 +343,44 @@ class Door:
             container.backend, container.ledger, throttle_key(container.home),
             atomic=container.backend.atomic,
         )
+        self.clock: Callable[[], float] = time.monotonic
+        # A kind (a failure's class name; None for `away`'s warning): its last line, left out since.
+        self._said: dict[str | None, tuple[float, int]] = {}
+
+    def _line(self, kind: str | None) -> str | None:
+        """Whether `kind` gets a line now: what to end it with (how many of the kind were left out
+        since its last line, or nothing), or None while that line is younger than
+        `FAILURE_LINE_SECONDS`. So no caller fills the log while a store is failing; what is
+        remembered is one pair a kind, and the kinds are the code's."""
+        now = self.clock()
+        at, left = self._said.get(kind, (None, 0))
+        if at is not None and now - at < FAILURE_LINE_SECONDS:
+            self._said[kind] = (at, left + 1)
+            return None
+        self._said[kind] = (now, 0)
+        return f" ({left} more since its last line)" if left else ""
+
+    def failed(self, e: BaseException) -> None:
+        """The operator's lines for an `internal` answer (rest.md §3; #509): the failure's class at
+        error and its frames at debug, both fixed by the code; never its message, an argument or
+        the token, which can carry a path, a driver's detail, a note's text or a secret. One line
+        a class in the period (`_line`)."""
+        kind = type(e).__name__
+        more = self._line(kind)
+        if more is None:
+            return
+        log.error("internal failure: %s%s", kind, more)
+        log.debug("internal failure: %s\n%s", kind, "".join(traceback.format_tb(e.__traceback__)))
+
+    def away(self) -> None:
+        """The operator's line for a `busy` answered before any route ran because a read found no
+        connection to the database (rest.md §3; #508): a warning in fixed words, which name no
+        address, once in the period. Nothing else records that answer: the chain is out of reach
+        with the database. "No usable connection" is true of each way there: none could be opened,
+        none was tried inside the pause, or the one opened was a server in recovery."""
+        more = self._line(None)
+        if more is not None:
+            log.warning("no usable connection to the database: busy answered%s", more)
 
     def origins(self) -> set[str]:
         return set((self.c.config_value("identity.browser_origins") or "").split())
@@ -491,7 +535,9 @@ def create_app(
                 # §3 (#508): a read found no connection to the database before any route ran
                 # (the origins, the metadata, the throttle or the token check), so nothing of an
                 # act was written: `busy`, to every caller alike. Inside a route it is `internal`.
+                d.away()
                 return out(busy())
+            d.failed(e)
             return out(_json(500, {"error": "internal"}))
 
     async def admit(request: Request, call_next, out, cors: dict[str, str]) -> Response:
