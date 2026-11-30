@@ -1844,7 +1844,7 @@ steps. **a1p**, and **not running** until its code lands.
 it answers `409` with `{"error": "name_taken", "node": <id>}`, that place's id. A name whose fold
 equals the fold of such a place's name, and that is not equal to it, answers `409` with
 `{"error": "name_too_close"}`. A name is §3's `400` where its fold, or the fold of the name with its
-trailing run of digits, spaces and marks dropped, equals the fold of any of `inbox`, `global`,
+leading and trailing runs of digits, spaces and marks dropped, equals the fold of any of `inbox`, `global`,
 `home`, `root`, `trash`, `deleted`, `egzos`, `admin`, `owner`, `you`, `verified`, `unverified`,
 `agent`, `new`, `here`, `more`, `itself`, `next page`, `private`, `personal`, `only you`,
 `only me`, `secret`, `shared` or `self`, written in lower case, with a capital first letter, or in
@@ -1854,8 +1854,8 @@ until its code lands.
 **The order of checks** at `POST /v1/scopes` for an agent's grant: the body and the name's shape
 (`400`); the parent found and covered, `organize` and `fetch` held, and the kind and the parent's
 kind allowed (§3's refusal, with its probe); then, under the write lock in which the place is
-written, the parent found again by its id, its kind, the name against its siblings (`409`), and
-the bound and the nesting (`429`). Neither `name_taken`, `name_too_close` nor `too_many_places`
+written, the grant read again and held to the same test, the parent found again by its id, its
+kind, the name against its siblings (`409`), and the bound and the nesting (`429`). Neither `name_taken`, `name_too_close` nor `too_many_places`
 answers about a parent the caller does not cover. **a1p**, and **not running** until its code
 lands.
 
@@ -1897,8 +1897,8 @@ is empty: no live item is in it; no live place is under it; no held or orphaned 
 no open proposal names it; and no artifact removed from it has its bytes in the place for deleted
 bytes within their 30 days (`storage.md` §4). Where that place cannot be read, or the place is not
 empty, the answer, to a caller that covers it, is `409` with `{"error": "not_empty"}`. The removal
-runs under the same write lock as the writes that land in a place, marks the node removed
-(`storage.md` §3), and appends `node.remove`. No read finds a removed node, and a grant, a
+runs under the same write lock as the writes that land in a place, with what the caller holds on
+the place read again under it, marks the node removed (`storage.md` §3), and appends `node.remove`. No read finds a removed node, and a grant, a
 registration or a token that names one covers nothing there. The inbox, the personal root and
 `global` are never removed. **decided**, and **not running** until its code lands.
 
@@ -1918,7 +1918,8 @@ running** until its code lands.
 `made_by` becomes null and the place stops counting toward that agent's bound; `named_by` stays
 until a person renames the place (§4.5), and a person's rename makes both null. It appends
 `node.keep`. **decided**, and **not running** until its code lands. It needs `organize` and
-`fetch` on the place, as removing it does, since it answers the node. Kept on a place no agent
+`fetch` on the place, as removing it does, since it answers the node, read again under the write
+lock in which it lands. Kept on a place no agent
 made, or one already kept, it answers the node as it is, changes nothing, appends no `node.keep`,
 and appends `context.fetch`, as a read of the node does. **a1p**, and **not running** until its
 code lands.
