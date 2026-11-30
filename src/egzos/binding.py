@@ -10,7 +10,8 @@ of the newest entry it has seen, none of them secret. Every open checks the two 
 serves, and stops with `HomeBindingError`. The connection string is the host's secret: it is read
 from the environment where it is used, kept by the postgres backend in memory alone so that it can
 open a new connection once its own has ended (`storage.md` §3.6), and written to no file or
-message; a driver's error, which can echo it, is never chained to the one raised.
+message; a driver's error, which can echo it, is never chained to the one raised, and only its
+class, or a fixed phrase it holds, chooses which fixed words the stop says.
 
 The six `EGZOS_BLOBS_S3_*` variables name an object store beside a named database; none set, blobs
 stay in the home's `blobs/`. The binding records the blob root, `"home"` or the store's endpoint,
@@ -80,6 +81,27 @@ _CASES = {
     "blobs-endpoint": "EGZOS_BLOBS_S3_ENDPOINT is not an endpoint the object store can use: check "
                       "its scheme, host and port",
 }
+#: Why the database EGZOS_DATABASE_URL names could not be opened (#475), each in fixed words: the
+#: driver's own text, which can echo the connection string, is never shown.
+_WHY = {why: f"the database EGZOS_DATABASE_URL names {how}: it never falls back to a local store"
+        for why, how in [
+            ("schema", "holds no egzos schema this container may read"),
+            ("untrusted", "cannot be reached (the certificate is not trusted)"),
+            ("another-name", "cannot be reached (the certificate is for another name)"),
+            ("timeout", "cannot be reached (timed out)"),
+            ("refused", "cannot be reached (refused)"),
+            ("no-name", "cannot be reached (the name did not resolve)"),
+            ("sign-in", "cannot be reached (the sign-in was refused)"),
+            ("connect", "cannot be reached (could not connect)")]}
+#: The fixed phrases a failed connection is told apart by, where no class tells it: libpq's own
+#: for the two certificate failures and a refused sign-in, the driver's for a name, the system's
+#: for a refused port and for its own time limit, where it ends the attempt before the driver's.
+#: Each is English where the server and the system speak it; any other text takes the last clause.
+_PHRASES = (("does not match host name", "another-name"),
+            ("certificate verify failed", "untrusted"),
+            ("password authentication failed", "sign-in"),
+            ("failed to resolve host", "no-name"), ("Connection refused", "refused"),
+            ("timed out", "timeout"))
 
 
 class HomeBindingError(RuntimeError):
@@ -87,9 +109,25 @@ class HomeBindingError(RuntimeError):
     not belong together, or the database or the object store cannot be used. `case` names which;
     the message names the variables, never a value."""
 
-    def __init__(self, case: str, unset: tuple[str, ...] = ()):
-        self.case = case
-        super().__init__(f"the container stops ({case}): {_CASES[case]}{', '.join(unset)}")
+    def __init__(self, case: str, unset: tuple[str, ...] = (), why: str | None = None):
+        self.case, self.why = case, why
+        text = _CASES[case] if why is None else _WHY[why]
+        super().__init__(f"the container stops ({case}): {text}{', '.join(unset)}")
+
+
+def _why(error: Exception, connected: bool) -> str:
+    """Which `_WHY` clause a driver's `error` takes (#475): by its class, and its text only for a
+    fixed phrase (`_PHRASES`), copied nowhere. `connected`: the connection opened and a read
+    failed. Never raises, inside the `except` that caught `error`."""
+    from psycopg import errors
+
+    if connected:
+        return "schema" if isinstance(error, (errors.UndefinedTable, errors.InvalidSchemaName,
+                                              errors.InsufficientPrivilege)) else "connect"
+    if isinstance(error, errors.ConnectionTimeout):
+        return "timeout"
+    text = str(error)
+    return next((why for phrase, why in _PHRASES if phrase in text), "connect")
 
 
 def _endpoint_fault(endpoint: str) -> str | None:
@@ -225,17 +263,17 @@ class HomeBinding:
         if psycopg is None:
             raise HomeBindingError("driver")
         self._error = (psycopg.Error, DatabaseStopped)
-        backend, case = None, "unreachable"
+        backend, case, why = None, "unreachable", None
         try:
             backend = PostgresBackend(os.environ[DATABASE_URL], SCHEMA)
             case = self._check(backend, bound)
-        except psycopg.Error:
-            pass  # its message can echo the connection string: raised below, unchained
+        except psycopg.Error as error:  # its message can echo the connection string: read for a
+            why = _why(error, backend is not None)  # fixed clause, and raised below, unchained
         finally:
             if case and backend is not None:
                 backend.db.close()
         if case:
-            raise HomeBindingError(case)
+            raise HomeBindingError(case, why=why)
         return backend
 
     def _read(self) -> dict[str, Any] | None:

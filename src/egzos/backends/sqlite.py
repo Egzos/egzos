@@ -28,11 +28,11 @@ from egzos.backends.base import (
     DUE_ORDER,
     PUT_DELETED,
     ChainConflict,
+    PlaceSaid,
     deleted_row,
     first_copy,
     live_node,
     naming,
-    place_ready,
     refuse_nul,
     tombstoned,
     utc,
@@ -159,7 +159,7 @@ class SqliteBackend:
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
-        self._missing: str | None = None  # and the piece that answer found missing
+        self._said = PlaceSaid()  # and what its answers have said (#475)
 
     @contextmanager
     def atomic(self):
@@ -381,6 +381,7 @@ class SqliteBackend:
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:
         """Every object of the place as `_PLACE` writes it, its JSON functions run; no `role`."""
+        unread = False
         try:
             self.db.execute("SELECT json_valid('{}')").fetchone()
             found = {f"{t} {n}": sql for t, n, sql in self.db.execute(
@@ -388,8 +389,8 @@ class SqliteBackend:
                 " OR name IN ('uploads_item', 'items_sha256', 'audit_subject')")}
             missing = next((n for n, text in _WRITTEN.items() if found.get(n) != text), None)
         except sqlite3.Error:
-            missing = "the store could not be read"
-        self._indexed, self._missing = place_ready(missing, self._missing), missing
+            missing, unread = "the store could not be read", True
+        self._indexed = self._said.answer(missing, unread=unread)
         return self._indexed
 
     # -- audit --------------------------------------------------------------------------

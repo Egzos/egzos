@@ -39,6 +39,7 @@ from egzos.backends.base import (
     DUE_ORDER,
     PUT_DELETED,
     ChainConflict,
+    PlaceSaid,
     deleted_row,
     first_copy,
     live_node,
@@ -421,7 +422,7 @@ class PostgresBackend:
         self._clock, self._failed_at = time.monotonic, None  # the last failed attempt's time
         self._reading = False  # inside `_read`'s one statement or savepoint, outside any block
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
-        self._missing: str | None = None  # and the piece that answer found missing
+        self._said = PlaceSaid()  # and what its answers have said (#475)
         quoted = Identifier(schema).as_string(self.db)  # a string, valid on any later connection
         self._reads = {name: query.format(s=quoted) for name, query in [
             ("ITEMS_NAMING", ITEMS_NAMING), ("ITEMS_NAMING_ANY", ITEMS_NAMING_ANY),
@@ -772,12 +773,13 @@ class PostgresBackend:
             with self.db.transaction(force_rollback=True):
                 self.db.execute("SET LOCAL search_path = pg_catalog, pg_temp")
                 return self._place_missing(role)
+        unread = False
         try:
             missing = self._read(read)
         except psycopg.Error:
-            missing = "the database could not be read"
+            missing, unread = "the database could not be read", True
         if role is None:
-            self._indexed, self._missing = place_ready(missing, self._missing), missing
+            self._indexed = self._said.answer(missing, unread=unread)
             if self.db.broken:  # an answer from a connection that ended is read again next time
                 self._indexed = None
             return missing is None
