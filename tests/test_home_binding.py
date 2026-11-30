@@ -418,10 +418,8 @@ def test_a_later_connection_to_a_restored_database_stops_and_the_close_records_n
     from psycopg.sql import SQL, Identifier
 
     from egzos.backends.postgres import DatabaseStopped
-
     db.use(place := db.place())
-    c = db.open(tmp_path)
-    c.init()
+    (c := db.open(tmp_path)).init()
     _fetch(c)
     before = (tmp_path / BINDING_FILE).read_bytes()
     pid = c.backend.db.info.backend_pid
@@ -432,8 +430,7 @@ def test_a_later_connection_to_a_restored_database_stops_and_the_close_records_n
     db.owner.execute("SELECT pg_terminate_backend(%s)", (pid,))
     assert any(not db.owner.execute("SELECT 1 FROM pg_stat_activity WHERE pid = %s",
                                     (pid,)).fetchone() for _ in range(5000))  # gone, no sleep
-    with pytest.raises(DatabaseStopped):
-        _fetch(c)
+    pytest.raises(DatabaseStopped, _fetch, c)
     c.close()
     assert (tmp_path / BINDING_FILE).read_bytes() == before
     _stops("restored", tmp_path, place.password, place.url)

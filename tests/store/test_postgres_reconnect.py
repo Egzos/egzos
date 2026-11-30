@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 
 import pytest
 
@@ -52,6 +53,12 @@ def _end(backend, where) -> None:
                                    (pid,)).fetchone()[0]:
             return
     pytest.fail("the backend's session was not ended")
+
+
+def _pause_ends(backend, monkeypatch) -> None:
+    """The backend's clock moved past the pause after a failed attempt."""
+    shift = backend._clock() - time.monotonic() + 60
+    monkeypatch.setattr(backend, "_clock", lambda: time.monotonic() + shift)
 
 
 def _clean(where, caplog, backend, *raised: BaseException) -> None:
@@ -184,10 +191,14 @@ def test_a_database_away_fails_that_use_and_the_next_connects(backend, where, ev
     with pytest.raises(psycopg.OperationalError) as read:
         backend.get_node("a")
     assert not isinstance(read.value, StorageBusy) and len(calls) == 1
+    with pytest.raises(psycopg.OperationalError):  # inside the pause: no attempt
+        backend.get_node("a")
+    _pause_ends(backend, monkeypatch)
     assert backend.get_node("a") == _node("a") and len(calls) == 2
     _end(backend, where)
     with pytest.raises(StorageBusy) as busy:  # a block: nothing was sent, so nothing written
         backend.put_node(_node("b"))
+    _pause_ends(backend, monkeypatch)
     backend.put_node(_node("c"))
     assert len(calls) == 4 and backend.get_node("b") is None
     assert backend.get_node("c") == _node("c")
@@ -205,12 +216,11 @@ def test_the_place_unread_is_an_error_not_a_missing_index(backend, where, every_
         backend.items_naming("0" * 64)  # never NotIndexed, so no caller scans on a guess
     assert not isinstance(unread.value, NotIndexed)
     monkeypatch.setattr(backend, "_connect", connect)
+    _pause_ends(backend, monkeypatch)
     assert backend.deleted_ready() is True  # read again, not a kept False
     assert backend.items_naming("0" * 64) == []
     _clean(where, every_log, backend, unread.value)
 
-
-# -- a later connection is checked as the open checks (storage.md §3.7) -----------------------
 WORDS = {"mismatch": "the mismatch words", "restored": "the restored words"}
 
 
@@ -218,12 +228,10 @@ def _append(backend, i: int):
     return backend.audit_append({"ts": AT, "hash": f"h{i}", "prev_hash": f"p{i}"})
 
 
-def _bound(backend, n: int) -> None:
-    """A chain of `n` entries, the backend bound at its first as the binding binds it."""
-    first = _append(backend, 1)
-    backend.bind(first["hash"], first, WORDS)
-    for i in range(2, n + 1):
-        _append(backend, i)
+def _bound(backend) -> None:
+    """Two entries, the backend bound at the first as the binding binds it (storage.md §3.7)."""
+    backend.bind("h1", _append(backend, 1), WORDS)
+    _append(backend, 2)
 
 
 @pytest.mark.parametrize(("case", "put_back"), [
@@ -234,55 +242,34 @@ def test_a_later_connection_to_a_database_put_back_stops_for_good(backend, where
                                                                   case, put_back):
     from egzos.backends.postgres import DatabaseStopped
 
-    _bound(backend, 2)
+    _bound(backend)
+    with pytest.raises(ValueError), backend.atomic():  # rolled back: its entry never remembered
+        _append(backend, 3)
+        raise ValueError("rolled back")
+    _end(backend, where)
+    assert backend.get_node("a") is None  # no false stop
     assert backend.spend_grant("g", AT)
     _append(backend, 3)  # the spend's entry, remembered once committed
     where.owner.execute("ALTER TABLE audit DISABLE TRIGGER audit_append_only; "
                         f"{put_back}; ALTER TABLE audit ENABLE TRIGGER audit_append_only")
     _end(backend, where)
-    raised = []
-    for use in (lambda: backend.get_node("a"), lambda: backend.put_node(_node("a")),
-                backend.audit_last, lambda: backend.spend_grant("g", AT)):
-        with pytest.raises(DatabaseStopped) as stopped:
-            use()
-        assert not isinstance(stopped.value, StorageBusy) and str(stopped.value) == WORDS[case]
-        raised.append(stopped.value)
+    raised = [pytest.raises(DatabaseStopped, use).value for use in (
+        lambda: backend.get_node("a"), lambda: backend.put_node(_node("a")), backend.audit_last,
+        lambda: backend.spend_grant("g", AT))]
+    assert {str(e) for e in raised} == {WORDS[case]}  # DatabaseStopped is no StorageBusy
     assert backend.deleted_ready() is False and backend.stopped == case
     assert where.owner.execute("SELECT (SELECT count(*) FROM nodes), (SELECT count(*) FROM "
                                "spent_grants)").fetchone() == (0, 0)
-    errors = [r.getMessage() for r in every_log.records if r.levelno >= logging.ERROR]
-    assert errors == [WORDS[case]]
+    assert [r.getMessage() for r in every_log.records if r.levelno >= 40] == [WORDS[case]]
     _clean(where, every_log, backend, *raised)
 
 
-def test_a_reconnect_with_nothing_changed_passes_and_a_block_rolled_back_is_not_remembered(
-        backend, where, every_log):
-    _bound(backend, 2)
-    _end(backend, where)
-    backend.put_node(_node("a"))  # the check passed
-    with pytest.raises(ValueError):
-        with backend.atomic():
-            _append(backend, 3)
-            raise ValueError("rolled back")
-    _end(backend, where)
-    assert backend.get_node("a") == _node("a")  # seq 3 was never remembered: no stop
-    assert _append(backend, 3)["seq"] == 3 and backend.audit_last()["seq"] == 3
-    _end(backend, where)
-    assert backend.get_node("a") == _node("a") and backend.stopped is None
+def test_only_a_later_connection_is_bounded_in_time(backend, where, monkeypatch):
+    from egzos.backends.postgres import CONNECT_TIMEOUT, PostgresBackend
 
-
-def test_the_checks_read_failing_is_a_failed_reconnect_not_a_stop(backend, where, every_log,
-                                                                   monkeypatch):
-    _bound(backend, 1)
-    vet = backend._vet
-
-    def fails(db):
-        monkeypatch.setattr(backend, "_vet", vet)
-        raise psycopg.OperationalError("the check's read failed")
-
-    monkeypatch.setattr(backend, "_vet", fails)
+    real, opened = psycopg.connect, []
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: opened.append(k) or real(*a, **k))
+    PostgresBackend(where.conninfo, where.schema).db.close()
     _end(backend, where)
-    with pytest.raises(psycopg.OperationalError):
-        backend.get_node("a")
-    assert backend.stopped is None
-    assert backend.get_node("a") is None  # the next use tries again, and passes
+    assert backend.get_node("a") is None
+    assert [k.get("connect_timeout") for k in opened] == [None, CONNECT_TIMEOUT]

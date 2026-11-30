@@ -54,14 +54,18 @@ log = logging.getLogger(__name__)
 
 
 class DatabaseStopped(RuntimeError):
-    """A later connection failed the binding's checks (storage.md §3.7): this backend reads and
-    writes nothing more for the life of the process. Never `StorageBusy`: the door answers
-    `internal`, not "busy, ask again"."""
+    """A later connection failed the binding's checks (storage.md §3.7): nothing more is read or
+    written for the life of the process. Never `StorageBusy`: the door answers `internal`."""
 
 
 #: How long a writer waits for the container's write lock before it raises `StorageBusy`
 #: (storage.md §3.6): sqlite's busy timeout.
 LOCK_TIMEOUT = "10s"
+
+#: A later connection is opened within this many seconds, and after a failed attempt none is
+#: made for `RETRY_PAUSE` seconds (storage.md §3.6): a request finding the pause fails at once.
+CONNECT_TIMEOUT = 5
+RETRY_PAUSE = 5.0
 
 #: storage.md §3.7. Documents are the JSON text the backend wrote, never `jsonb`. `write_order`
 #: is sqlite's rowid: a replaced record moves to the end of its list. Columns that are ordered,
@@ -407,7 +411,10 @@ class PostgresBackend:
         # connection once this one has ended, and never logged, raised or shown.
         self._conninfo = conninfo
         self._schema = schema
+        self._later: dict[str, Any] = {}  # the first connection is opened as before
         self.db = self._connect()
+        self._later = {"connect_timeout": CONNECT_TIMEOUT}
+        self._clock, self._failed_at = time.monotonic, None  # the last failed attempt's time
         self._reading = False  # inside `_read`'s one statement or savepoint, outside any block
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
         self._missing: str | None = None  # and the piece that answer found missing
@@ -421,19 +428,15 @@ class PostgresBackend:
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
-        # The home's binding (storage.md §3.7), once its checks pass: the first entry's hash, the
-        # newest entry this process knows was committed, `(seq, hash)`, and the stops' words.
-        self._first: str | None = None
-        self.seen: tuple[int, str] | None = None
-        self._words: dict[str, str] = {}
-        self.stopped: str | None = None  # the stop a later connection met, for good
+        # The binding's (§3.7): the first entry's hash, the newest entry this process knows was
+        # committed, `(seq, hash)`, the stops' words, and the stop a later connection met, for good.
+        self._first, self.seen, self._words, self.stopped = None, None, {}, None
 
     def __repr__(self) -> str:
         return f"<PostgresBackend schema={self._schema!r}>"  # never the connection string
 
     def bind(self, first: str, last: dict[str, Any], words: dict[str, str]) -> None:
-        """Set by the home's binding once its checks pass: every later connection is checked
-        against `first` and the newest entry known committed, from `last` on."""
+        """Set by the home's binding once its checks pass, for `_vet` to check against."""
         self._first, self.seen, self._words = first, (last["seq"], last["hash"]), words
 
     def _advance(self, seq: int, hash: str) -> None:
@@ -444,7 +447,7 @@ class PostgresBackend:
     def _connect(self) -> psycopg.Connection[Any]:
         """A connection in the state every statement here expects: autocommit, the schema first on
         its search path. Nothing else is tied to a connection: the lock is per transaction."""
-        db = psycopg.connect(self._conninfo, autocommit=True)
+        db = psycopg.connect(self._conninfo, autocommit=True, **self._later)
         try:
             db.execute(SQL("SET search_path TO {}").format(Identifier(self._schema)))
         except BaseException:
@@ -458,6 +461,9 @@ class PostgresBackend:
         database cannot be reached: its error, which can name the host, is not raised."""
         if self.stopped:
             raise DatabaseStopped(self._words[self.stopped])
+        if self._failed_at is not None and self._clock() - self._failed_at < RETRY_PAUSE:
+            return False  # no network inside the pause
+        self._failed_at = self._clock()
         try:
             fresh = self._connect()
         except psycopg.Error:
@@ -467,6 +473,7 @@ class PostgresBackend:
         except psycopg.Error:  # its read failed: a failed reconnect, as an unreachable database
             fresh.close()
             return False
+        self._failed_at = None
         if case:
             fresh.close()
             self.stopped = case
@@ -829,10 +836,8 @@ class PostgresBackend:
 
     def audit_last(self) -> dict[str, Any] | None:
         rows = self._all("SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT 1")
-        if not rows:
-            return None
-        last = {**json.loads(rows[0][1]), "seq": rows[0][0]}
-        if not self._depth:  # outside any block every row read is committed
+        last = {**json.loads(rows[0][1]), "seq": rows[0][0]} if rows else None
+        if last is not None and not self._depth:  # outside any block, every row read is committed
             self._advance(last["seq"], last["hash"])
         return last
 
