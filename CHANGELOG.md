@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and item in it and under it is the caller's and one the caller can read, read from the entries
   that made them (`copy_entry(..., made=True)`, `storage.md` §3.8); otherwise `409 not_empty`.
   One removal touches at most 2,000 items, 16 MiB of items as the store writes them and 100
-  places, and puts at most 30 of an agent's files in the place for deleted bytes; a place far past that is read no further and answered the `409`
+  places, and records at most 500 of an agent's files for the place for deleted bytes; a place
+  far past that is read no further and answered the `409`
   with no counts. The first request reads what it counts outside the write lock; the second reads
   the uploads, what names each file and the entries that made every place and item once for the
   whole removal, writes its items and its places in one call each and appends its entries as
@@ -26,7 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request took 0.22 s for 30 notes, 0.45 to 0.69 s for 2,000 and 1.1 to 1.2 s for 2,000 in 100
   places (about 60 s for 2,000 notes before); 16 MiB of notes at their largest took 0.8 to 1.1 s
   and under 100 MB more of the door's memory. A place another's access names still answers the
-  `409`.
+  `409`. An agent's kept file costs the removal no storage request: its step records the file
+  for the place for deleted bytes, all of them in one write, and the door's pass, woken once the step has
+  committed, copies the bytes there one file at a time, resting between files, the 30 days
+  counted from the removal; a pass that cannot copy tries again at the next wake, open or turn,
+  and bytes never copied are deleted when their 30 days end. Measured the same way, 30 of an
+  agent's files took 0.53 s (3.4 s when each was copied in the step), 200 took 0.67 s (21.7 s
+  before) and 500 1.3 s.
   `GET /v1/limits` names `scopes.remove`.
 - **A person removes an empty project or thread** (`rest.md` §4, §4.8, `DELETE /v1/scopes/{id}`;
   `container.md` §2, `events.md` §1, `storage.md` §3; v0.7 §AO, §AP): an `interactive` person

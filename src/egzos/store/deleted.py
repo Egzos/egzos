@@ -8,8 +8,9 @@ the move and the pass, and the uploads' own `person_of` reads the opener the sam
 `deletable` is what a decision that would delete bytes asks, every failure of it reading as held;
 `move` sets a removed file's bytes aside, with their record and `blob.delete`; `settle`, after
 the COMMIT, deletes the promoted copy, asking `held` itself so that a failure leaves its record
-not settled, for the pass to ask again; and `run` is the pass at open, which settles what is not
-settled, then purges each record due with `blob.purge` and deletes its copy after the COMMIT."""
+not settled, for the pass to ask again; and `run` is the pass at open, which copies what a place's
+removal recorded and settles what is not settled, then purges each record due with `blob.purge`
+and deletes its copy after the COMMIT."""
 
 from __future__ import annotations
 
@@ -156,34 +157,56 @@ def purge_after(ts: str) -> str:
         calendar.timegm(time.strptime(ts, TS_FORMAT)) + PURGE_DAYS * 86400))
 
 
+def copied(record: Mapping[str, Any]) -> bool:
+    """Whether a record's bytes are in the place for deleted bytes, as its own document says: a
+    record with no `copied` mark was copied in its removal's step."""
+    return record.get("copied", True) is not False
+
+
 def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
-         tombstone: Mapping[str, Any]) -> bool:
+         tombstone: Mapping[str, Any], copy: bool = True,
+         records: list[Any] | None = None) -> bool:
     """Inside the block of `item`'s removal, after its `item.tombstone` entry (`tombstone`) and
     once `deletable` has said its bytes may go (storage.md §4): copy the bytes at `sha` whole to
     the place for deleted bytes, record the address, and append `blob.delete` as the remover.
-    `purge_after` is `PURGE_DAYS` after the removal's own `ts`. A record not purged means the
-    copy is there already: only its time and its latest removal change, and it is no longer
-    settled. Bytes the promoted store has lost, or that do not hash to `sha`, are missing: read
-    a piece at a time through `_intact`, which answers what `get` answers (through `get` itself
-    in a store that has none), whatever the store's own copy would answer, so nothing moves and
-    nothing is appended, and the removal proceeds.
+    `purge_after` is `PURGE_DAYS` after the removal's own `ts`. A record not purged and copied
+    means the copy is there already: only its time and its latest removal change, and it is no
+    longer settled. Bytes the promoted store has lost, or that do not hash to `sha`, are missing:
+    read a piece at a time through `_intact`, which answers what `get` answers (through `get`
+    itself in a store that has none), whatever the store's own copy would answer, so nothing moves
+    and nothing is appended, and the removal proceeds; where a record not copied waits for the
+    address already, it stays not copied, for the pass.
+    Without `copy`, as a place's removal moves its files, no storage request is made and the
+    record is not read: it is written not copied (`copied` false in its document), not settled,
+    and the pass makes the copy (`steps`), finding a copy already in the place as copied. With
+    `records`, the record is added there for the caller to write in the same block.
     Any failure raises `StorageBusy`, so the removal rolls back. True where the address is
     recorded."""
     try:
-        record = backend.get_deleted(sha)
-        if record is None or record["purged"]:
+        record = backend.get_deleted(sha) if copy else None
+        waiting = record is not None and not record["purged"]
+        done = waiting and copied(record)
+        if copy and not done:
             intact = getattr(blobs, "_intact", None)  # a store without it is asked through `get`
             there = intact(sha) if intact is not None else blobs.get(sha) is not None
-            if not there or not blobs.set_aside(sha):
+            if there and blobs.set_aside(sha):
+                done = True
+            elif not waiting:
                 return False
         actor, principal = tombstone["actor"], tombstone["principal"]
         after = purge_after(tombstone["ts"])
         entry = ledger.append("blob.delete", actor=actor, principal=principal, subject=sha,
                               scope=item.scope, item=item.id, tombstone=tombstone["seq"],
                               purge_after=after)
-        backend.put_deleted(DeletedRecord(
+        written: dict[str, Any] = dict(DeletedRecord(
             sha256=sha, purge_after=after, settled=False, purged=False, item=item.id,
             delete=entry["seq"], actor=actor, principal=principal))
+        if not done:
+            written["copied"] = False
+        if records is not None:
+            records.append(written)
+        else:
+            backend.put_deleted(written)
         return True
     except StorageBusy:
         raise
@@ -192,11 +215,37 @@ def move(backend: Any, blobs: Any, ledger: Any, *, item: ContextItem, sha: str,
         raise StorageBusy("the bytes could not be set aside") from e
 
 
+def _copy(backend: Any, blobs: Any, sha: str, now: str) -> bool:
+    """The pass's copy of a record not copied, in a block of its own that holds the lock from its
+    re-read through the mark: the bytes checked whole (`_intact`) and copied to the place, and the
+    record marked copied; a copy already in the place, whole by `set_aside`'s construction, is
+    marked copied as it is. Bytes missing or not hashing to `sha` are copied nowhere and the record
+    is closed, settled with `found` `missing`; a record past its `purge_after` is copied nowhere
+    and settled, for the purge. True where the record is copied now, for `_settle` to follow."""
+    with backend.atomic():
+        record = backend.get_deleted(sha)
+        if record is None or record["settled"] or record["purged"] or copied(record):
+            return False
+        if record["purge_after"] <= now:
+            backend.put_deleted({**record, "settled": True})
+            return False
+        if blobs._deleted_has(sha):
+            backend.put_deleted({**record, "copied": True})
+            return True
+        intact = getattr(blobs, "_intact", None)
+        there = intact(sha) if intact is not None else blobs.get(sha) is not None
+        if not (there and blobs.set_aside(sha)):
+            backend.put_deleted({**record, "settled": True, "found": "missing"})
+            return False
+        backend.put_deleted({**record, "copied": True})
+        return True
+
+
 def _settle(backend: Any, blobs: Any, sha: str) -> None:
     with backend.atomic():
         record = backend.get_deleted(sha)
-        if record is None or record["settled"] or record["purged"]:
-            return
+        if record is None or record["settled"] or record["purged"] or not copied(record):
+            return  # a record not copied is the pass's to copy first (`_copy`)
         gone = not held(backend, sha) and blobs._deleted_has(sha)
         backend.put_deleted({**record, "settled": True})
         if gone:
@@ -235,6 +284,8 @@ def _purge(backend: Any, blobs: Any, ledger: Any, listed: Mapping[str, Any], now
             ledger.append("blob.purge", actor=record["actor"], principal=record["principal"],
                           subject=sha, scope=None, delete=record["delete"])
         backend.put_deleted({**record, "purged": True})
+        if not copied(record) and not held(backend, sha):
+            blobs._unpromote(sha)  # bytes that never reached the place: last, as `_settle` does
         backend.after_commit(lambda: _drop(backend, blobs, sha, left))
 
 
@@ -267,7 +318,8 @@ def run(backend: Any, blobs: Any, ledger: Any, *, now: Callable[[], str] | None 
 def steps(backend: Any, blobs: Any, ledger: Any, *,
           now: Callable[[], str] | None = None) -> Iterator[None]:
     """The pass for deleted bytes (storage.md §4), a record at a time: where the place is there,
-    read again now, each record not settled is settled as `settle` does, then each record due at
+    read again now, each record not settled is copied first where its document says it is not
+    (`_copy`) and settled as `settle` does, then each record due at
     `now` (the chain's clock unless named) is marked purged with `blob.purge`, which carries the
     remover's actor and principal from the record and the latest `blob.delete`'s `seq`, and its
     copy is deleted after the COMMIT (`_drop`). The lists are read outside the lock, and each
@@ -283,15 +335,16 @@ def steps(backend: Any, blobs: Any, ledger: Any, *,
         return
     left: Counter[str] = Counter()
     try:
+        at = (now or now_iso)()
         for record in backend.deleted_unsettled():
             try:
-                _settle(backend, blobs, record["sha256"])
+                if copied(record) or _copy(backend, blobs, record["sha256"], at):
+                    _settle(backend, blobs, record["sha256"])
             except StorageBusy:
                 raise
             except Exception as e:
                 left[f"not settled ({_kind(e)})"] += 1
             yield
-        at = (now or now_iso)()
         for listed in backend.deleted_due(at):
             try:
                 _purge(backend, blobs, ledger, listed, at, left)

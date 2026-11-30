@@ -197,20 +197,18 @@ def test_past_the_reading_limits_the_409_carries_no_counts_and_appends_nothing(
     assert len(_events(c, "context.fetch")) == fetches and c.backend.get_node(sub)
 
 
-def test_a_failure_after_an_agents_file_is_set_aside_takes_its_bytes_back_out(
+def test_a_failure_in_the_step_leaves_an_agents_file_with_no_record_and_its_bytes_in_place(
         c, door, alice, sign, monkeypatch):
     import test_holds as holds
 
     top = _make(door, alice, "top")
     kept = holds._file(c, door, sign("alice", "a1"), top)
     first = _rm(door, alice, top).json()
-    seen = []
 
     def broken(*a, **k):
-        seen.append(c.blobs._deleted_has(holds.SHA))
         raise RuntimeError("a write failed")
     monkeypatch.setattr(places, "_mark", broken)
     assert _yes(door, alice, top, first).status_code == 500
-    assert seen == [True]  # the bytes were in the place for deleted bytes when it failed
     assert not c.blobs._deleted_has(holds.SHA) and c.backend.get_deleted(holds.SHA) is None
     assert _events(c, "blob.delete") == [] and c.store.get(kept) and c.backend.get_node(top)
+    assert c.blobs.get(holds.SHA) == holds.DATA

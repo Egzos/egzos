@@ -280,3 +280,31 @@ def test_the_purge_holds_the_lock_from_each_re_read_through_its_delete_and_not_a
     assert seen == [("deleted_due", "free"), ("get_deleted", "held"), ("get_deleted", "held"),
                     ("purge", "held")]
     assert not blobs._deleted_has(SHA[0])
+
+
+def _recorded(backend, blobs, n, ts=T1):
+    """A place's removal of file `n` at `ts`: its record written not copied, nothing copied."""
+    blobs.put(DATA[n])
+    ledger, item, records = Ledger(backend), SimpleNamespace(id=f"i-{n}", scope="n-a"), []
+    with backend.atomic():
+        entry = ledger.append("item.tombstone", subject=item.id, scope=item.scope,
+                              actor="user:alice", principal="interactive", kind="artifact",
+                              status="unverified")
+        assert move(backend, blobs, ledger, item=item, sha=SHA[n],
+                    tombstone={**entry, "ts": ts}, copy=False, records=records)
+        backend.put_deleted_all(records)
+    assert backend.get_deleted(SHA[n])["copied"] is False and blobs._deleted_has(SHA[n]) is False
+
+
+def test_the_pass_copies_a_record_not_copied_and_purges_bytes_never_copied_from_their_address(
+        backend, blobs):
+    _recorded(backend, blobs, 0)
+    _pass(backend, blobs, T1)
+    record = backend.get_deleted(SHA[0])
+    assert (record["copied"], record["settled"]) == (True, True)
+    assert blobs._deleted_has(SHA[0]) and blobs.get(SHA[0]) is None
+    _recorded(backend, blobs, 1)
+    _pass(backend, blobs, purge_after(T1))
+    assert backend.get_deleted(SHA[1])["purged"] is True and blobs.get(SHA[1]) is None
+    assert not blobs._deleted_has(SHA[1]) and len(_purges(backend)) == 2
+    assert Ledger(backend).verify()["ok"] is True

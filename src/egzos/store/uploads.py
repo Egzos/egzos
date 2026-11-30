@@ -989,13 +989,14 @@ class Uploads:
             self._tombstone(token, item)
         return item
 
-    def tombstone_all(self, token: Token, items: list[ContextItem], nodes: dict[str, Node],
-                      aside: set[str]) -> bool:
+    def tombstone_all(self, token: Token, items: list[ContextItem],
+                      nodes: dict[str, Node]) -> bool:
         """Tombstone each of `items`, as read in the caller's block with their places `nodes`, as
         `tombstone` tombstones one (`_tombstone`), in that block: every upload record and what
-        names each address is read once for all of them. Each address whose bytes go to the place
-        for deleted bytes with no record there before is added to `aside`. False, at the first item
-        `token` may not tombstone, and the caller's block rolls back what was written."""
+        names each address is read once for all of them. An agent's kept file is recorded for the
+        place for deleted bytes with no storage request, its copy left to the pass (`move` without
+        `copy`). False, at the first item `token` may not tombstone, and the caller's block rolls
+        back what was written."""
         with self.backend.atomic():
             shas = {i.content["sha256"] for i in items
                     if i.kind == "artifact" and isinstance(i.content.get("sha256"), str)}
@@ -1011,23 +1012,27 @@ class Uploads:
                 read.upload_of.update({i: records.get(i) for held in read.naming.values()
                                        for i in held})
             writes: list[ContextItem] | None = None if read is None else []
+            records: list[Any] = []
             for item in items:
                 if not self.tombstonable(token, item, nodes.get(item.scope)):
                     return False
-                self._tombstone(token, item, read, aside, writes)
+                self._tombstone(token, item, read, writes, later=records)
             if writes:
                 self.backend.put_items(writes)
+            if records:
+                self.backend.put_deleted_all(records)
         return True
 
     def _tombstone(self, token: Token, item: ContextItem, read: Read | None = None,
-                   fresh: set[str] | None = None,
-                   writes: list[ContextItem] | None = None) -> None:
+                   writes: list[ContextItem] | None = None, *,
+                   later: list[Any] | None = None) -> None:
         """The one tombstone of `item`, as read under the lock in the caller's block, with its
         entry, its staged bytes' release and an agent's kept file set aside (`tombstone`). With
-        `read`, what the block read is used and kept as it writes; `fresh` gains each address set
-        aside with no record there before. With `writes`, the record its tombstone writes
-        (`tombstoned`) is added there for the caller to write, in the same block, and the block's
-        decisions read it from `read`."""
+        `read`, what the block read is used and kept as it writes. With `writes`, the record its
+        tombstone writes (`tombstoned`) is added there for the caller to write, in the same block,
+        and the block's decisions read it from `read`. With `later`, an agent's kept file is not
+        copied: its record is added to `later` for the caller to write, and the pass copies it
+        after the COMMIT (`move`)."""
         sha = item.content.get("sha256") if item.kind == "artifact" else None
         held = self._staged_at(sha, read) if isinstance(sha, str) else set()
         staged = held is not None and item.id in held
@@ -1057,15 +1062,9 @@ class Uploads:
                                    principal=token.principal, subject=item.id,
                                    scope=item.scope, **details)
         at = item.content.get("sha256")
-        if aside and fresh is not None:
-            try:
-                record = self.backend.get_deleted(at)
-                if record is None or record["purged"]:
-                    fresh.add(at)
-            except Exception:  # noqa: BLE001 - not read: `move` reads it again, and raises
-                pass
         if aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
-                          tombstone=entry):  # the promoted copy goes after the COMMIT
+                          tombstone=entry, copy=later is None,
+                          records=later) and later is None:
             self.backend.after_commit(lambda: settle(self.backend, self.blobs, at))
 
     # -- what `GET /v1/pending` lists ------------------------------------------------------------

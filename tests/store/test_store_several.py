@@ -29,7 +29,8 @@ def _node(node_id, name, parent="root", **extra):
 
 def test_each_backend_declares_the_calls_as_the_protocols_do(backend_class):
     for protocol, name in [(ItemStore, "put_items"), (ContainerState, "put_nodes"),
-                           (ContainerState, "audit_append_all"), (DeletedState, "copy_entries")]:
+                           (ContainerState, "audit_append_all"), (DeletedState, "copy_entries"),
+                           (DeletedState, "put_deleted_all")]:
         assert (inspect.signature(getattr(backend_class, name))
                 == inspect.signature(getattr(protocol, name))), name
 
@@ -165,3 +166,21 @@ def test_a_run_whose_seqs_come_back_otherwise_than_promised_raises_and_rolls_bac
         with backend.atomic(), ledger.run():
             ledger.append("context.fetch", actor="user:a", principal="interactive")
     assert backend.audit_last() is None
+
+
+def _record(sha, **marks):
+    return {"sha256": sha, "purge_after": TS, "settled": False, "purged": False, "item": "i",
+            "delete": 1, "actor": "user:alice", "principal": "interactive", **marks}
+
+
+def test_put_deleted_all_writes_what_put_deleted_writes_for_each_and_refuses_all_or_none(backend):
+    a, b = "a" * 64, "b" * 64
+    backend.put_deleted(_record(a, settled=True))
+    backend.put_deleted_all([_record(b, copied=False), _record(a), _record(b, settled=True)])
+    backend.put_deleted_all([])
+    assert backend.get_deleted(a) == _record(a)
+    assert backend.get_deleted(b) == _record(b, settled=True)
+    assert [r["sha256"] for r in backend.deleted_unsettled()] == [a]
+    with pytest.raises(ValueError):
+        backend.put_deleted_all([_record("c" * 64), _record("not a digest")])
+    assert backend.get_deleted("c" * 64) is None

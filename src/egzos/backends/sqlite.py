@@ -373,6 +373,14 @@ class SqliteBackend:
         with self.atomic():
             self.db.execute(PUT_DELETED.replace("%s", "?"), values)
 
+    def put_deleted_all(self, records: Iterable[DeletedRecord]) -> None:
+        """`put_deleted`'s statement for each record, in their order, in one call."""
+        rows = [deleted_row(r) for r in records]
+        if rows:
+            self._place()
+            with self.atomic():
+                self.db.executemany(PUT_DELETED.replace("%s", "?"), rows)
+
     def deleted_due(self, now: str) -> list[DeletedRecord]:
         utc(now)
         return [json.loads(doc) for (doc,) in self._indexed_read(DELETED_DUE, now)]
