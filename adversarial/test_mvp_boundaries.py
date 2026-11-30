@@ -458,7 +458,9 @@ def test_connect_apply_json_never_echoes_the_secret(tmp_path, monkeypatch, capsy
     monkeypatch.setenv("EGZOS_HOME", str(tmp_path))
     monkeypatch.delenv("EGZOS_TOKEN", raising=False)
     monkeypatch.setattr("egzos.cli.shutil.which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr("egzos.cli.subprocess.run", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "egzos.cli.subprocess.run", lambda a, *r, **k: subprocess.CompletedProcess(a, 0)
+    )
     assert main(["init"]) == 0
     capsys.readouterr()
     assert main(["--json", "connect", "--apply"]) == 0

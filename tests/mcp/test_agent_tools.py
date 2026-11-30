@@ -156,6 +156,29 @@ def test_the_stated_limit_is_the_doors():
     assert REQUEST_MAX_BYTES == BODY_MAX_BYTES
 
 
+@pytest.mark.parametrize("text", ["", "x" * (BODY_MAX_BYTES + 1)], ids=["empty", "over"])
+def test_remember_refuses_the_text_the_route_refuses_before_any_lookup(c, text):
+    """rest.md §4.7: `POST /v1/items` answers `400 invalid_request` for an empty body and one
+    over its limit, whatever the kind or scope; the tool answers the same word and writes and
+    appends nothing."""
+    agent = _agent(c)
+    before = _state(c)
+    for arguments in ({"text": text}, {"text": text, "kind": "bogus", "scope": "nowhere"}):
+        r = _call(c, agent, "egzos_remember", arguments)
+        assert r.is_error and r.content[0].text.endswith(": invalid_request")
+    assert _state(c) == before
+    door = TestClient(create_app(c))
+    r = door.post("/v1/items", headers={"Authorization": f"Bearer {agent.secret}"},
+                  json={"body": text})
+    assert r.status_code == 400 and _state(c) == before
+
+
+def test_remember_keeps_a_note_of_one_space_as_the_route_does(c):
+    r = _call(c, _agent(c), "egzos_remember", {"text": " "})
+    assert not r.is_error and json.loads(r.content[0].text)["ok"] is True
+    assert [i.content["body"] for _, i in c.store.inbox_items()] == [" "]
+
+
 def test_the_tool_list_has_no_human_only_act_no_place_maker_and_no_url_argument(c):
     """rest.md §4.7, what stays out: no tool promotes, approves, denies, tombstones, renames,
     grants, registers or confirms; none makes a place; and none takes an address to fetch."""

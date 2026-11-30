@@ -1,7 +1,9 @@
 # Copyright 2026 Ali Sasanian
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """This package's command is `egzoscore`. `egzos` is the command line for a cloud, a different
-program, so nothing here tells a person to run one of this program's verbs under that name."""
+program, so nothing here tells a person to run one of this program's verbs under that name.
+`whoami` is a verb of both programs, so `egzos whoami` is left alone: this program's own `whoami`
+is unguarded."""
 
 from __future__ import annotations
 
@@ -16,12 +18,18 @@ import typer.main
 from egzos.cli import app, main
 
 ROOT = Path(__file__).resolve().parent.parent
-#: The verbs that exist in both programs, or only in the other, are not this program's to name.
+#: The other program's verbs that the guard leaves alone. `login` and `logout` are only the other
+#: program's. `whoami` is a verb of both programs, so a line naming `egzos whoami` is read as the
+#: other program's: this program's own `whoami` is therefore unguarded.
 OTHER_PROGRAMS = {"whoami", "login", "logout"}
 
 
+def _commands() -> set[str]:
+    return set(typer.main.get_command(app).commands)  # type: ignore[attr-defined]
+
+
 def _verbs() -> set[str]:
-    return set(typer.main.get_command(app).commands) - OTHER_PROGRAMS  # type: ignore[attr-defined]
+    return _commands() - OTHER_PROGRAMS
 
 
 def _tells_to_run_this_program(line: str, verbs: set[str]) -> bool:
@@ -30,12 +38,14 @@ def _tells_to_run_this_program(line: str, verbs: set[str]) -> bool:
     if "cloud:" in line:
         return False
     alt = "|".join(sorted(map(re.escape, verbs)))
-    return bool(re.search(rf"(?<![\w.\-/])egzos (?:{alt})\b|(?<![\w.\-/])egzos\[", line))
+    opts = r"(?:--?[\w-]+(?:=\S+)? )*"  # options may stand between the name and the verb
+    return bool(re.search(rf"(?<![\w.\-/])egzos {opts}(?:{alt})\b|(?<![\w.\-/])egzos\[", line))
 
 
 def test_this_programs_verbs_are_read_from_the_app():
     assert {"init", "serve", "web", "link", "connect", "token", "audit", "config"} <= _verbs()
-    assert not OTHER_PROGRAMS & _verbs()
+    assert not {"login", "logout"} & _commands()  # only the other program's
+    assert "whoami" in _commands()  # both programs': left unguarded, as the docstring says
 
 
 @pytest.mark.parametrize(
@@ -46,6 +56,7 @@ def test_this_programs_verbs_are_read_from_the_app():
         "(`egzos config set identity.origin https://…`)",
         'pip install "egzos[objects]"',
         "`egzos trust approve 4` to confirm",
+        "`egzos --json find red` prints JSON",
     ],
 )
 def test_the_guard_fires_on_the_old_command(line):

@@ -71,6 +71,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under its transfer's own name, so the door holds a few pieces of a body at once, whatever its
   size; a body of the wrong length or hash is deleted at its end. A request that is answered, on a
   store that works, gets the answer and the entry it got before.
+- **`egzoscore connect --apply` says when it replaced an entry** (#397): where Claude Code had an
+  `egzos` entry, one more line says it was replaced and that the token it held stays live until
+  `egzoscore token revoke`; the `--json` answer carries `"replaced": true`. A `claude mcp add`
+  that fails ends the command with its status in fixed words, never the command it ran, and the
+  token minted for it is revoked.
+- **`egzoscore grant ls` writes `[revoked]` right after a row's id** (`identity.md` §4): on an
+  agent's row after its client id, on a person's grant after its `sub`, in place of `REVOKED` at
+  the row's end; the mark sits right after the id, as on the terminal rows.
 
 ### Fixed
 
@@ -78,6 +86,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   #473): where a service answers a HEAD of an empty object with no length, the object store asks
   whether a key is there, and how long it is, by a read of at most one byte, and writes 0 bytes
   where it would copy them; a file with bytes takes every step as before.
+- **`egzoscore` and the MCP tools answer an unexpected failure `internal`** (`rest.md` §3; #338):
+  the command line exits 1 with `Error: internal` (`{"error": "internal"}` for `--json`), and a tool
+  call ends with `internal` in its error result, never a traceback or the exception's message. The
+  log gets one error line naming the exception's class (and, for a tool, the tool), and the frames
+  at debug, never the message. Every other answer is as before.
+- **`egzoscore trust pending` shows a token only what it covers or decides over**
+  (`capabilities.md` §6; #275): an unverified item where the token covers its place, and a
+  proposal it decides over, as `GET /v1/pending` serves them (`rest.md` §4.1 item 9); the rest is
+  absent, and the entry lists what was shown.
+- **`egzoscore ls` needs `fetch`** (`capabilities.md` §6; #275): a token without it gets what a
+  token covering nothing gets, "scope not found" for a named scope and an empty capture queue,
+  with the same entries.
+- **`egzoscore credential rm` reads the credential again under the lock** (`rest.md` §4.3; #328):
+  as the door's removal does; of two removals racing, one records a removal and the other answers
+  "no credential with that id".
+- **`egzos_remember` refuses an empty text as the door does** (`rest.md` §4.7; #428): an empty text
+  and one over the door's limit get `invalid_request`, saving and recording nothing, as
+  `POST /v1/items` does.
 
 ## [0.3.0] — files through the MCP door, and a place for deleted bytes (2026-11-28)
 

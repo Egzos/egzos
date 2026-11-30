@@ -12,11 +12,13 @@ Walking skeleton verbs: init · whoami · add · ls · fetch · find · cd · pw
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,8 @@ PROG = "egzoscore"
 #: The name `connect` registers the server under in an agent's configuration. It stays `egzos`
 #: (the product's name), so a second `connect` replaces the first entry and adds no other.
 MCP_NAME = "egzos"
+
+log = logging.getLogger(__name__)
 
 app = typer.Typer(
     add_completion=False, no_args_is_help=False, help="egzoscore — your context, your container."
@@ -261,13 +265,18 @@ def ls(
         _fail("--inbox lists the capture queue, which has no scope: pass one of --inbox, --scope")
     c = _container()
     token = c.require_token()
-    node = _scope_or(c, scope, None)
+    # A token without `fetch` gets what a token covering nothing gets (capabilities.md §6): a
+    # named scope is not found, before the name is resolved, and the capture queue is empty.
+    reads = token.has("fetch")
+    if scope and not reads:
+        _fail("scope not found")
+    node = _scope_or(c, scope, None) if reads else None
     if node and not c.trust.covers(token, node):
         _fail("scope not found")  # the same answer as a scope that does not exist
     if node and not inbox:
         rows = [(node, i) for i in c.backend.query([node.id])]
     else:
-        rows = [(n, i) for n, i in c.store.inbox_items() if c.trust.covers(token, n)]
+        rows = [(n, i) for n, i in c.store.inbox_items() if reads and c.trust.covers(token, n)]
     held = len(rows)
     if token.principal != "interactive":
         # A client is SERVED, never shown the store: the same policy as fetch — rules
@@ -479,10 +488,19 @@ def rm(item: str = typer.Argument(..., help="Item id or %n")):
 # -- trust ------------------------------------------------------------------------------------
 @trust_app.command("pending")
 def trust_pending():
-    """Unverified items awaiting promotion, and open proposals awaiting a human yes."""
+    """Unverified items awaiting promotion, and open proposals awaiting a human yes: only items
+    in a place this token covers and proposals it decides over, as `GET /v1/pending` serves them
+    (rest.md §4.1 item 9). What is left out is absent, with no count (capabilities.md §6)."""
     c = _container()
     token = _owner(c, "the pending queue")
-    pend = c.trust.pending()
+    queue = c.trust.pending()
+
+    def readable(i) -> bool:
+        n = c.backend.get_node(i.scope)
+        return n is not None and c.trust.covers(token, n)
+
+    pend = {"items": [i for i in queue["items"] if readable(i)],
+            "proposals": [p for p in queue["proposals"] if c.trust.decides_over(token, p)]}
     c.ledger.append(
         "context.fetch",
         actor=OWNER,
@@ -812,13 +830,13 @@ def grant_ls():
         terminals=[t["client_id"] for t in terminals],
     )
     rows = [
-        f"{g['sub']}  {g['name']:<14} {','.join(g['capabilities']):<45} "
+        f"{g['sub']}{' [revoked]' if g['revoked'] else ''}  {g['name']:<14} "
+        f"{','.join(g['capabilities']):<45} "
         f"scopes={','.join(_p(c, s) if s != '*' else '*' for s in g['scopes'])}"
-        f"{'  REVOKED' if g['revoked'] else ''}"
         for g in grants
     ] + [
-        f"agent {a['client_id']} for {a['sub']}  {a['name']:<14} {','.join(a['capabilities'])}"
-        f"{'  REVOKED' if a['revoked'] else ''}"
+        f"agent {a['client_id']}{' [revoked]' if a['revoked'] else ''} for {a['sub']}  "
+        f"{a['name']:<14} {','.join(a['capabilities'])}"
         for a in agents
     ] + [
         f"terminal {t['client_id']}{' [ended]' if t['revoked'] else ''} for {t['sub']}  "
@@ -869,8 +887,16 @@ def credential_rm(credential_id: str = typer.Argument(..., help="An id from `cre
     cred = c.backend.get_credential(credential_id)
     if cred is None or cred["removed"]:
         _fail("no credential with that id")
+    removed = False
     with c.backend.atomic():
-        c.confirm.remove(token, cred)
+        # Removed as it stands under the lock, as the door's removal is: a removal that raced
+        # this one and won leaves nothing to remove and nothing to record.
+        current = c.backend.get_credential(credential_id)
+        if current is not None and not current["removed"]:
+            c.confirm.remove(token, current)
+            removed = True
+    if not removed:
+        _fail("no credential with that id")
     _out({"id": credential_id, "removed": True}, f"removed {credential_id} ({cred['person']})")
 
 
@@ -1029,28 +1055,45 @@ def connect(
             _fail("`claude` is not on PATH; run the printed command once Claude Code is installed")
         # An entry from an earlier run, written when this program's command was `egzos`, holds
         # the same name: take it away first, so the add replaces it and never stops on it. The
-        # name is not changed, and an entry that is not there is no error.
-        subprocess.run(
+        # name is not changed, and an entry that is not there is no error. Status 0 is an entry
+        # removed: the person is told, since the token it held is not revoked by its removal.
+        replaced = subprocess.run(
             ["claude", "mcp", "remove", "--scope", "user", MCP_NAME],
             check=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-        )
-        subprocess.run(cmd, check=True)
+        ).returncode == 0
+        # The add's argv holds the secret, so a failure is read from its status, never raised
+        # as an exception whose text is that argv; the token minted for it is revoked.
+        added = subprocess.run(cmd, check=False).returncode
+        if added != 0:
+            c.auth.revoke(t.id, actor=OWNER, principal=token.principal)
+            _fail(
+                f"`claude mcp add` failed (status {added}); the token minted for it is revoked"
+                + (f"; the earlier `{MCP_NAME}` entry is gone, and the token it held stays live "
+                   f"until `{PROG} token revoke`" if replaced else "")
+            )
+    else:
+        replaced = False
+    payload = {
+        "token": t.id,
+        "client": client,
+        "role": role,
+        # Once `claude mcp add` holds the secret, no output repeats it.
+        "command": [
+            "EGZOS_TOKEN=<registered>" if apply and a.startswith("EGZOS_TOKEN=") else a
+            for a in cmd
+        ],
+        "applied": apply,
+    }
+    if replaced:
+        payload["replaced"] = True
     _out(
-        {
-            "token": t.id,
-            "client": client,
-            "role": role,
-            # Once `claude mcp add` holds the secret, no output repeats it.
-            "command": [
-                "EGZOS_TOKEN=<registered>" if apply and a.startswith("EGZOS_TOKEN=") else a
-                for a in cmd
-            ],
-            "applied": apply,
-        },
+        payload,
         f"client token minted for {client} (role {role}, principal client)\n"
         + ("registered with Claude Code." if apply else
-           "register it with Claude Code:\n  " + " ".join(shlex.quote(x) for x in cmd)),
+           "register it with Claude Code:\n  " + " ".join(shlex.quote(x) for x in cmd))
+        + (f"\nreplaced the earlier `{MCP_NAME}` entry; the token it held stays live until "
+           f"`{PROG} token revoke` (`{PROG} token ls` lists it)" if replaced else ""),
     )
 
 
@@ -1101,3 +1144,11 @@ def main(argv: list[str] | None = None) -> int:
         return _answer(args, "busy", 1)
     except _Malformed:
         return _answer(args, "invalid_request", 2)
+    except Exception as e:
+        # Anything else is rest.md §3's `internal`: the word and a non-zero status, never a
+        # traceback or the exception's message, which can name a path, a driver's detail or a
+        # token. The log gets the class at error and the frames at debug, never the message.
+        log.error("internal failure: %s", type(e).__name__)
+        frames = "".join(traceback.format_tb(e.__traceback__))
+        log.debug("internal failure: %s\n%s", type(e).__name__, frames)
+        return _answer(args, "internal", 1)
