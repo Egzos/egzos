@@ -69,7 +69,7 @@ from egzos.identity import (
 from egzos.ledger import attributed
 from egzos.mcp.http import StreamableHttp
 from egzos.model import CONTAINER_TYPES, KINDS, ContextItem, Node, Token
-from egzos.places import children, place
+from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, survey
 from egzos.places import remove as remove_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
@@ -1068,22 +1068,47 @@ def create_app(
             return refusal()
         return _json(200, {"result": "tombstoned"})
 
-    # -- removing a place (§4.8): an empty one, at once ----------------------------------------
+    # -- removing a place (§4.8): an empty one at once, one that holds things with the confirm --
     @app.delete("/v1/scopes/{node_id}")
     async def remove_place(request: Request, node_id: str):
         token: Token = request.state.token
+        origin = origin_of(request)
         _only(request.query_params, set())
         if (token.principal != "interactive" or not token.has("organize")
                 or not token.has("fetch")):
             d.probe(token, node_id)  # one who may not act here never makes the door read a body
             return refusal()
-        presented(await optional_body(request))  # its shape is checked; an empty place needs none
-        result = remove_node(c, token, node_id)
-        if result is None:
+        proof = presented(await optional_body(request))
+        try:
+            with c.backend.atomic():
+                # The route's own checks, the challenge's and the removal: one step (§4.8).
+                node = c.backend.get_node(node_id)
+                if node is None or not c.trust.covers(token, node):
+                    raise Unremoved
+                result = remove_node(c, token, node_id)  # an empty place goes at once
+                if result == "removed":
+                    return _json(200, {"result": "removed"})
+                found = survey(c, token, node) if node.type in REMOVABLE else None
+                if found is None:
+                    return _json(409, {"error": "not_empty"})
+                removes = found["removes"]
+                if found["over"] and removes is None:  # past the reading limits: no counts
+                    return _json(409, {"error": "not_empty"})
+                if found["over"]:  # only the bound refuses it, so the counts are shown
+                    c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
+                                    client=token.client, subject=node.id, items=[], layers=[],
+                                    withheld=0, removes=removes)
+                    return _json(409, {"error": "not_empty", "removes": removes})
+                if proof is None or c.confirm.conclude(
+                        token, proof, act="remove", subject=node.id,
+                        destination=found["binding"], delta=[], origin=origin) is not None:
+                    return first_leg(token, act="remove", subject=node.id,
+                                     destination=found["binding"], delta=[], origin=origin,
+                                     removes=removes)
+                remove_all(c, token, found)
+        except Unremoved:
             d.probe(token, node_id)
             return refusal()
-        if result == "not_empty":
-            return _json(409, {"error": "not_empty"})
         return _json(200, {"result": "removed"})
 
     @app.post("/v1/items/{item_id}/promote")

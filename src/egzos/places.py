@@ -6,9 +6,11 @@ for `fetch` and the node for coverage; this lists covered places and nothing els
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import TYPE_CHECKING, Any
 
-from egzos.model import Node, Token, now_iso
+from egzos.model import ContextItem, Node, Token, now_iso
 
 if TYPE_CHECKING:
     from egzos.container import Container
@@ -89,16 +91,152 @@ def _empty(c: Container, node: Node) -> bool:
     return True
 
 
-def _named_for_others(c: Container, token: Token, node: Node) -> bool:
-    """Whether a live grant, registration or container token serving anyone but the caller names
-    `node` (rest.md §4.8, "Removing a place another's access names")."""
+def _named_for_others(c: Container, token: Token, ids: set[str]) -> list[str]:
+    """The live grants, registrations and container tokens serving anyone but the caller that
+    name a place of `ids` (rest.md §4.8, "Removing a place another's access names")."""
     me = token.owner.removeprefix("user:") if token.owner.startswith("user:") else None
     b = c.backend
-    return (any(not g.get("revoked") and g["sub"] != me and node.id in g.get("scopes", [])
-                for g in b.list_user_grants())
-            or any(not r.get("revoked") and r["sub"] != me and node.id in r.get("scopes", [])
-                   for r in b.list_agent_registrations())
-            or any(t.live and node.id in t.scopes for t in b.list_tokens()))
+    return sorted(
+        [f"grant:{g['sub']}" for g in b.list_user_grants()
+         if not g.get("revoked") and g["sub"] != me and ids & set(g.get("scopes", []))]
+        + [f"registration:{r['client_id']}:{r['sub']}" for r in b.list_agent_registrations()
+           if not r.get("revoked") and r["sub"] != me and ids & set(r.get("scopes", []))]
+        + [f"token:{t.id}" for t in b.list_tokens() if t.live and ids & set(t.scopes)])
+
+
+def maker(backend: Any, subject: str) -> str | None:
+    """Who made a place, or whose an item is (rest.md §4.8), read from the entry that made it
+    alone, `node.create`, `item.add` or `item.copy`, the earliest the chain's index on `subject`
+    finds: the person who is its actor (`user:<sub>`, from a browser or a terminal), or, for an
+    agent's entry, the person in its `details.for`. The container's own `self`, any other actor,
+    no entry, an entry that cannot be read and a store with no such index have no maker: None.
+    What a caller writes (an item's `provenance`, a node's `extra`) is never read here."""
+    try:
+        entry = backend.copy_entry(subject, made=True)
+    except Exception:  # noqa: BLE001 - not read, so no maker
+        return None
+    if not isinstance(entry, dict) or entry.get("subject") != subject:
+        return None
+    actor, details = entry.get("actor"), entry.get("details")
+    if entry.get("principal") == "interactive" and isinstance(actor, str) \
+            and actor.startswith("user:") and len(actor) > 5:
+        return actor
+    person = details.get("for") if isinstance(details, dict) else None
+    if (entry.get("principal") == "client" and isinstance(actor, str)
+            and actor.startswith("agent:") and isinstance(person, str)
+            and person.startswith("user:") and len(person) > 5):
+        return person
+    return None
+
+
+#: The bound on one removal (rest.md §4.8), constants of the door as §4.4's are: the items and
+#: the places it removes, the place itself counted, and the bytes of agents' files it may put in
+#: the place for deleted bytes (the first two measured; the bytes value provisional).
+REMOVE_MAX_ITEMS = 200
+REMOVE_MAX_PLACES = 20
+REMOVE_MAX_ASIDE_BYTES = 16 * 1024 * 1024
+#: How far the removal reads past the bound: a place with more places or items than these has
+#: its places and items listed and nothing more read of it, and is answered `409` with no counts
+#: (rest.md §4.8).
+REMOVE_READ_PLACES = 2 * REMOVE_MAX_PLACES
+REMOVE_READ_ITEMS = 2 * REMOVE_MAX_ITEMS
+
+
+def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
+    """What removing `node`, a place that holds things, would remove (rest.md §4.8), read under
+    the caller's write lock; None where a rule under which a place is never removed refuses it:
+    the caller did not make it, or a live place under it or a live item in it or under it is
+    not the caller's or not one the caller can read, or another's access names it or a place
+    under it. Otherwise the places under it (deepest first), its live items, the caller's own
+    held or orphaned uploads naming them, the `removes` counts, whether the bound is passed, and
+    the digest the confirm is bound to (§4.2 item 3). A place with more places or items under it
+    than the reading limits is read no further: `over` with no `removes`."""
+    from egzos.serving import readable
+
+    b, me = c.backend, token.owner
+    if node.type not in REMOVABLE or maker(b, node.id) != me:
+        return None
+    under: list[Node] = []
+    level = [node]
+    past = {"over": True, "removes": None}
+    while level:
+        level = [n for p in level for n in b.list_nodes(parent=p.id)]
+        under.extend(level)
+        if len(under) >= REMOVE_READ_PLACES:
+            return past
+    nodes = {n.id: n for n in [node, *under]}
+    if any(n.type not in REMOVABLE or maker(b, n.id) != me for n in under):
+        return None
+    items: list[ContextItem] = b.query(list(nodes))
+    if len(items) > REMOVE_READ_ITEMS:
+        return past
+    if any(maker(b, i.id) != me or not readable(c, token, i, nodes[i.scope]) for i in items):
+        return None
+    if _named_for_others(c, token, set(nodes)):
+        return None  # ending another's access with a removal is not built: never removed here
+    uploads = [r for r in b.list_uploads() if r["scope"] in nodes and r["item"] is None
+               and (c.uploads.holds(r) or c.uploads.orphan(r)) and c.uploads.answers_to(token, r)]
+    aside = sum(int(i.content.get("size") or 0) for i in items if i.kind == "artifact"
+                and i.provenance.get("principal") == "client" and not c.uploads.promoted(i))
+    bound = {"node": node.id,
+             "places": sorted(nodes),
+             "items": sorted([i.id, i.lifecycle.get("version"), i.scope, i.status] for i in items),
+             "uploads": sorted(r["id"] for r in uploads), "others": []}
+    return {
+        "node": node, "under": under[::-1], "items": items, "uploads": uploads,
+        "removes": {"node": node.id, "type": node.type, "name": node.name,
+                    "places": len(under), "items": len(items)},
+        "over": (len(items) > REMOVE_MAX_ITEMS or len(nodes) > REMOVE_MAX_PLACES
+                 or aside > REMOVE_MAX_ASIDE_BYTES),
+        "binding": hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest(),
+    }
+
+
+class Unremoved(Exception):
+    """A removal that cannot finish: everything it wrote rolls back with the block."""
+
+
+def _mark(c: Container, token: Token, node: Node) -> None:
+    node.extra["removed_at"] = now_iso()
+    c.backend.put_node(node)
+    c.ledger.append("node.remove", actor=token.owner, principal=token.principal,
+                    subject=node.id, scope=node.parent, type=node.type, name=node.name,
+                    made_by=node.extra.get("made_by"))
+
+
+def remove_all(c: Container, token: Token, found: dict[str, Any]) -> None:
+    """The second leg's removal, inside the caller's block (rest.md §4.8): each item as
+    `DELETE /v1/items/{id}` removes one, each of the caller's uploads `found` names as
+    `DELETE /v1/uploads/{id}` discards one, then each place marked removed with `node.remove`,
+    the places under it first and the place last. Any failure raises, the block rolls back, and
+    bytes this removal put in the place for deleted bytes with no record from before go too."""
+    b = c.backend
+    fresh: set[str] = set()
+    for item in found["items"]:
+        sha = item.content.get("sha256") if item.kind == "artifact" else None
+        if isinstance(sha, str):
+            try:
+                record = b.get_deleted(sha)
+                if record is None or record["purged"]:
+                    fresh.add(sha)
+            except Exception:  # noqa: BLE001 - no place, so nothing is set aside there
+                pass
+    try:
+        for item in found["items"]:
+            if c.uploads.tombstone(token, item.id) is None:
+                raise Unremoved
+        for record in found["uploads"]:
+            if not c.uploads.discard(token, record["id"], admin=False):
+                raise Unremoved
+        for place in [*found["under"], found["node"]]:
+            _mark(c, token, place)
+    except BaseException:
+        for sha in fresh:
+            try:
+                c.blobs.purge(sha)
+            except Exception:  # noqa: BLE001 - the place's pass finds no record for it
+                pass
+        raise
 
 
 def remove(c: Container, token: Token, node_id: str) -> str | None:
@@ -113,11 +251,7 @@ def remove(c: Container, token: Token, node_id: str) -> str | None:
         if node is None or not c.trust.covers(token, node):
             return None
         if (node.type not in REMOVABLE or not _empty(c, node)
-                or _named_for_others(c, token, node)):
+                or _named_for_others(c, token, {node.id})):
             return "not_empty"
-        node.extra["removed_at"] = now_iso()
-        c.backend.put_node(node)
-        c.ledger.append("node.remove", actor=token.owner, principal=token.principal,
-                        subject=node.id, scope=node.parent, type=node.type, name=node.name,
-                        made_by=node.extra.get("made_by"))
+        _mark(c, token, node)
     return "removed"

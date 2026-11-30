@@ -321,8 +321,10 @@ answers it otherwise (**decided**, v0.7 §AO; #479; **not running** until its co
 then an agent's grant, too, needs only coverage of the parent);
 a create above the floor without `admin` is §3's refusal, not the CLI's "needs admin" text (#155).
 The row `DELETE /v1/scopes/{id}` is **decided** (v0.7 §AO, §AP; #479), and **running** for an
-empty place, which goes at once (§4.8); every other place the caller covers answers its `409`
-`{"error": "not_empty"}` until the rest of §4.8 lands (**not running**). The row
+empty place, which goes at once (§4.8), and for a place that holds things that no other's
+access names, nor a place under it (§4.8); a place another's access names, or under which it
+names one, answers its `409` `{"error": "not_empty"}` to every caller who covers it until that
+paragraph of §4.8 lands (**not running**). The row
 `POST /v1/scopes/{id}/keep` is **decided** (v0.7 §AO; #479), and **not running** until its code
 lands: until then it is §3's refusal, as a path no route declares.
 
@@ -533,7 +535,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    non-empty, asked by an `interactive` principal holding `publish`; or approve, deny or promote;
    or, **a1p** (§4, #296), a tombstone of an item a person promoted; or, **a1p** (§4.5, v0.7 §AK),
    a rename of an item that is verified or that a person promoted, or of a place; or, **decided**
-   (§4.8, v0.7 §AP; not running), the removal of a place that holds things — sent
+   (§4.8, v0.7 §AP; running where no other's access names it or a place under it), the removal
+   of a place that holds things — sent
    **without** a `confirm` field moves and decides nothing. After the route's own checks pass
    (coverage and capability first, `container.md` §6's order, so a token that may not do the act gets
    §3's refusal whatever the delta), it answers `{"result": "confirm", "newly": [<name>],
@@ -574,7 +577,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      `lifecycle.version`, `scope` and `trust.status` as it read them, and the ids of every held or
      orphaned upload of the caller's that names them, and to the set of grants, registrations and
      tokens serving anyone but the caller that name it or a place under it, an empty set included;
-     not to the counts alone (§4.8) (**a1p**, v0.7 §AP; not running);
+     not to the counts alone (§4.8) (**a1p**, v0.7 §AP; **running**);
    - verifies the proof (`identity.md` §5);
    - spends the challenge.
 
@@ -593,7 +596,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    fresh challenge and the act's first-leg fields as they now stand: the new `newly`, where the
    delta changed, and the act's own field where its first leg carries one: `tombstones`,
    `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, not
-   running), or `removes` (**decided**, v0.7 §AP, not running).
+   running), or `removes` (**decided**, v0.7 §AP, **running**).
    The ledger says which case it was; the response does not (`capabilities.md` §6 clause 3).
 5. **A challenge is single use and lives `step_up.window_seconds`, at least 60 seconds.** A proof
    that concludes spends its challenge whether it is confirmed or refused, as §6's grant is spent at
@@ -849,7 +852,8 @@ the CLI or the lifeboat (`identity.md` §4).
     one that names no node the caller covers is §3's refusal; and a place that has left the caller's coverage is §3's refusal by the bound. In each
     case nothing is registered. No route or command moves a place (**running**), and a person
     removes a place only as §4.8 has it (**decided**, v0.7 §AO, §AP; **running** for an empty
-    place, and **not running** for the rest until its code lands),
+    place and for one that holds things that no other's access names, and **not running** for
+    one another's access names until its code lands),
     and a place is renamed only as §4.5 has it (**not running** until its code lands); these
     answers do not turn on which act changed it. Two rules are owed before
     any door removes a place, and are **running**: that a scope is read as an id alone (above); and
@@ -1570,8 +1574,12 @@ word's code runs.
   `POST /v1/scopes` and at `POST /v1/items/{id}/copy` runs: a client that finds it knows an agent
   makes a thread or a project only holding `organize` and `fetch`, and copies nothing (**a1p**, not
   running).
-  `scopes.remove` (v0.7 §AO) is named only once `DELETE /v1/scopes/{id}` runs as §4.8 says
-  (**a1p**, not running).
+  `scopes.remove` (v0.7 §AO, §AP) is named once `DELETE /v1/scopes/{id}` removes an empty place
+  and a place that holds things as §4.8 says, and no write lands in a removed place, and only on
+  a store that answers the entry that made a subject (§4.8; on Postgres, once the owner's schema
+  step has run): a client that finds it offers the removal of a project or a thread. Where another's access names the place or
+  a place under it, the route answers the `409` until §4.8's paragraph of that name runs
+  (**a1p**, running).
   `agents.sort` (v0.7 §AO) is named only where `agents.places` and `scopes.remove` are, and only
   once every rule of §4.8 runs: an agent's grant makes places and moves items only as §4.8 says,
   under a `client_id` of `identity.md` §4's form; `<node>` carries `made_by` and `named_by`; an
@@ -1903,11 +1911,16 @@ gone. **a1p**, **running**.
 **Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}`: an
 empty one at once, as v0.7 §AO has it; and one that holds things with what it holds, after a
 notice of the counts and the person's yes, never where it holds another person's things (the
-Chief, v0.7 §AP). **decided**; the removal of an empty place and the places never removed
-**run**, and the rest is **not running** until its code lands, a covered place that is not empty
-answering the `409` below until then. The rest of this
-paragraph binds that ruling; where a clause is the operator's and not the Chief's it is marked
-**a1p**.
+Chief, v0.7 §AP). **decided**; the removal of an empty place, the places never removed and
+the removal of a place that holds things **run**, the last where no other's access names it or a
+place under it ("Removing a place another's access names" is **not running**, and such a place
+answers the `409` below to every caller who covers it until its code lands), and only where the
+store answers the entry that made a subject (`storage.md` §3.8): on sqlite, and on Postgres once
+the owner's schema step has run. On a store that does not, every place that holds things answers
+the `409`, and `scopes.remove` is not named (§4.6). Every mark in this file, in `container.md` §2
+and in `events.md` §1 that says the removal of a place that holds things runs is read with these
+two conditions. The rest of this paragraph binds that ruling; where a clause is the operator's
+and not the Chief's it is marked **a1p**.
 
 Whose a place or an item is (**a1p**). Who made a place is read from its `node.create` entry
 (`events.md` §1): its actor, where that is a person. A place an agent made for a person, the
@@ -1962,7 +1975,11 @@ another person's does.
   constants of the door as §4.4's are, and a place whose removal would pass one is not removed
   either; where that is the only reason the `409` also carries `"removes"` and appends
   `context.fetch` with `details.removes` in the same step, as a first leg does (**a1p**: the
-  values follow the measurement of one removal under the write lock). The inbox, the personal root and
+  values of the items and the places follow the measurement of one removal under the write lock;
+  the value of the bytes is provisional until it is measured on an object store). A place with
+  more places or items in it and under it than twice the bound has its places and its items
+  listed and nothing more read of it, none of the entries that made them and no upload or
+  access, and its `409` carries no `"removes"` and appends nothing (**a1p**). The inbox, the personal root and
   `global` are never removed.
 - **What does not stop the removal of a place that holds things** (**a1p**): an open proposal
   that names the place or an item in it (it is left as removing one item leaves it today, and
@@ -1974,8 +1991,9 @@ The removal runs under the same write lock as the writes that land in a place, w
 caller holds on the place, who made each place, whose each item is, and every grant, registration
 or token serving anyone but the caller that names the place or a place under it read again under
 it. No read finds a removed node, and a grant, a registration or a token that names one covers
-nothing there. **decided**; **running** for an empty place and for every read of a removed node,
-and **not running** for the rest until its code lands.
+nothing there. **decided**; **running** for an empty place, for a place that holds things that
+no other's access names, and for every read of a removed node, and **not running** for a place
+another's access names until its code lands.
 
 **Removing a place another's access names.** A place that no grant, registration or token
 serving anyone but the caller names, and under which no place is so named, is removed as above.

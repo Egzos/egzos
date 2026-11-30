@@ -141,4 +141,4 @@ def test_no_bearer_is_401_and_another_method_the_refusal(door, bearer):
 
 def test_the_limits_name_grants_own_where_the_read_is_served(door, bearer):
     assert door.get("/v1/limits", headers=bearer("bob")).json()["features"] == [
-        "terminals.machine", "grants.own"]
+        "terminals.machine", "grants.own", "scopes.remove"]

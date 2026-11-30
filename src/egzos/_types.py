@@ -241,7 +241,8 @@ CONTRACT_VERSION: str = "1.1"
 #: rest.md §4.6 — every word `GET /v1/limits`' `features` may name, one per thing the door serves
 #: beyond the set as release 0.2.0 served it. A door names a word only once its code runs, and
 #: only where every condition §4.6 sets for it holds; a client ignores a word it does not know.
-DoorFeature = Literal["terminals.machine", "items.rename", "scopes.rename", "grants.own"]
+DoorFeature = Literal["terminals.machine", "items.rename", "scopes.rename", "grants.own",
+                      "scopes.remove"]
 DOOR_FEATURES: tuple[DoorFeature, ...] = get_args(DoorFeature)
 
 
@@ -1004,9 +1005,10 @@ class DeletedState(Protocol):
     #: ^ settled, not purged, `purge_after` at or before `now`, by time then address, from an index
     def deleted_unsettled(self) -> list[DeletedRecord]: ...
     #: ^ every record not settled, from an index
-    def copy_entry(self, item_id: str) -> AuditEntry | None: ...
+    def copy_entry(self, item_id: str, *, made: bool = False) -> AuditEntry | None: ...
     #: ^ the earliest chain entry about the item, from an index, where it is its `item.copy`
-    #:   (a copy's first entry); None for any other
+    #:   (a copy's first entry), or with `made` the entry that made it (`item.add`, `item.copy`
+    #:   or a place's `node.create`); None for any other
 
 
 class Transactional(Protocol):
