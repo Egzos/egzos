@@ -328,11 +328,22 @@ it looks at `admin`: a token scoped to `project:a` cannot create an `org` beside
 
 ## 8 · The container-config object
 
-**Five of the freeze's six are decided, not running**: nothing sets them, and each is a constant in
-`model.py`. F1 needs **two** configurable values, F2 and F5 one each, and R11 **two** more, so the
-freeze introduced **one object** rather than six ad-hoc settings, defined here. The sixth,
-`blobs.staging_retention_days`, **runs** with the upload (`rest.md` §4.4): `GET /v1/pending` reads
-it. Contract v1.1 adds the provider's five, the container's public origin and the confirm's one
+**Four of the freeze's six are decided, not running** (five until #117, **a1p**): nothing sets
+them, and each is a constant in `model.py`. F1 needs **two** configurable values, F2 and F5 one
+each, and R11 **two** more, so the freeze introduced **one object** rather than six ad-hoc settings,
+defined here. The sixth, `blobs.staging_retention_days`, **runs** with the upload (`rest.md` §4.4):
+`GET /v1/pending` reads it. Another, `step_up.window_seconds`, **runs** too (**a1p**, #117,
+running): `egzos config set` sets it to a whole number of seconds from `0` to `300`, its default,
+one length for every ring pair's window (each window still covers only its pair and shape), so the
+key shortens the window or puts the default back and never lengthens it: a deployment can
+make the gate stricter than the default, never weaker (the upper bound is this reading's, not the
+freeze's). **a1p** (#117, running): setting it is an admin's act by the owner's token, recorded
+by `config.set` as every key here is, and is not itself confirmed, so putting the default back
+after `0` needs no presence proof. **a1p** (#117, running): the step-up window and the confirm's
+challenge read it as it stands at each act, and a window a press opens lasts no longer than the
+page pressed on stated, nor than the key as it stands at the press: a key raised between the page
+and the press opens nothing the person was not shown. Contract
+v1.1 adds the provider's five, the container's public origin and the confirm's one
 (`identity.md` §2) and the upload's `blobs.upload_max_bytes` and `blobs.agent_kept_max_bytes`
 (`rest.md` §4.4), and those **run**:
 `egzos config set` and `egzos link` set them, `config.set` records each change, and the identity,
@@ -399,7 +410,14 @@ Four notes the table cannot carry:
   means no grace period** (above). Because the key is per pair, **the window that gates a human-only
   act is the window of the ring pair that act crosses**, source → destination — never a single
   global window; `authorization-server.md` §10 states this at `yes.consume`, where the window is
-  read. `step_up` runs (`events.md` §1: the MVP tap, ahead of Phase 2.2); the *key* is frozen.
+  read. `step_up` runs (`events.md` §1: the MVP tap, ahead of Phase 2.2); the *key* is frozen
+  (its name; it runs since #117, **a1p**).
+  **a1p** (#117, running): the environment variable `EGZOS_STEP_UP_WINDOW_SECONDS` is no key and no
+  second spelling of this one: no config file and no wire carries it, and nothing writes it. It is
+  one process's way to shorten the window further, for an operator and for tests: set to a number,
+  that process's window is the smaller of it and the key (stored, else the default), so it never
+  lengthens what the owner stored and the stored key is always read; unset or empty, the key alone
+  is the window. `config get` shows the key, never the variable.
 - **`blobs.staging_retention_days`** closes `storage.md` §4's `TODO(a1p)` on abandoned staged bytes,
   written before this key existed: R11 ratified 30 days cold, then purge, and v0.7 §Z amends it to
   30 days, then ask — nothing is deleted on a timer (`rest.md` §4.4). It covers **staged**

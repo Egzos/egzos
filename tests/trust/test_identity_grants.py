@@ -49,10 +49,29 @@ def test_set_config_is_an_admin_act_and_is_recorded(box):
 
 
 def test_only_the_keys_this_version_reads_are_settable(box):
-    for key in ("step_up.window_seconds", "chain.personal_root", "confirm.allow_button", "nope"):
+    for key in ("chain.personal_root", "blobs.inline_max_bytes", "confirm.allow_button", "nope"):
         with pytest.raises(ConfigError):
             box.set_config(key, "0", token=box.owner)
     assert not _events(box, "config.set")
+
+
+def test_the_confirms_window_is_an_admins_key_from_0_to_the_default(box):
+    """container.md §8, #117: `step_up.window_seconds` is set by the admin act, recorded as the
+    other keys are; 0 (no grace period) and the default 300 are its ends: never longer."""
+    assert box.set_config("step_up.window_seconds", "0", token=box.owner) == 0
+    assert box.config_value("step_up.window_seconds") == 0
+    assert box.set_config("step_up.window_seconds", 300, token=box.owner) == 300
+    assert [e["details"] for e in _events(box, "config.set")] == [
+        {"key": "step_up.window_seconds", "value": 0},
+        {"key": "step_up.window_seconds", "value": 300}]
+    for bad in (301, 3600, -1):
+        with pytest.raises(ConfigError):
+            box.set_config("step_up.window_seconds", bad, token=box.owner)
+    agent = box.auth.mint(principal="client", owner=OWNER, client="a", role="admin", scopes=["*"],
+                          **{"actor": OWNER, "by_principal": "interactive"})
+    with pytest.raises(PermissionError):
+        box.set_config("step_up.window_seconds", 60, token=agent)
+    assert box.config_value("step_up.window_seconds") == 300
 
 
 @pytest.mark.parametrize(
@@ -85,6 +104,7 @@ def test_only_the_keys_this_version_reads_are_settable(box):
             "https://b\u00f3x.example", "https://box\uff03example", "https://[0:0:0:0:0:0:0:1]",
             "https://[1:2]")),
         *(("blobs.agent_kept_max_bytes", v) for v in (0, -1, (1 << 40) + 1, "1e3", True, "0")),
+        *(("step_up.window_seconds", v) for v in (-1, 301, "301", "60.5", "-1", True, None, "")),
     ],
 )
 def test_values_a_container_will_not_hold(key, value):

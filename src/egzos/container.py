@@ -49,10 +49,10 @@ PASS_LOOKS_EVERY_SECONDS = 10 * 60
 __all__ = ["OWNER", "Container", "HomeBindingError", "default_home", "passing"]
 
 
-def _step_up_window() -> int:
+def _step_up_window(c: Container) -> int:
     from egzos.authz.presence import window_seconds
 
-    return window_seconds()
+    return window_seconds(c)
 
 
 def default_home() -> Path:
@@ -107,8 +107,8 @@ class Container:
         # storage.md §3.6: a staged delete waits for its act's COMMIT, then re-checks the address.
         self.blobs.defer = lambda sha: self.backend.after_commit(lambda: self.uploads.release(sha))
         self.confirm = Confirm(
-            self.backend, self.ledger, self.config_value, window_seconds=_step_up_window,
-            salt=self._salt,
+            self.backend, self.ledger, self.config_value,
+            window_seconds=lambda: _step_up_window(self), salt=self._salt,
         )
         self._passing = threading.Lock()  # one pass for deleted bytes at a time here
         self._sweep()

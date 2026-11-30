@@ -227,7 +227,7 @@ class Lifeboat:
         return bool(held) and _same(token, held[0]) and held[1] >= time.time()
 
     # -- arming: a server-held nonce, single-use, valid 10 s, bound to one act (the tap's model) ---
-    def arm(self, purpose: str, ref: str, version: object, *, windowed: bool = False) -> str:
+    def arm(self, purpose: str, ref: str, version: object, *, windowed: int = 0) -> str:
         now = time.time()
         for nonce in [n for n, a in self._arms.items() if a[3] < now]:
             del self._arms[nonce]
@@ -235,10 +235,11 @@ class Lifeboat:
         self._arms[nonce] = (purpose, ref, str(version), now + ARM_SECONDS, windowed)
         return nonce
 
-    def arm_was_windowed(self, token: str | None) -> bool:
-        """Whether a window covered the act when this nonce was armed (R9 lapsed needs it)."""
+    def arm_was_windowed(self, token: str | None) -> int:
+        """Whether a window covered the act when this nonce was armed (R9 lapsed needs it); for a
+        pending approve, the window its armed page stated, in seconds (0: none)."""
         entry = self._arms.get(token or "")
-        return bool(entry) and entry[4]
+        return int(entry[4]) if entry else 0
 
     def armed(self, purpose: str, ref: str, version: object, token: str | None) -> bool:
         """True once for the nonce `arm` issued for exactly this act, within its 10 s."""
@@ -366,15 +367,16 @@ class Lifeboat:
         )
 
     # -- the decision, shared by the pending page and the lifeboat-hosted tap ---------------------
-    def decide(self, act: dict[str, Any], outcome: str, *, windowed: bool,
-               via: str, version: object = None) -> tuple[str, str]:
+    def decide(self, act: dict[str, Any], outcome: str, *, windowed: bool, via: str,
+               version: object = None, shown: int | None = None) -> tuple[str, str]:
         """Perform the decision; returns (state, text): the state is what actually happened —
         approved, denied, or invalid for a refusal — so a refusal never reads as a success. A
         promote carries the version that was armed, and an item changed since is refused: the
         act is the one the person saw (tap spec §2.5)."""
         token = self.token()
         at = time.strftime("%H:%M:%S")
-        closes = self.presence.record(act, via=via, outcome=outcome, windowed=windowed)
+        closes = self.presence.record(act, via=via, outcome=outcome, windowed=windowed,
+                                      shown=shown)
         try:
             if outcome == "denied":
                 if act["kind"] == "proposal":
@@ -706,11 +708,12 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         def perform(outcome: str, windowed: bool) -> str:
             # Runs inside the tap's own request: the container answers before anything is shown.
             state, text = boat.decide(act, outcome, windowed=windowed, via="tap",
-                                      version=version)
+                                      version=version, shown=tap.armed_shown)
             boat.outcomes[act["subject"]] = (state, text)
             return text
 
         tap = Tap(act, container=boat.c.home.name, host=boat.host, decide=perform,
+                  window=lambda: window_seconds(boat.c),
                   stylesheet="/static/tap.css")
         boat.taps[tap.token] = {"tap": tap, "return": return_target(f"/items/{item.id}")}
         return RedirectResponse(f"/tap/{tap.token}", status_code=303)
@@ -804,7 +807,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
                 reason = act.get("reason") or ""
                 audience = act.get("audience", [])
                 people = sum(1 for a in audience if a.get("principal") == "interactive")
-                seconds = window_seconds()
+                seconds = window_seconds(boat.c)
                 detail = {
                     "id": open_id,
                     "ref": t("ref.proposal", id=short_id(open_id),
@@ -827,7 +830,9 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
                         f" · org policy {seconds // 60}:{seconds % 60:02d} · close early at any time"
                         if seconds else None
                     ),
+                    # True when a window WOULD open (it offers the no-window choice).
                     "nowindow": bool(seconds),
+                    "window": seconds,  # what this page states: the arm keeps it
                     "blocked": act.get("blocked"),
                     "arm": arm,
                     "csrf": boat.form_key,
@@ -894,21 +899,22 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         if act.get("blocked"):
             return RedirectResponse(f"/pending/{pid}", status_code=303)
         if step in ("arm", "arm_once"):
-            mode = "once" if step == "arm_once" else "window"
-            ctx = pending_context(request, pid, arm={"mode": mode,
-                                                     "token": boat.arm(mode, pid, state)},
-                                  message=None)
+            arm = {"mode": "once" if step == "arm_once" else "window"}
+            ctx = pending_context(request, pid, arm=arm, message=None)
+            # The nonce keeps the window this armed page stated: none opens or lasts past it (#117).
+            arm["token"] = boat.arm(arm["mode"], pid, state, windowed=ctx["detail"]["window"])
             # The armed page shows the whole proposal again: a read on the chain like any view.
             boat.read("pending", subject=pid, proposals=[r["id"] for r in ctx["rows"]],
                       notices=[n["id"] for n in ctx["notices"]])
             return boat.render(request, "pending.html", {**ctx, "refresh": ARM_SECONDS})
         mode = form.get("mode", "window")
+        shown = boat.arm_was_windowed(form.get("arm"))
         if step == "confirm" and mode in ("once", "window") and boat.armed(
             mode, pid, state, form.get("arm")
         ):
             try:
-                boat.outcomes[pid] = boat.decide(act, "approved", windowed=mode == "window",
-                                                 via="lifeboat")
+                boat.outcomes[pid] = boat.decide(act, "approved", via="lifeboat", shown=shown,
+                                                 windowed=mode == "window" and shown > 0)
             except Exception:  # noqa: BLE001 — the tap spec R9 error: decide recorded it
                 boat.outcomes[pid] = ("error", S["act.error"])
             return RedirectResponse(f"/pending/{pid}", status_code=303)
