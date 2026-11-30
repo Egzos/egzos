@@ -101,7 +101,7 @@ table above, its count and `_types.py`'s `Event` together, on the day code appen
 
 | name | appended when | `subject` · `scope` · `details` |
 |---|---|---|
-| `node.remove` | a person removes an empty place; where another's access names it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts (`rest.md` §4.8) | the node · its parent · `type`, `name`, `made_by` |
+| `node.remove` | a person removes a place, or one under it in the same step; where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first (`rest.md` §4.8) | the node · its parent · `type`, `name`, `made_by` |
 | `node.keep` | a person keeps a place an agent made | the node · its parent · `made_by`, the agent that made the place |
 
 A `name` is untrusted display data, as `node.create`'s is; every reader escapes it.

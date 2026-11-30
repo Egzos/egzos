@@ -53,9 +53,11 @@ compares it outward, or offers it in a container-type menu is wrong against this
 case. `init` creates it and there is one; pure capture opens an auto-created, auto-titled `thread`
 under it (R11). **running.**
 
-A person removes an empty `project` or `thread` (`rest.md` §4.8); `init`'s nodes are never
+A person removes an empty `project` or `thread` at once, and one that holds things, where they
+made it, with the confirm, with every place and item in it, never where another person's place
+or item is in it or under it (`rest.md` §4.8); `init`'s nodes are never
 removed. A removed node is marked, never read again, and covers nothing. **decided, not running**
-(v0.7 §AO).
+(v0.7 §AO, §AP).
 
 ### Paths are computed, never stored
 
