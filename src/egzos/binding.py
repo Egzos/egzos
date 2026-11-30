@@ -8,8 +8,9 @@ unset, the state stays in the home's own `egzos.db`, as before. A home made on a
 keeps `binding.json` beside its keys: the hash of the chain's first entry, and the `seq` and hash
 of the newest entry it has seen, none of them secret. Every open checks the two before anything
 serves, and stops with `HomeBindingError`. The connection string is the host's secret: it is read
-from the environment where it is used and kept in no local, attribute, file or message, and a
-driver's error, which can echo it, is never chained to the one raised.
+from the environment where it is used, kept by the postgres backend in memory alone so that it can
+open a new connection once its own has ended (`storage.md` §3.6), and written to no file or
+message; a driver's error, which can echo it, is never chained to the one raised.
 
 The six `EGZOS_BLOBS_S3_*` variables name an object store beside a named database; none set, blobs
 stay in the home's `blobs/`. The binding records the blob root, `"home"` or the store's endpoint,

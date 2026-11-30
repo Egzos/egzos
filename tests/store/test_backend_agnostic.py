@@ -22,7 +22,7 @@ OUTSIDE = frozenset({"test_items.py", "test_uploads.py", "test_postgres_only.py"
                      "test_mark_lease.py", "test_empty_at_the_door.py",
                      "test_postgres_schema_step.py", "test_sqlite_schema.py",
                      "test_deleted_ready.py", "test_agent_bound.py",
-                     Path(__file__).name})
+                     "test_postgres_reconnect.py", Path(__file__).name})
 FORBIDDEN = ("sqlite3", "egzos.backends.sqlite", "egzos.backends.SqliteBackend",
              "egzos.store.blobs", "egzos.store.objects", "opendal", "egzos.container", "psycopg",
              "egzos.backends.postgres")

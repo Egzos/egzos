@@ -393,13 +393,15 @@ class PostgresBackend:
     def __init__(self, conninfo: str, schema: str):
         # As the sqlite backend's: one connection, used by one caller at a time. Autocommit, so a
         # read outside a block is a statement of its own; every write takes the lock (atomic()).
-        # The connection string is the host's secret (§3.7): used here, and kept nowhere.
-        self.db = psycopg.connect(conninfo, autocommit=True)
-        self.db.execute(SQL("SET search_path TO {}").format(Identifier(schema)))
+        # The connection string is the host's secret (§3.7): kept in memory alone, to open another
+        # connection once this one has ended, and never logged, raised or shown.
+        self._conninfo = conninfo
         self._schema = schema
+        self.db = self._connect()
+        self._reading = False  # inside `_read`'s one statement or savepoint, outside any block
         self._indexed: bool | None = None  # its latest `deleted_ready()` answer
         self._missing: str | None = None  # and the piece that answer found missing
-        quoted = Identifier(schema).as_string(self.db)
+        quoted = Identifier(schema).as_string(self.db)  # a string, valid on any later connection
         self._reads = {name: query.format(s=quoted) for name, query in [
             ("ITEMS_NAMING", ITEMS_NAMING), ("ITEMS_NAMING_ANY", ITEMS_NAMING_ANY),
             ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
@@ -410,12 +412,46 @@ class PostgresBackend:
         self._depth = 0  # > 0 inside atomic(): writes wait for its one commit
         self._after: list[Callable[[], object]] = []  # what waits for that commit
 
+    def __repr__(self) -> str:
+        return f"<PostgresBackend schema={self._schema!r}>"  # never the connection string
+
+    def _connect(self) -> psycopg.Connection[Any]:
+        """A connection in the state every statement here expects: autocommit, the schema first on
+        its search path. Nothing else is tied to a connection: the lock is per transaction."""
+        db = psycopg.connect(self._conninfo, autocommit=True)
+        try:
+            db.execute(SQL("SET search_path TO {}").format(Identifier(self._schema)))
+        except BaseException:
+            db.close()
+            raise
+        return db
+
+    def _replace(self) -> bool:
+        """A connection the server ended (psycopg's `broken`, never one closed on purpose) let go
+        and another opened. False, the ended one kept for the next use to try again, where the
+        database cannot be reached: its error, which can name the host, is not raised."""
+        try:
+            fresh = self._connect()
+        except psycopg.Error:
+            return False
+        old, self.db = self.db, fresh
+        old.close()
+        return True
+
+    def _usable(self) -> bool:
+        """Before anything is sent: a connection known to have ended is replaced first."""
+        return not self.db.broken or self._replace()
+
     @contextmanager
     def atomic(self) -> Iterator[None]:
         """Every write inside lands together or not at all. The lock is taken before the block's
         first read, at READ COMMITTED, so each later statement sees every earlier commit, and a
         block opened inside this one joins it. A lock not taken within `LOCK_TIMEOUT` raises
-        `StorageBusy`, and nothing was written (storage.md §3.6)."""
+        `StorageBusy`, and nothing was written (storage.md §3.6). So does a block in which a
+        statement before its COMMIT finds the connection ended, whatever the driver's error: its
+        server rolled the block back, and the next use opens another. One whose COMMIT finds the
+        connection ended raises the driver's error, its outcome not known; no statement that could
+        write is ever sent twice."""
         if self._depth:
             self._depth += 1
             try:
@@ -423,24 +459,56 @@ class PostgresBackend:
             finally:
                 self._depth -= 1
             return
+        if not self._usable():  # nothing was sent, so nothing was written
+            raise StorageBusy("the database could not be reached")
         if self.db.info.transaction_status != pq.TransactionStatus.IDLE:
             self.db.rollback()  # as sqlite's: the block holds the lock from its start
         self._depth = 1
+        opened = False
         try:
-            self.db.execute(self._begin, prepare=False)
+            self._open_block()
+            opened = True
             yield
         except BaseException as e:
-            self.db.rollback()
+            if not opened and isinstance(e, StorageBusy):
+                raise  # `_open_block`'s own: it has tried the one new connection already
+            if self.db.broken:  # no COMMIT was sent: the server rolled it all back
+                self._replace()
+                if isinstance(e, psycopg.Error):  # any of the driver's: the COMMIT was not sent
+                    raise StorageBusy("the connection to the database ended") from e
+            else:
+                self.db.rollback()
             if isinstance(e, errors.LockNotAvailable):
                 raise StorageBusy("the container's write lock was not taken in time") from e
             raise
         else:
-            self.db.commit()
+            if self.db.broken:  # ended unseen: the COMMIT cannot be sent, nothing was written
+                self._replace()
+                raise StorageBusy("the connection to the database ended")
+            try:
+                self.db.commit()
+            except BaseException:
+                if self.db.broken:  # the COMMIT's outcome is not known: never StorageBusy
+                    self._replace()
+                raise
         finally:
             self._depth = 0
             queued, self._after = self._after, []  # kept only past a COMMIT that went through
         for fn in queued:
             fn()
+
+    def _open_block(self) -> None:
+        """BEGIN, its lock bound and the lock. A connection that ended unseen (psycopg learns it
+        only from the next statement) fails here first; these write nothing and the block has not
+        run, so they are sent once more on a new connection."""
+        try:
+            self.db.execute(self._begin, prepare=False)
+        except (psycopg.OperationalError, psycopg.InterfaceError) as e:
+            if not self.db.broken:
+                raise
+            if not self._replace():
+                raise StorageBusy("the database could not be reached") from e
+            self.db.execute(self._begin, prepare=False)
 
     def after_commit(self, fn: Callable[[], object]) -> None:
         """As sqlite's: `fn` runs once the outermost block commits, with no block open, in the
@@ -455,8 +523,27 @@ class PostgresBackend:
         with self.atomic():
             return self.db.execute(query, args)
 
+    def _read(self, read: Callable[[], Any]) -> Any:
+        """`read`, which writes nothing (every write takes `atomic()`), run on a connection known
+        to be usable. Outside any block, one that fails because its connection ended is run once
+        more on a new one; inside a block, or nested in a read, it fails as it is."""
+        if self._depth or self._reading:
+            return read()
+        if not self._usable():
+            raise psycopg.OperationalError("the connection to the database has ended")
+        self._reading = True
+        try:
+            try:
+                return read()
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                if not self.db.broken or not self._replace():
+                    raise
+            return read()  # once: a second failure is not retried
+        finally:
+            self._reading = False
+
     def _all(self, query: str, args: Sequence[Any] = ()) -> list[Any]:
-        return self.db.execute(query, args).fetchall()
+        return self._read(lambda: self.db.execute(query, args).fetchall())
 
     def _get(self, table: str, **keys: str) -> Any:
         where = " AND ".join(f"{k} = %s" for k in keys)
@@ -563,14 +650,15 @@ class PostgresBackend:
         shas = frozenset(sha256s)
         refuse_nul(*shas)
         self._place()
-        with self.db.transaction():  # in a savepoint of its own, as `_indexed_read`'s
-            rows = self._all(self._reads["ITEMS_NAMING_ANY"],
-                             ([s.replace("\\u0000", "\\u0001") for s in sorted(shas)] + ["?"],))
+        keys = [s.replace("\\u0000", "\\u0001") for s in sorted(shas)] + ["?"]
+        rows = self._in_savepoint(self._reads["ITEMS_NAMING_ANY"], (keys,))
         return [ContextItem.from_dict(d) for d in naming(rows, ("content", "sha256"), shas)]
 
     def _place(self) -> None:
         if self._indexed is None:
             self.deleted_ready()
+            if self._indexed is None:  # not read: no caller falls back to a scan on a guess
+                raise psycopg.OperationalError("the database could not be read")
         if not self._indexed:
             raise NotIndexed("the place for deleted bytes' indexes are not there")
 
@@ -579,8 +667,13 @@ class PostgresBackend:
         # `doc_path` reads an escaped U+0000 as U+0001, so a value spelling one is looked up so.
         # In a savepoint of its own: a lookup the server refuses raises, and a block it ran in
         # goes on, as sqlite's does after a failed read (a removal's bytes are then kept, §4).
-        with self.db.transaction():
-            return self._all(query, (value.replace("\\u0000", "\\u0001"),))
+        return self._in_savepoint(query, (value.replace("\\u0000", "\\u0001"),))
+
+    def _in_savepoint(self, query: str, args: Sequence[Any]) -> list[Any]:
+        def read() -> list[Any]:
+            with self.db.transaction():
+                return self._all(query, args)  # nested in this read: run as it is
+        return self._read(read)
 
     def get_deleted(self, sha256: str) -> DeletedRecord | None:
         refuse_nul(sha256)
@@ -610,15 +703,19 @@ class PostgresBackend:
     def deleted_ready(self, role: str | None = None) -> bool:
         """Every object the place needs, as the step defines it (storage.md §3.8), read in a
         transaction or savepoint rolled back either way, so that its pinned `search_path` ends."""
-        try:
+        def read() -> str | None:
             with self.db.transaction(force_rollback=True):
                 self.db.execute("SET LOCAL search_path = pg_catalog, pg_temp")
-                missing = self._place_missing(role)
+                return self._place_missing(role)
+        try:
+            missing = self._read(read)
         except psycopg.Error:
             missing = "the database could not be read"
         if role is None:
             self._indexed, self._missing = place_ready(missing, self._missing), missing
-            return self._indexed
+            if self.db.broken:  # an answer from a connection that ended is read again next time
+                self._indexed = None
+            return missing is None
         return place_ready(missing)
 
     def _place_missing(self, role: str | None) -> str | None:
@@ -859,7 +956,8 @@ class PostgresBackend:
         """Record a spend, committed at once: of two concurrent spends of one grant, exactly one
         inserts. Refused inside `atomic()` or any open transaction, whose rollback would undo it."""
         refuse_nul(sig_hash, expires_at)
-        if self._depth or self.db.info.transaction_status != pq.TransactionStatus.IDLE:
+        if self._depth or self.db.info.transaction_status not in (  # UNKNOWN: ended, replaced
+                pq.TransactionStatus.IDLE, pq.TransactionStatus.UNKNOWN):  # by the block below
             raise RuntimeError("a grant is spent outside any transaction")
         cur = self._write("INSERT INTO spent_grants (sig_hash, expires_at) VALUES (%s, %s) "
                           "ON CONFLICT DO NOTHING", (sig_hash, expires_at))

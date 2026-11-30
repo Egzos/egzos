@@ -368,7 +368,14 @@ atomic()                                         -> context manager   # every wr
   takes one lock. A writer
   waits a bounded time for it, then raises; none waits forever. It raises `StorageBusy`, declared in
   `_types.py` beside `ChainConflict`, on every backend, never its driver's own error, so the door
-  answers it alike (`rest.md` §3). **a1p** (#331).
+  answers it alike (`rest.md` §3). **a1p** (#331). A backend whose connection to its database
+  has ended opens another, so the next use works. A block in which a statement before its COMMIT
+  finds the connection ended, or whose new connection could not be opened, wrote nothing: its
+  server rolled it back. It raises `StorageBusy`, or, where the block's own code raised a failure
+  that is not the driver's, that failure as it is. One whose COMMIT finds the connection ended
+  raises the backend's own failure, its outcome not known, and the door answers `internal`. A read
+  outside any block whose connection ended is run once more on the new one; nothing that writes is
+  ever sent twice. **a1p** (#420), running on postgres; sqlite has no connection to lose.
 - **Nested calls join.** A block opened inside another is part of it, not a savepoint: the act
   commits once, when the outermost block exits, and an exception leaving the outermost block rolls
   back every write to this substrate in it.

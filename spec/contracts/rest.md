@@ -262,7 +262,9 @@ and in the MCP tools alike (`egzos_fetch`, `egzos_remember`, `egzos_places`).
 
 **A store that cannot take the container's write lock in time answers `503`**, with
 `{"error":"busy"}`, `Retry-After: 1` and the same four headers: the store raised `StorageBusy`
-(`storage.md` §3.6), and nothing was written. It depends on the container's load and on no fact the
+(`storage.md` §3.6), as it does when a statement before the act's COMMIT finds its connection to
+the database ended, or a new one could not be opened (**a1p**, #420, running on postgres), and
+nothing was written. It depends on the container's load or its database's reach and on no fact the
 request names, so it tells a caller nothing §3's refusal hides. A request reaches the write lock
 only after authentication and its route's checks, but for §2's token check itself, which every
 well-formed container token value reaches alike, so a `503` there names no token either. **a1p**
