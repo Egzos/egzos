@@ -208,3 +208,81 @@ def test_the_place_unread_is_an_error_not_a_missing_index(backend, where, every_
     assert backend.deleted_ready() is True  # read again, not a kept False
     assert backend.items_naming("0" * 64) == []
     _clean(where, every_log, backend, unread.value)
+
+
+# -- a later connection is checked as the open checks (storage.md §3.7) -----------------------
+WORDS = {"mismatch": "the mismatch words", "restored": "the restored words"}
+
+
+def _append(backend, i: int):
+    return backend.audit_append({"ts": AT, "hash": f"h{i}", "prev_hash": f"p{i}"})
+
+
+def _bound(backend, n: int) -> None:
+    """A chain of `n` entries, the backend bound at its first as the binding binds it."""
+    first = _append(backend, 1)
+    backend.bind(first["hash"], first, WORDS)
+    for i in range(2, n + 1):
+        _append(backend, i)
+
+
+@pytest.mark.parametrize(("case", "put_back"), [
+    ("restored", "DELETE FROM spent_grants; DELETE FROM audit WHERE seq > 2"),
+    ("mismatch", "DELETE FROM spent_grants; UPDATE audit SET hash = 'theirs' WHERE seq = 1"),
+])
+def test_a_later_connection_to_a_database_put_back_stops_for_good(backend, where, every_log,
+                                                                  case, put_back):
+    from egzos.backends.postgres import DatabaseStopped
+
+    _bound(backend, 2)
+    assert backend.spend_grant("g", AT)
+    _append(backend, 3)  # the spend's entry, remembered once committed
+    where.owner.execute("ALTER TABLE audit DISABLE TRIGGER audit_append_only; "
+                        f"{put_back}; ALTER TABLE audit ENABLE TRIGGER audit_append_only")
+    _end(backend, where)
+    raised = []
+    for use in (lambda: backend.get_node("a"), lambda: backend.put_node(_node("a")),
+                backend.audit_last, lambda: backend.spend_grant("g", AT)):
+        with pytest.raises(DatabaseStopped) as stopped:
+            use()
+        assert not isinstance(stopped.value, StorageBusy) and str(stopped.value) == WORDS[case]
+        raised.append(stopped.value)
+    assert backend.deleted_ready() is False and backend.stopped == case
+    assert where.owner.execute("SELECT (SELECT count(*) FROM nodes), (SELECT count(*) FROM "
+                               "spent_grants)").fetchone() == (0, 0)
+    errors = [r.getMessage() for r in every_log.records if r.levelno >= logging.ERROR]
+    assert errors == [WORDS[case]]
+    _clean(where, every_log, backend, *raised)
+
+
+def test_a_reconnect_with_nothing_changed_passes_and_a_block_rolled_back_is_not_remembered(
+        backend, where, every_log):
+    _bound(backend, 2)
+    _end(backend, where)
+    backend.put_node(_node("a"))  # the check passed
+    with pytest.raises(ValueError):
+        with backend.atomic():
+            _append(backend, 3)
+            raise ValueError("rolled back")
+    _end(backend, where)
+    assert backend.get_node("a") == _node("a")  # seq 3 was never remembered: no stop
+    assert _append(backend, 3)["seq"] == 3 and backend.audit_last()["seq"] == 3
+    _end(backend, where)
+    assert backend.get_node("a") == _node("a") and backend.stopped is None
+
+
+def test_the_checks_read_failing_is_a_failed_reconnect_not_a_stop(backend, where, every_log,
+                                                                   monkeypatch):
+    _bound(backend, 1)
+    vet = backend._vet
+
+    def fails(db):
+        monkeypatch.setattr(backend, "_vet", vet)
+        raise psycopg.OperationalError("the check's read failed")
+
+    monkeypatch.setattr(backend, "_vet", fails)
+    _end(backend, where)
+    with pytest.raises(psycopg.OperationalError):
+        backend.get_node("a")
+    assert backend.stopped is None
+    assert backend.get_node("a") is None  # the next use tries again, and passes

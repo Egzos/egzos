@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -48,6 +49,15 @@ from egzos.backends.base import (
 )
 from egzos.model import ContextItem, Node, Token
 from egzos.store.deleted import kept_by_agent_id
+
+log = logging.getLogger(__name__)
+
+
+class DatabaseStopped(RuntimeError):
+    """A later connection failed the binding's checks (storage.md §3.7): this backend reads and
+    writes nothing more for the life of the process. Never `StorageBusy`: the door answers
+    `internal`, not "busy, ask again"."""
+
 
 #: How long a writer waits for the container's write lock before it raises `StorageBusy`
 #: (storage.md §3.6): sqlite's busy timeout.
@@ -416,6 +426,7 @@ class PostgresBackend:
         self._first: str | None = None
         self._seen: tuple[int, str] | None = None
         self._words: dict[str, str] = {}
+        self.stopped: str | None = None  # the stop a later connection met, for good
 
     def __repr__(self) -> str:
         return f"<PostgresBackend schema={self._schema!r}>"  # never the connection string
@@ -445,16 +456,40 @@ class PostgresBackend:
         """A connection the server ended (psycopg's `broken`, never one closed on purpose) let go
         and another opened. False, the ended one kept for the next use to try again, where the
         database cannot be reached: its error, which can name the host, is not raised."""
+        if self.stopped:
+            raise DatabaseStopped(self._words[self.stopped])
         try:
             fresh = self._connect()
         except psycopg.Error:
             return False
+        try:
+            case = self._vet(fresh)
+        except psycopg.Error:  # its read failed: a failed reconnect, as an unreachable database
+            fresh.close()
+            return False
+        if case:
+            fresh.close()
+            self.stopped = case
+            log.error("%s", self._words[case])  # the binding's words: no hash, seq or address
+            raise DatabaseStopped(self._words[case])
         old, self.db = self.db, fresh
         old.close()
         return True
 
+    def _vet(self, db: psycopg.Connection[Any]) -> str | None:
+        """The open's checks, read through `db` before it is used: None, or the stop."""
+        if self._first is None or self._seen is None:  # given nothing: a home being made
+            return None
+        at = lambda seq: db.execute(  # noqa: E731
+            "SELECT hash FROM audit WHERE seq = %s", (seq,)).fetchone()
+        if at(1) != (self._first,):
+            return "mismatch"
+        return "restored" if at(self._seen[0]) != (self._seen[1],) else None
+
     def _usable(self) -> bool:
         """Before anything is sent: a connection known to have ended is replaced first."""
+        if self.stopped:
+            raise DatabaseStopped(self._words[self.stopped])
         return not self.db.broken or self._replace()
 
     @contextmanager
@@ -718,6 +753,8 @@ class PostgresBackend:
     def deleted_ready(self, role: str | None = None) -> bool:
         """Every object the place needs, as the step defines it (storage.md §3.8), read in a
         transaction or savepoint rolled back either way, so that its pinned `search_path` ends."""
+        if self.stopped:
+            return False
         def read() -> str | None:
             with self.db.transaction(force_rollback=True):
                 self.db.execute("SET LOCAL search_path = pg_catalog, pg_temp")
