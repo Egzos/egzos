@@ -492,7 +492,8 @@ the row does not name is `400` (§3).
    §5). `kind` defaults to `memory`; `scope` absent is pure capture, a fresh auto-titled thread in
    the inbox (R11), as `egzos_remember`.
 7. **`POST /v1/items/{id}/move`** tells the gate's outcomes apart by `result` alone. `moved`
-   is the silent pass (`gate.pass.silent`), or the confirmed one (`gate.pass.confirmed`, §4.2), and
+   is the silent pass (`gate.pass.silent`), or the confirmed one (`gate.pass.confirmed`, §4.2), or,
+   for an agent's grant, a call that names the place the item is already in (§4.8), and
    carries the item at its new scope, unverified again where the mover is a client
    (`_reset_if_agent_run`). `confirm` asks the human (§4.2). `pending` is the parked proposal
    (`gate.propose`) and carries **its id and nothing else**. The proposal's `audience` names other
@@ -1879,10 +1880,11 @@ times, the item is unverified, and its `provenance.approved_by` and `provenance.
 null; and only into an inbox, a thread or a project, never into a thread inside the inbox. The
 door decides this again, with the grant and the audience read again, under the write lock in
 which the move lands. Any other move by an agent's grant is §3's refusal, with its probe. A move by
-an agent's grant that would widen the audience is §3's refusal and parks no proposal. Its move to
-the place the item is in answers `moved`, moves nothing, counts no move against
-`agent_item_moves_max`, leaves `lifecycle.sort` as it is, and appends `context.fetch`, as a read of
-the item does; it is not a move, so it appends no `item.move` and no gate entry. **decided**, and
+an agent's grant that would widen the audience is §3's refusal and parks no proposal. A call by an
+agent's grant that names the place the item is already in answers `moved`, moves nothing, counts
+no move against `agent_item_moves_max`, leaves `lifecycle.sort` as it is, and appends
+`context.fetch`, as a read of the item does; nothing moved, so it appends no `item.move` and no
+gate entry. **decided**, and
 **not running** until its code lands.
 
 **Where a write lands.** Every write that lands an item or a place in a place (a move, a copy, a
@@ -1915,10 +1917,11 @@ running** until its code lands.
 **Keeping a place.** A person keeps a place an agent made with `POST /v1/scopes/{id}/keep`:
 `made_by` becomes null and the place stops counting toward that agent's bound; `named_by` stays
 until a person renames the place (§4.5), and a person's rename makes both null. It appends
-`node.keep`. It needs `organize` and `fetch` on the place, as removing it does, since it answers
-the node. Kept on a place no agent made, or one already kept, it answers the node as it is,
-changes nothing, appends no `node.keep`, and appends `context.fetch`, as a read of the node does.
-**a1p**, and **not running** until its code lands.
+`node.keep`. **decided**, and **not running** until its code lands. It needs `organize` and
+`fetch` on the place, as removing it does, since it answers the node. Kept on a place no agent
+made, or one already kept, it answers the node as it is, changes nothing, appends no `node.keep`,
+and appends `context.fetch`, as a read of the node does. **a1p**, and **not running** until its
+code lands.
 
 **Seeing what it sorted.** The places carrying an agent's `made_by` (`GET /v1/scopes`) and the
 items carrying its `lifecycle.sort` (`GET /v1/find`, §4.3's reads) are what that agent sorted, its
