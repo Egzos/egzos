@@ -134,3 +134,50 @@ def test_credential_rm_reads_again_under_the_lock(home, capsys, monkeypatch):
     assert code == 1 and out == {"error": "no credential with that id"}
     removals = [e for e in Container(home).ledger.tail(50) if e["event"] == "identity.credential"]
     assert len(removals) == 1
+
+
+def test_trust_pending_shows_the_uploads_and_staged_lists_the_door_shows(
+        two_projects, capsys, monkeypatch, older_agent_file):
+    # rest.md §4.1 item 9: the command's four parts are GET /v1/pending's, by the same function.
+    import hashlib
+    import time
+
+    import egzos.cli as cli
+    from egzos.ledger import attributed
+
+    c, narrow, in_a, in_b = two_projects
+    beta = c.backend.get_node(in_b.scope)
+    agent = c.auth.mint(principal="client", owner=OWNER, client="bot", role="operator",
+                        scopes=[beta.id], actor=OWNER, by_principal="interactive")
+    staged = older_agent_file(c.uploads, agent, beta, b"old bytes", name="old.txt").id
+    with attributed(c.auth.interactive_token()):
+        owner = c.auth.interactive_token()
+        left = c.uploads.open(owner, scope=beta, name="left.txt", mime="text/plain", size=4,
+                              sha256=hashlib.sha256(b"left").hexdigest())
+        assert c.uploads.put(owner, left["id"], b"left") == "staged"
+    opened = cli._container
+
+    def later():  # 31 days on: the upload has lapsed, the file is past its retention
+        box = opened()
+        box.uploads.clock = lambda: time.time() + 31 * 86400
+        return box
+
+    monkeypatch.setattr(cli, "_container", later)
+    code, out = _json(capsys, ["trust", "pending"])
+    assert code == 0 and set(out) == {"items", "proposals", "uploads", "staged"}
+    assert [i["id"] for i in out["staged"]] == [staged]
+    assert staged not in [i["id"] for i in out["items"]]
+    assert [u["upload"] for u in out["uploads"]] == [left["id"]]
+    assert set(out["uploads"][0]) == {"upload", "name", "size", "sha256", "scope", "opened_at"}
+    entry = c.ledger.tail(1)[0]["details"]
+    assert (entry["staged"], entry["uploads"]) == ([staged], [left["id"]])
+    capsys.readouterr()
+    assert main(["trust", "pending"]) == 0
+    text = capsys.readouterr().out
+    assert "uploads never written into an item:" in text and left["id"] in text
+    assert "files staged past retention" in text and staged in text and "old.txt" in text
+    monkeypatch.setenv("EGZOS_TOKEN", narrow.secret)  # covers alpha only: neither, no count
+    code, out = _json(capsys, ["trust", "pending"])
+    assert (out["uploads"], out["staged"]) == ([], [])
+    entry = c.ledger.tail(1)[0]["details"]
+    assert (entry["staged"], entry["uploads"]) == ([], [])

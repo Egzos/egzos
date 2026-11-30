@@ -120,6 +120,39 @@ PULL_PATH = re.compile(r"/v1/blobs/[^/]+")
 ADDRESS_PATH = re.compile(r"/v1/uploads/[^/]+")
 
 
+def pending_body(c: Container, token: Token) -> dict[str, list[dict[str, Any]]]:
+    """`GET /v1/pending`'s body for `token` (§4.1 item 9), which `egzoscore trust pending` shows
+    too: the unverified items in places it covers, the proposals it decides over, the orphaned
+    uploads it may see, and the files staged past retention; the rest is absent, with no count."""
+    queue = c.trust.pending()
+    # §4.4: an artifact still staged past the retention days is asked about under `staged`,
+    # instead of under `items`, until a person promotes or tombstones it.
+    days = c.config_value("blobs.staging_retention_days")
+    cutoff = c.uploads.clock() - days * 86400
+    waiting = c.uploads.staged_items()
+    items, staged = [], []
+    for i in queue["items"]:
+        n = c.backend.get_node(i.scope)
+        if n is not None and i.status == "unverified" and c.trust.covers(token, n):
+            created = calendar.timegm(time.strptime(i.lifecycle["created_at"],
+                                                    "%Y-%m-%dT%H:%M:%SZ"))
+            old = i.id in waiting and created <= cutoff
+            (staged if old else items).append(i.to_dict())
+    proposals = [p for p in queue["proposals"] if c.trust.decides_over(token, p)]
+    wire = [{("from" if k == "from_" else k): v for k, v in p.items()} for p in proposals]
+    orphans = c.uploads.orphans(token, admin=token.has("admin") and "*" in token.scopes)
+    uploads = [{"upload": r["id"], **{k: r[k] for k in ORPHAN_KEYS}} for r in orphans]
+    return {"items": items, "proposals": wire, "uploads": uploads, "staged": staged}
+
+
+def pending_read(body: dict[str, list[dict[str, Any]]]) -> dict[str, list[str]]:
+    """What a read of `pending_body` names on the chain: the id of each thing it showed."""
+    return {"items": [i["id"] for i in body["items"]],
+            "staged": [i["id"] for i in body["staged"]],
+            "uploads": [u["upload"] for u in body["uploads"]],
+            "proposals": [p["id"] for p in body["proposals"]]}
+
+
 def _json(status: int, payload: Any, extra: dict[str, str] | None = None) -> Response:
     body = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode()
     return Response(body, status_code=status, media_type="application/json",
@@ -611,30 +644,11 @@ def create_app(
         if token.principal != "interactive":
             d.probe(token, "pending")
             return refusal()
-        queue = c.trust.pending()
-        # §4.4: an artifact still staged past the retention days is asked about under `staged`,
-        # instead of under `items`, until a person promotes or tombstones it.
-        days = c.config_value("blobs.staging_retention_days")
-        cutoff = c.uploads.clock() - days * 86400
-        waiting = c.uploads.staged_items()
-        items, staged = [], []
-        for i in queue["items"]:
-            n = c.backend.get_node(i.scope)
-            if n is not None and i.status == "unverified" and c.trust.covers(token, n):
-                created = calendar.timegm(time.strptime(i.lifecycle["created_at"],
-                                                        "%Y-%m-%dT%H:%M:%SZ"))
-                old = i.id in waiting and created <= cutoff
-                (staged if old else items).append(i.to_dict())
-        proposals = [p for p in queue["proposals"] if c.trust.decides_over(token, p)]
-        wire = [{("from" if k == "from_" else k): v for k, v in p.items()} for p in proposals]
-        orphans = c.uploads.orphans(token, admin=token.has("admin") and "*" in token.scopes)
-        uploads = [{"upload": r["id"], **{k: r[k] for k in ORPHAN_KEYS}} for r in orphans]
+        body = pending_body(c, token)
         c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
-                        client=token.client, view="pending", items=[i["id"] for i in items],
-                        staged=[i["id"] for i in staged], uploads=[u["upload"] for u in uploads],
-                        proposals=[p["id"] for p in proposals], layers=[], withheld=0)
-        return _json(200, {"items": items, "proposals": wire, "uploads": uploads,
-                           "staged": staged})
+                        client=token.client, view="pending", **pending_read(body), layers=[],
+                        withheld=0)
+        return _json(200, body)
 
     # -- writes without a confirm ---------------------------------------------------------------
     @app.post("/v1/items")

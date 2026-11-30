@@ -48,6 +48,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from egzos._term import replaced, safe
+from egzos._types import StorageBusy
 from egzos.authz.presence import (
     ARM_SECONDS,
     Presence,
@@ -59,6 +60,7 @@ from egzos.authz.presence import (
     window_seconds,
 )
 from egzos.authz.values import same as _same
+from egzos.backends.base import malformed
 from egzos.container import OWNER, Container, passing
 from egzos.store.find import QueryError, find, shown
 from egzos.trust import TrustError
@@ -484,9 +486,35 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
             if request.headers.get("origin") != origin:
                 return _harden(HTMLResponse(_REFUSED, status_code=403), path)
         try:
-            response = await call_next(request)
+            # rest.md §3: U+0000 or a string that is not well-formed Unicode, in the path, the
+            # query or a posted form, is a malformed id or text on every route: the uniform
+            # not-found page (R12), before any route's work, so no route can miss it.
+            sent = [request.scope["path"], *request.query_params.multi_items()]
+            shaped = True
+            if request.method == "POST":
+                await request.body()  # kept, so the route reads the same form after this one
+                try:
+                    sent.extend((await request.form()).multi_items())
+                except StarletteHTTPException:  # a body no form parser reads: no route's shape
+                    shaped = False
+            if not shaped or malformed(sent):
+                response = boat.not_found(request, "malformed")
+            else:
+                response = await call_next(request)
             if request.method == "POST" and request.headers.get("hx-request") == "true":
                 response = _for_htmx(response)
+        except StorageBusy:  # rest.md §3's `busy`, on R12's card and in its words (lifeboat.md)
+            try:
+                shell = boat.shell(request, current=None)
+            except Exception:  # noqa: BLE001 — the shell reads the store; the page needs none
+                shell = {"container_line": t("shell.container", name=boat.c.home.name,
+                                             host=boat.host)}
+            response = boat.render(request, "error.html",
+                                   {"shell": shell, "title": S["title.notfound"],
+                                    "retry": return_target(str(request.url.path))}, status=503)
+            response.headers["Retry-After"] = "1"
+            if request.method == "POST" and request.headers.get("hx-request") == "true":
+                response = _for_htmx(response)  # htmx swaps no 503: the page reloads instead
         except Exception:  # noqa: BLE001 — R12: never a code, path or exception text
             try:
                 boat.read("error")  # the card is a view too, when the chain can still take it
@@ -693,6 +721,8 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
             try:
                 boat.outcomes[item.id] = boat.decide(act, "window", windowed=False, via="window",
                                                      version=version)
+            except StorageBusy:
+                raise  # the busy page: nothing was decided (rest.md §3)
             except Exception:  # noqa: BLE001 — R9 error: decide recorded it; back to ready
                 boat.outcomes[item.id] = ("error", S["act.error"])
             return RedirectResponse(f"/items/{item.id}", status_code=303)
@@ -893,6 +923,8 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         if step == "deny":  # one press: deny is the safe direction
             try:
                 boat.outcomes[pid] = boat.decide(act, "denied", windowed=False, via="lifeboat")
+            except StorageBusy:
+                raise  # the busy page: nothing was decided (rest.md §3)
             except Exception:  # noqa: BLE001 — the tap spec R9 error: decide recorded it
                 boat.outcomes[pid] = ("error", S["act.error"])
             return RedirectResponse(f"/pending/{pid}", status_code=303)
@@ -915,6 +947,8 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
             try:
                 boat.outcomes[pid] = boat.decide(act, "approved", via="lifeboat", shown=shown,
                                                  windowed=mode == "window" and shown > 0)
+            except StorageBusy:
+                raise  # the busy page: nothing was decided (rest.md §3)
             except Exception:  # noqa: BLE001 — the tap spec R9 error: decide recorded it
                 boat.outcomes[pid] = ("error", S["act.error"])
             return RedirectResponse(f"/pending/{pid}", status_code=303)
