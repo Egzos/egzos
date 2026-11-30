@@ -264,6 +264,29 @@ def test_a_later_connection_to_a_database_put_back_stops_for_good(backend, where
     _clean(where, every_log, backend, *raised)
 
 
+class _Standby:  # a fresh connection to a server in recovery: the check's read fails
+    def __init__(self, db):
+        self.db, self.close = db, db.close
+
+    def execute(self, query, *args):
+        return self.db.execute("SELECT true" if "recovery" in query else query, *args)
+
+
+def test_a_standby_or_the_checks_read_failing_is_a_failed_reconnect_not_a_stop(
+        backend, where, every_log, monkeypatch):
+    _bound(backend)
+    connect, opened = backend._connect, []
+    monkeypatch.setattr(backend, "_connect", lambda: opened.append(_Standby(connect())) or
+                        opened[-1])
+    _end(backend, where)
+    with pytest.raises(psycopg.OperationalError):
+        backend.get_node("a")
+    assert backend.stopped is None and opened[0].db.closed
+    monkeypatch.setattr(backend, "_connect", connect)
+    _pause_ends(backend, monkeypatch)
+    assert backend.get_node("a") is None  # the next use after the pause tries again, and passes
+
+
 def test_only_a_later_connection_is_bounded_in_time(backend, where, monkeypatch):
     from egzos.backends.postgres import CONNECT_TIMEOUT, PostgresBackend
 

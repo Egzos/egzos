@@ -484,7 +484,10 @@ class PostgresBackend:
         return True
 
     def _vet(self, db: psycopg.Connection[Any]) -> str | None:
-        """The open's checks, read through `db` before it is used: None, or the stop."""
+        """The open's checks, read through `db` before it is used: None, or the stop. A server in
+        recovery, a standby, is a failed attempt: a failover in progress ends on its own."""
+        if db.execute("SELECT pg_is_in_recovery()").fetchone() != (False,):
+            raise psycopg.OperationalError("the server is in recovery")
         if self._first is None or self.seen is None:  # given nothing: a home being made
             return None
         at = lambda seq: db.execute(  # noqa: E731
