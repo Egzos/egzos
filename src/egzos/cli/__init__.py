@@ -488,33 +488,21 @@ def rm(item: str = typer.Argument(..., help="Item id or %n")):
 # -- trust ------------------------------------------------------------------------------------
 @trust_app.command("pending")
 def trust_pending():
-    """Unverified items awaiting promotion, and open proposals awaiting a human yes: only items
-    in a place this token covers and proposals it decides over, as `GET /v1/pending` serves them
-    (rest.md §4.1 item 9). What is left out is absent, with no count (capabilities.md §6)."""
+    """What `GET /v1/pending` serves this token, by the door's own function (rest.md §4.1 item
+    9): unverified items in places it covers, proposals it decides over, uploads never written
+    into an item, and files staged past retention. What is left out is absent, with no count
+    (capabilities.md §6)."""
+    from egzos.api.app import pending_body, pending_read
+
     c = _container()
     token = _owner(c, "the pending queue")
-    queue = c.trust.pending()
-
-    def readable(i) -> bool:
-        n = c.backend.get_node(i.scope)
-        return n is not None and c.trust.covers(token, n)
-
-    pend = {"items": [i for i in queue["items"] if readable(i)],
-            "proposals": [p for p in queue["proposals"] if c.trust.decides_over(token, p)]}
-    c.ledger.append(
-        "context.fetch",
-        actor=OWNER,
-        principal=token.principal,
-        client=token.client,
-        view="trust pending",
-        items=[i.id for i in pend["items"]],
-        proposals=[p["id"] for p in pend["proposals"]],
-        layers=[],
-        withheld=0,
-    )
+    pend = pending_body(c, token)
+    c.ledger.append("context.fetch", actor=OWNER, principal=token.principal,
+                    client=token.client, view="trust pending", **pending_read(pend), layers=[],
+                    withheld=0)
     lines = ["items awaiting promotion:"] + [
-        f"  {i.id}  {i.kind:<10} @{_p(c, i.scope)}  “{i.content.get('auto_title', '')}”"
-        f"  by {i.provenance.get('client')}"
+        f"  {i['id']}  {i['kind']:<10} @{_p(c, i['scope'])}  “{i['content'].get('auto_title', '')}”"
+        f"  by {i['provenance'].get('client')}"
         for i in pend["items"]
     ] or []
     lines.append("open proposals:")
@@ -523,10 +511,19 @@ def trust_pending():
         f"{', '.join(a['client'] for a in p['audience_delta'])}  ({p['reason']})"
         for p in pend["proposals"]
     ] or ["  (none)"]
-    _out(
-        {"items": [i.to_dict() for i in pend["items"]], "proposals": pend["proposals"]},
-        "\n".join(lines),
-    )
+    lines.append("uploads never written into an item:")
+    lines += [
+        f"  {u['upload']}  “{u['name']}”  {u['size']} bytes  @{_p(c, u['scope'])}"
+        f"  opened {u['opened_at']}"
+        for u in pend["uploads"]
+    ] or ["  (none)"]
+    lines.append("files staged past retention, waiting for a decision:")
+    lines += [
+        f"  {i['id']}  “{i['content'].get('filename', '')}”  {i['content'].get('size')} bytes"
+        f"  @{_p(c, i['scope'])}  created {i['lifecycle']['created_at']}"
+        for i in pend["staged"]
+    ] or ["  (none)"]
+    _out(pend, "\n".join(lines))
 
 
 def _decide(c: Container, token, ref: str, *, asked: str = "approve") -> None:

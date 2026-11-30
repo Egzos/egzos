@@ -479,6 +479,61 @@ def test_an_error_renders_the_card_and_no_detail(lb, monkeypatch):
     assert fetches(boat)[-1]["details"]["view"] == "error"  # the card is a read too
 
 
+def test_a_nul_in_a_path_a_query_or_a_form_is_the_uniform_page(lb):
+    # rest.md §3: U+0000 never reaches a backend's refusal (the generic card); every place gets
+    # the page an unknown id gets, which names neither the character nor the field.
+    boat, client, item = lb
+    unknown = unclocked(client.get("/items/01HZZZZZZZZZZZZZZZZZZZZZZZ").text)
+    for r in (client.get("/pending/p%00"), client.get("/?q=a%00b"),
+              post(client, boat, f"/items/{item.id}/promote", {"version": "1\0"})):
+        assert r.status_code == 404 and unclocked(r.text) == unknown
+        assert fetches(boat)[-1]["details"]["cause"] == "malformed"
+    assert boat.c.backend.get(item.id).status == "unverified"
+
+
+def test_a_body_that_is_no_form_is_the_uniform_page(lb):
+    # R12: a shape no route declares gets the one not-found page, a multipart body that does not
+    # parse included, as before the guard read the form itself.
+    boat, client, item = lb
+    unknown = unclocked(client.get("/items/01HZZZZZZZZZZZZZZZZZZZZZZZ").text)
+    r = client.post(f"/items/{item.id}/promote", content=b"--x\r\nnot a part",
+                    headers={"Origin": ORIGIN, "Content-Type": "multipart/form-data; boundary=x"},
+                    follow_redirects=False)
+    assert r.status_code == 404 and unclocked(r.text) == unknown
+    assert boat.c.backend.get(item.id).status == "unverified"
+
+
+def test_a_busy_store_answers_503_and_changes_nothing(lb, monkeypatch):
+    from egzos._types import StorageBusy
+
+    boat, client, item = lb
+
+    def busy(*a, **k):
+        raise StorageBusy("driver text: lock held by pid 42")
+
+    proposals = boat.c.backend.list_proposals
+    monkeypatch.setattr("egzos.web.app.find", busy)
+    monkeypatch.setattr(boat.c.backend, "list_proposals", busy)  # the shell's read is busy too
+    before = len(boat.c.ledger.tail(500))
+    r = client.get("/")
+    assert r.status_code == 503 and r.headers["retry-after"] == "1"
+    assert S["fail.error"] in r.text and "pid 42" not in r.text  # R12's card and its words
+    assert len(boat.c.ledger.tail(500)) == before  # nothing written
+    monkeypatch.setattr(boat.c.backend, "list_proposals", proposals)
+    monkeypatch.setattr(boat.presence, "covers", lambda act: True)
+    monkeypatch.setattr(boat.c.trust, "promote", busy)
+    armed = post(client, boat, f"/items/{item.id}/promote", {"version": 1})
+    token = re.search(r'name="arm" value="([^"]+)"', armed.text).group(1)
+    r = post(client, boat, f"/items/{item.id}/promote", {"version": 1, "arm": token})
+    assert r.status_code == 503 and r.headers["retry-after"] == "1" and S["fail.error"] in r.text
+    assert "pid 42" not in r.text and boat.c.backend.get(item.id).status == "unverified"
+    armed = post(client, boat, f"/items/{item.id}/promote", {"version": 1})
+    token = re.search(r'name="arm" value="([^"]+)"', armed.text).group(1)
+    r = post(client, boat, f"/items/{item.id}/promote", {"version": 1, "arm": token},
+             headers={"HX-Request": "true"})  # htmx swaps no 5xx: it reloads the page
+    assert r.status_code == 503 and r.headers["hx-refresh"] == "true"
+
+
 # --- the pending pages (the tap spec, L column) ---
 def _proposal(boat, item, *, agent=False, verified=False):
     c = boat.c

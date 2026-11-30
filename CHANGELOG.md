@@ -119,6 +119,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The lifeboat and `trust pending` answer as the door does** (`rest.md` §3; #338): a U+0000,
+  or a string that is not well-formed Unicode, in a lifeboat path, query or posted form gets the
+  uniform not-found page on every route, before any route's work, where some answered the
+  generic error card; a busy store answers `503` with `Retry-After: 1` on the error card, its
+  words unchanged, on a read and on an act the lifeboat's own pages perform: a read records
+  nothing and the act is not carried out. A decision made on the tap page keeps the tap's own
+  error line, as before. `egzoscore trust pending` shows
+  the four parts `GET /v1/pending` serves (`rest.md` §4.1 item 9; #497), by the door's own
+  function: with the items and proposals, the uploads never written into an item and the files
+  staged past retention, each narrowed as the door narrows it, in `--json` under the door's keys,
+  and named in the read it records.
 - **A move, a quarantine and a tombstone move the item's `lifecycle.version`** (`context-item.md`
   §6; #305): each raises it by one and sets `updated_at`, once for each item it changes: a
   quarantine's derived copies too, and each item a place's removal tombstones, in the write that
