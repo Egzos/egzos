@@ -31,10 +31,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from egzos._ids import ulid, ulid_ms
 from egzos._types import NotIndexed, UploadRecord
-from egzos.backends.base import Backend
+from egzos.backends.base import Backend, tombstoned
 from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
-from egzos.model import ContextItem, Node, Token
+from egzos.model import ContextItem, Node, Token, now_iso
 from egzos.store.blobs import _HASH, BlobStore, _Copy, put_url
 from egzos.store.deleted import deletable, move, settle
 from egzos.store.items import Store, StoreError
@@ -1010,18 +1010,24 @@ class Uploads:
                 records = {r["item"]: r for r in read.uploads if r["item"] is not None}
                 read.upload_of.update({i: records.get(i) for held in read.naming.values()
                                        for i in held})
+            writes: list[ContextItem] | None = None if read is None else []
             for item in items:
                 if not self.tombstonable(token, item, nodes.get(item.scope)):
                     return False
-                self._tombstone(token, item, read, aside)
+                self._tombstone(token, item, read, aside, writes)
+            if writes:
+                self.backend.put_items(writes)
         return True
 
     def _tombstone(self, token: Token, item: ContextItem, read: Read | None = None,
-                   fresh: set[str] | None = None) -> None:
+                   fresh: set[str] | None = None,
+                   writes: list[ContextItem] | None = None) -> None:
         """The one tombstone of `item`, as read under the lock in the caller's block, with its
         entry, its staged bytes' release and an agent's kept file set aside (`tombstone`). With
         `read`, what the block read is used and kept as it writes; `fresh` gains each address set
-        aside with no record there before."""
+        aside with no record there before. With `writes`, the record its tombstone writes
+        (`tombstoned`) is added there for the caller to write, in the same block, and the block's
+        decisions read it from `read`."""
         sha = item.content.get("sha256") if item.kind == "artifact" else None
         held = self._staged_at(sha, read) if isinstance(sha, str) else set()
         staged = held is not None and item.id in held
@@ -1034,7 +1040,10 @@ class Uploads:
                      uploads=None if read is None else read.upload_of))
         if not (staged and not self._shared(sha, item=item.id, read=read)):
             sha = None
-        self.backend.tombstone(item.id)
+        if writes is None:
+            self.backend.tombstone(item.id)
+        else:
+            writes.append(tombstoned(item, now_iso()))
         if read is not None and item.content.get("sha256") in read.naming:
             read.naming[item.content["sha256"]][item.id] = dataclasses.replace(
                 item, lifecycle={**item.lifecycle, "tombstoned": True})

@@ -104,17 +104,22 @@ def _named_for_others(c: Container, token: Token, ids: set[str]) -> list[str]:
         + [f"token:{t.id}" for t in b.list_tokens() if t.live and ids & set(t.scopes)])
 
 
-def maker(backend: Any, subject: str) -> str | None:
+_UNREAD: Any = object()
+
+
+def maker(backend: Any, subject: str, entry: Any = _UNREAD) -> str | None:
     """Who made a place, or whose an item is (rest.md §4.8), read from the entry that made it
     alone, `node.create`, `item.add` or `item.copy`, the earliest the chain's index on `subject`
     finds: the person who is its actor (`user:<sub>`, from a browser or a terminal), or, for an
     agent's entry, the person in its `details.for`. The container's own `self`, any other actor,
     no entry, an entry that cannot be read and a store with no such index have no maker: None.
-    What a caller writes (an item's `provenance`, a node's `extra`) is never read here."""
-    try:
-        entry = backend.copy_entry(subject, made=True)
-    except Exception:  # noqa: BLE001 - not read, so no maker
-        return None
+    What a caller writes (an item's `provenance`, a node's `extra`) is never read here. `entry`,
+    where given, is that entry as already read (`makers`), None where there is none."""
+    if entry is _UNREAD:
+        try:
+            entry = backend.copy_entry(subject, made=True)
+        except Exception:  # noqa: BLE001 - not read, so no maker
+            return None
     if not isinstance(entry, dict) or entry.get("subject") != subject:
         return None
     actor, details = entry.get("actor"), entry.get("details")
@@ -129,14 +134,29 @@ def maker(backend: Any, subject: str) -> str | None:
     return None
 
 
+def makers(backend: Any, subjects: list[str]) -> dict[str, str | None]:
+    """`maker` of each of `subjects`, their entries read with one `copy_entries`; where that read
+    fails, none has a maker."""
+    try:
+        entries = backend.copy_entries(subjects, made=True)
+    except Exception:  # noqa: BLE001 - not read, so no maker
+        return dict.fromkeys(subjects)
+    return {s: maker(backend, s, entries.get(s)) for s in subjects}
+
+
 #: The bound on one removal (rest.md §4.8), constants of the door as §4.4's are: the items and
-#: the places it removes, the place itself counted, and the bytes of agents' files it may put in
-#: the place for deleted bytes (the bytes value provisional). The first two come from timing the
-#: survey and cascade of a removal of notes and a person's files, the database 3 ms away each
-#: way: at these values that part held the write lock under two seconds.
-REMOVE_MAX_ITEMS = 30
-REMOVE_MAX_PLACES = 10
+#: the places it removes, the place itself counted, and the files of agents and their bytes it may
+#: put in the place for deleted bytes (the bytes value provisional). The items and the places come
+#: from timing the second request of a removal of notes, the database about 7 ms away a round
+#: trip: 2,000 notes in 100 places took about 1.2 seconds, in 200 places close to two. The files
+#: are what one removal held when each costs its storage requests inside the step. The item
+#: bytes bound the documents one removal writes, each counted as the store writes it: 64 notes at
+#: their largest.
+REMOVE_MAX_ITEMS = 2000
+REMOVE_MAX_ITEM_BYTES = 16 * 1024 * 1024
+REMOVE_MAX_PLACES = 100
 REMOVE_MAX_ASIDE_BYTES = 16 * 1024 * 1024
+REMOVE_MAX_ASIDE_FILES = 30
 #: How far the removal reads past the bound: a place with more places or items than these has
 #: its places and items listed and nothing more read of it, and is answered `409` with no counts
 #: (rest.md §4.8).
@@ -168,19 +188,24 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
         if len(under) >= REMOVE_READ_PLACES:
             return past
     nodes = {n.id: n for n in [node, *under]}
-    if any(n.type not in REMOVABLE or maker(b, n.id) != me for n in under):
+    if any(n.type not in REMOVABLE for n in under):
         return None
     items: list[ContextItem] = b.query(list(nodes))
     if len(items) > REMOVE_READ_ITEMS:
         return past
-    if any(maker(b, i.id) != me or not readable(c, token, i, nodes[i.scope]) for i in items):
+    made = makers(b, [*(n.id for n in under), *(i.id for i in items)])
+    if any(made[n.id] != me for n in under):
+        return None
+    if any(made[i.id] != me or not readable(c, token, i, nodes[i.scope]) for i in items):
         return None
     if _named_for_others(c, token, set(nodes)):
         return None  # ending another's access with a removal is not built: never removed here
     uploads = [r for r in b.list_uploads() if r["scope"] in nodes and r["item"] is None
                and (c.uploads.holds(r) or c.uploads.orphan(r)) and c.uploads.answers_to(token, r)]
-    aside = sum(int(i.content.get("size") or 0) for i in items if i.kind == "artifact"
-                and i.provenance.get("principal") == "client" and not c.uploads.promoted(i))
+    kept = [i for i in items if i.kind == "artifact"
+            and i.provenance.get("principal") == "client" and not c.uploads.promoted(i)]
+    aside = sum(int(i.content.get("size") or 0) for i in kept)
+    written = sum(len(json.dumps(i.to_dict())) for i in items)
     bound = {"node": node.id,
              "places": sorted(nodes),
              "items": sorted([i.id, i.lifecycle.get("version"), i.scope, i.status] for i in items),
@@ -190,7 +215,8 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
         "removes": {"node": node.id, "type": node.type, "name": node.name,
                     "places": len(under), "items": len(items)},
         "over": (len(items) > REMOVE_MAX_ITEMS or len(nodes) > REMOVE_MAX_PLACES
-                 or aside > REMOVE_MAX_ASIDE_BYTES),
+                 or written > REMOVE_MAX_ITEM_BYTES
+                 or aside > REMOVE_MAX_ASIDE_BYTES or len(kept) > REMOVE_MAX_ASIDE_FILES),
         "binding": hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest(),
     }
 
@@ -199,9 +225,10 @@ class Unremoved(Exception):
     """A removal that cannot finish: everything it wrote rolls back with the block."""
 
 
-def _mark(c: Container, token: Token, node: Node) -> None:
+def _mark(c: Container, token: Token, node: Node, *, write: bool = True) -> None:
     node.extra["removed_at"] = now_iso()
-    c.backend.put_node(node)
+    if write:
+        c.backend.put_node(node)
     c.ledger.append("node.remove", actor=token.owner, principal=token.principal,
                     subject=node.id, scope=node.parent, type=node.type, name=node.name,
                     made_by=node.extra.get("made_by"))
@@ -212,9 +239,9 @@ def remove_all(c: Container, token: Token, found: dict[str, Any]) -> None:
     `DELETE /v1/items/{id}` removes one (`Uploads.tombstone_all`, handed the items and places
     `found` read in this block), each of the caller's uploads `found` names as
     `DELETE /v1/uploads/{id}` discards one, then each place marked removed with `node.remove`,
-    the places under it first and the place last, the entries one run on the chain. Any failure
-    raises, the block rolls back, and bytes this removal put in the place for deleted bytes with
-    no record from before go too."""
+    the places under it first and the place last, written with one `put_nodes`, the entries one
+    run on the chain. Any failure raises, the block rolls back, and bytes this removal put in the
+    place for deleted bytes with no record from before go too."""
     fresh: set[str] = set()
     nodes = {n.id: n for n in [*found["under"], found["node"]]}
     try:
@@ -224,8 +251,10 @@ def remove_all(c: Container, token: Token, found: dict[str, Any]) -> None:
             for record in found["uploads"]:
                 if not c.uploads.discard(token, record["id"], admin=False):
                     raise Unremoved
-            for place in [*found["under"], found["node"]]:
-                _mark(c, token, place)
+            marked = [*found["under"], found["node"]]
+            for place in marked:
+                _mark(c, token, place, write=False)
+            c.backend.put_nodes(marked)
     except BaseException:
         for sha in fresh:
             try:

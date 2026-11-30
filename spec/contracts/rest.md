@@ -2015,13 +2015,18 @@ another person's does.
   things goes only where every live place under it and every live item in it and under it is the
   caller's. The answer says only that the place cannot go: not which rule, nor what, whose or how
   many. These rules are read before the bound: one removal touches at most a fixed number
-  of items and of places and puts at most a fixed number of bytes in the place for deleted bytes,
-  constants of the door as §4.4's are, and a place whose removal would pass one is not removed
-  either; where that is the only reason the `409` also carries `"removes"` and appends
-  `context.fetch` with `details.removes` in the same step, as a first leg does (**a1p**: the
-  values of the items and the places follow a measurement of one removal under the write lock
-  with the database a few milliseconds away, and are provisional until one is made on a hosted
-  database; the value of the bytes is provisional until it is measured on an object store). A place with
+  of items, of bytes of items and of places and puts at most a fixed number of files and of bytes in the place for
+  deleted bytes, constants of the door as §4.4's are, and a place whose removal would pass one is
+  not removed either; where that is the only reason the `409` also carries `"removes"` and appends
+  `context.fetch` with `details.removes` in the same step, as a first leg does (**a1p** (#482):
+  the values of the items and the places follow a measurement of the second request of a removal
+  of notes with the database about 7 ms away a round trip, 2,000 items in 100 places in about 1.2
+  seconds, and are provisional until one is made on a hosted database; the number of files is
+  what one removal held before that measurement, when each file's bytes are copied in the step;
+  the bytes of items, each counted as the store writes it, keep one removal's write and memory
+  small on the door's smallest machine: 16 MiB of notes at their largest took about 1.1 seconds
+  through the same relay and under 100 MB more of the door's memory; the value of the bytes put
+  in the place for deleted bytes is provisional until it is measured on an object store). A place with
   more places or items in it and under it than twice the bound has its places and its items
   listed and nothing more read of it, none of the entries that made them and no upload or
   access, and its `409` carries no `"removes"` and appends nothing (**a1p**). The inbox, the personal root and
