@@ -124,8 +124,9 @@ non-conforming. This key orders **results** only. Since the Chief's revision of 
 disambiguates nothing: an ambiguous path is refused (`container.md` §2), so no ordering here can
 steer which node a reference names. **decided, not running**: the skeleton orders
 `created_at DESC`. **Items written in the same second fall by id, newest first, on every backend**
-(`created_at DESC, id DESC`), so sqlite and postgres list alike, ties included. **decided, not
-running** (v0.7 §AF); ordering by an item's latest write rather than its creation stays not running.
+(`created_at DESC, id DESC`), so sqlite and postgres list alike, ties included. **decided**
+(v0.7 §AF), **running** on both backends (#326; `tests/store/test_item_store.py`); ordering by an
+item's latest write rather than its creation stays not running.
 
 ### `tombstone` and `get`
 

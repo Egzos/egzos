@@ -477,11 +477,14 @@ the row does not name is `400` (§3).
 1. **`GET /v1/fetch`** carries the layering, not a flat list: `scope` is the resolved scope's path,
    `chain` the covered layers, and `items` every served item in layer order, innermost first,
    shadowed items included with `shadowed_by` set (`container.md` §4, most-specific-wins). Within a
-   layer the order is newest first by `lifecycle.created_at`, the sqlite backend's running order,
-   with ties broken by `id` descending, which the backend does not yet do.
+   layer the order is newest first by `lifecycle.created_at`, with ties broken by `id` descending,
+   on both backends (`storage.md` §2, #326).
 2. **`GET /v1/find`** returns its hits newest first by `lifecycle.updated_at`, then by `id`
    descending, as `store.find` does. `layer` is the hit's own node's path and `shadowed_by` is
-   always `null`: a search resolves no chain.
+   always `null`: a search resolves no chain. A `q` that is empty or absent is the same request:
+   it holds no text and no filter, and the answer is every item `store.find` shows the token, in
+   this order; it is never a `400`. **a1p** (#356); **running**, the rule of this sentence
+   (`tests/api/test_door.py`).
 3. **`GET /v1/items/{id}`** returns one `<entry>`, `layer` its own node, `shadowed_by` `null`.
 4. **`GET /v1/inbox`** returns the inbox's served items as entries whose `layer` is each item's
    thread (`egzos_inbox`'s `thread`). This row mints no grant (§4's table has no `blob.grant` on
@@ -611,7 +614,13 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    the button is then possible, and an owner who set `confirm.allow_button` to `false` must register
    one (§4.3) before any confirm-gated act. A first leg served to a terminal's token answers
    `webauthn: null` whatever the person has registered: no proof is possible from it, and the act is
-   finished in a browser (`identity.md` §5, §8).
+   finished in a browser (`identity.md` §5, §8). Where it is not `null`, `webauthn` is the WebAuthn
+   Level 3 JSON form of the request options (`PublicKeyCredentialRequestOptionsJSON`: binary members
+   base64url without padding), and item 3's `assertion` is an `AuthenticationResponseJSON`. **a1p**
+   (#374); **running**, the rule of this sentence (`tests/api/test_credentials.py`).
+8. **A gated `DELETE` carries its `confirm` in its JSON body**, the one form the door reads (§4.1's
+   and §4.3's `{"confirm"?}`). The door reads no query parameter for it: a `confirm` in the query is
+   §3's `400`. **a1p** (#374); **running** (`tests/api/test_door.py`).
 
 ### 4.3 · Grants, agents, terminals and confirm credentials
 
@@ -979,7 +988,11 @@ the CLI or the lifeboat (`identity.md` §4).
   §3a). **a1p** (a1r and a6 on #285; the scope check, v0.7 §AM). For a terminal it owes one more
   check: it calls `POST /v1/terminals` only for a client it registered at the provider itself,
   in this browser, for a sign-in the person continued, with egzos.io's callback that client's
-  one redirect URI (`identity.md` §3a). **a1p** (v0.7 §AJ).
+  one redirect URI (`identity.md` §3a). **a1p** (v0.7 §AJ). Where the page denies, on the person's
+  word or its own (records fallen, the cloud closed, a scope beyond the provider's five), it tells
+  the provider to deny; whatever it refuses, it stays and never navigates to the client's redirect.
+  **a1p** (#379); **running** at egzos.io (`Egzos/egzos-platform`'s `agent-authorization.ts`
+  `denyAuthorization`, pinned by its `test/agent-consent.test.ts`).
 - **What the container holds to is the registrant's confirm.** The first leg answers `newly: []` and, in
   its own field, `"registers": {"client_id", "name"}`: the agent is not a person, and its `name` is
   the agent's own claim, untrusted display data that every surface escapes and labels as the agent's
@@ -1049,7 +1062,11 @@ the CLI or the lifeboat (`identity.md` §4).
   nothing. The second leg carries `{"challenge", "attestation", "confirm"?}`; user verification is
   required. Every proof presented is concluded as §4.2's are, so the button's first enrolment leaves
   its `step_up` too. **decided** (v0.7 §AD: the button is the first enrolment's act, and every add is
-  audited; a1r on #290); **a1p**, the legs' shapes.
+  audited; a1r on #290); **a1p**, the legs' shapes. The `<PublicKeyCredentialCreationOptions>`
+  above is sent as the WebAuthn Level 3 `PublicKeyCredentialCreationOptionsJSON` (binary members
+  base64url without padding) and its `attestation` read as a `RegistrationResponseJSON`; the
+  `confirm`'s `webauthn` is §4.2 item 7's form. **a1p** (#374); **running**
+  (`tests/api/test_credentials.py`).
   - **A person with a credential adds another only with a biometric proof from an existing one** in
     `confirm`. The button is refused on this route whatever `confirm.allow_button` says, so a stolen
     session cannot add the thief's authenticator, and a fresh sign-in does not stand in for the proof:

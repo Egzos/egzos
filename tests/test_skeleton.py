@@ -16,6 +16,7 @@ import pytest
 from egzos.container import OWNER, Container
 from egzos.model import ContextItem
 from egzos.store.items import StoreError
+from egzos.store.nodes import StructureError
 from egzos.trust import HumanOnly, TrustError
 
 
@@ -231,6 +232,39 @@ def test_client_can_only_write_where_it_is_covered_and_silence_not_errors(box: C
     # an uncovered layer is simply absent from the chain — never "access denied"
     r = box.resolver.resolve(org, token=client, actor="ops")
     assert [layer["type"] for layer in r["chain"]] == ["org"]
+
+
+def test_a_resolve_without_fetch_is_shaped_as_an_empty_result(box: Container):
+    """container.md §4: the refusal carries every key a result does, `withheld: 0` included."""
+    t = owner(box)
+    proj = box.nodes.create("project", "p", box.nodes.user_root(), token=t, actor=OWNER,
+                            principal=t.principal)
+    mute = box.auth.mint(principal="client", owner=OWNER, client="mute", role="reader",
+                         scopes=["*"], actor=OWNER, by_principal="interactive")
+    mute.capabilities = ["remember"]
+    refused = box.resolver.resolve(proj, token=mute, actor="mute")
+    assert refused == {"scope": None, "chain": [], "items": [], "withheld": 0}
+    inbox = box.nodes.inbox().id
+    elsewhere = box.auth.mint(principal="client", owner=OWNER, client="away", role="reader",
+                              scopes=[inbox], actor=OWNER, by_principal="interactive")
+    assert box.resolver.resolve(proj, token=elsewhere, actor="away") == refused  # uncovered
+    assert set(refused) == set(box.resolver.resolve(proj, token=t, actor=OWNER))
+
+
+def test_admin_scoped_to_one_project_cannot_create_beside_another(box: Container):
+    """container.md §7: a parent the token does not cover answers as an absent one, admin or not."""
+    t = owner(box)
+    root = box.nodes.user_root()
+    a = box.nodes.create("project", "a", root, token=t, actor=OWNER, principal=t.principal)
+    b = box.nodes.create("project", "b", root, token=t, actor=OWNER, principal=t.principal)
+    narrow = box.auth.mint(principal="client", owner=OWNER, client="ops", role="admin",
+                           scopes=[a.id], actor=OWNER, by_principal="interactive")
+    small = box.auth.mint(principal="client", owner=OWNER, client="small", role="contributor",
+                          scopes=[a.id], actor=OWNER, by_principal="interactive")
+    for token in (narrow, small):  # the cover is checked before `admin`, held or not
+        for parent in (root, b):
+            with pytest.raises(StructureError, match="scope not found"):
+                box.nodes.create("org", "x", parent, token=token, actor="ops", principal="client")
 
 
 def test_quarantine_propagates_via_derived_from(box: Container):

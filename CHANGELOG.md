@@ -81,6 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`egzoscore grant ls` writes `[revoked]` right after a row's id** (`identity.md` §4): on an
   agent's row after its client id, on a person's grant after its `sub`, in place of `REVOKED` at
   the row's end; the mark sits right after the id, as on the terminal rows.
+- **The contracts record what already runs** (no behaviour changes): `storage.md` §2 marks the
+  same-second tie-break `(created_at DESC, id DESC)` running on both backends (#326). `rest.md`
+  says `GET /v1/find` with an empty or absent `q` answers every item a search shows the token,
+  never a `400` (§4.1, #356); that where the consent page denies it tells the provider to deny,
+  and whatever it refuses it stays and never navigates to the client's redirect (§4.3, #379); and
+  that the confirm speaks the WebAuthn Level 3 JSON forms and a gated `DELETE` carries `confirm`
+  in its body alone (§4.2, §4.3, #374). `container.md` §4 and §7 replace two `TODO(a1p)`
+  paragraphs: a refusal without `fetch` carries `withheld: 0`, and a node is created only under a
+  parent the token covers (#486).
 
 ### Fixed
 

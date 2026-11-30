@@ -182,9 +182,8 @@ class ResolvedItem(TypedDict):
     skeleton's resolver does emit a `trust` key here; the 0.3 freeze removed it (container.md §4),
     and Phase 1's resolver drops it.
 
-    The envelope AROUND this list (`{scope, chain, items, withheld}`) is deliberately not typed
-    here: `container.md` §4's `TODO(a1p)` on whether a silent refusal carries `withheld` is
-    `[OPEN->0.3]`, and typing the response would answer it by accident.
+    The envelope AROUND this list (`{scope, chain, items, withheld}`) is not typed here. A silent
+    refusal carries the same four keys, `withheld: 0` included (`container.md` §4).
     """
 
     item: ContextItem
