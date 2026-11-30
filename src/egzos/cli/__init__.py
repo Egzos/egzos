@@ -33,7 +33,7 @@ from egzos.model import Node
 from egzos.serving import without_lossy_inline
 from egzos.store.items import StoreError
 from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
-from egzos.trust import TrustError
+from egzos.trust import TrustError, said
 
 #: The command this program installs. The cloud's command line is a different program, `egzos`.
 PROG = "egzoscore"
@@ -456,13 +456,15 @@ def mv(
     if r["moved"]:
         _out(r, f"moved → {c.nodes.path(target)}  (audience delta: none — silent gate pass logged)")
     else:
+        # Just parked: its stored paths are its ids as they stand (rest.md §4.5), no second read.
         p = r["proposal"]
         who = ", ".join(
             f"{a['client']} ({a['role']}, {a['principal']})" for a in p["audience_delta"]
         )
         _out(
             r,
-            f"GATE — this move widens the audience.\n  {p['from_path']}  →  {p['to_path']}\n"
+            f"GATE — this move widens the audience.\n"
+            f"  {said(p['from_path'])}  →  {said(p['to_path'])}\n"
             f"  new audience: {who}\n"
             f"  inheritance: {p['blast_radius']} container(s) under the target inherit it\n"
             f"  parked as proposal {p['id']}  ·  `egzoscore trust approve {p['id']}` to confirm",
@@ -510,7 +512,8 @@ def trust_pending():
     ] or []
     lines.append("open proposals:")
     lines += [
-        f"  {p['id']}  move {len(p['items'])} item(s) {p['from_path']} → {p['to_path']}  widens to "
+        f"  {p['id']}  move {len(p['items'])} item(s) {said(p['from_path'])} → "
+        f"{said(p['to_path'])}  widens to "
         f"{', '.join(a['client'] for a in p['audience_delta'])}  ({p['reason']})"
         for p in pend["proposals"]
     ] or ["  (none)"]
@@ -540,6 +543,9 @@ def _decide(c: Container, token, ref: str, *, asked: str = "approve") -> None:
     act = build_act(c, prop["id"] if prop else _item_ref(c, ref).id, token=token)
     if act is None:
         _fail("nothing to decide: it is not pending")
+    # The paths are rendered once, before deciding (rest.md §4.5): nothing is read after a commit.
+    shown = c.trust.proposal_now(prop) if prop else {}
+    paths = {"from_path": shown.get("from_path"), "to_path": shown.get("to_path")}
     from egzos.authz.presence import TAP_COPY, outcome_text
 
     presence = Presence(c)
@@ -550,16 +556,16 @@ def _decide(c: Container, token, ref: str, *, asked: str = "approve") -> None:
         try:
             if outcome == "denied":
                 if prop:
-                    p = c.trust.deny(prop["id"], token=token, actor=OWNER)
+                    p = {**c.trust.deny(prop["id"], token=token, actor=OWNER), **paths}
                     result["out"] = (p, f"denied {p['id']}")
                 else:
                     result["out"] = ({"id": act["subject"], "denied": True},
                                      f"{act['subject']} stays unverified")
                 return outcome_text(act, "denied", closes=None)
             if prop:
-                p = c.trust.execute(prop["id"], token=token, actor=OWNER)
+                p = {**c.trust.execute(prop["id"], token=token, actor=OWNER), **paths}
                 landed = [i.status for i in (c.backend.get(x) for x in p["items"]) if i]
-                result["out"] = (p, f"executed proposal {p['id']} → {p['to_path']}  "
+                result["out"] = (p, f"executed proposal {p['id']} → {said(p['to_path'])}  "
                                     f"(manifest {p['manifest'][:12]}… matched)")
                 return outcome_text(act, "approved", closes=closes, landed=landed)
             # Approve what you saw: the item the page showed, never `ref` resolved a second time

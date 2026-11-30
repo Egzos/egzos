@@ -481,7 +481,7 @@ the row does not name is `400` (§3).
   and until then neither key is served.)
 - **`<proposal>`** is `container.md` §6's parked proposal, `_types.Proposal` with the wire key
   `from` (`PROPOSAL_WIRE_KEY_FROM`), except that its `from_path` and `to_path` are rendered from
-  its ids as they stand when it is served (§4.5; **a1p**, v0.7 §AK, not running).
+  its ids as they stand when it is served (§4.5; **a1p**, v0.7 §AK, **running**).
 - **`<path>`** is a path as `NodeService.path` renders it (`container.md` §2).
 
 **Per route:**
@@ -1449,7 +1449,8 @@ of removed files (`storage.md` §4, v0.7 §AN):
 ### 4.5 · Renaming an item or a place
 
 **a1p**, every clause of this subsection (v0.7 §AK; #404), and **not running** until its code lands,
-but for "A name's shape" where a place is made, which is **running**: until then each of these
+but for "A name's shape" where a place is made, and for "A proposal is shown as its ids now
+stand", which are **running**: until then each of these
 routes is §3's refusal, as a path no route declares, and §4.6 lists none of their words. The `{id}` in each path is an id, never a path tail, so §3's
 `ambiguous` never arises on these routes.
 

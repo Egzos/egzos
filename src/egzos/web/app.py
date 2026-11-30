@@ -64,7 +64,7 @@ from egzos.backends.base import malformed
 from egzos.container import OWNER, Container, passing
 from egzos.serving import exact_inline
 from egzos.store.find import QueryError, find, shown
-from egzos.trust import TrustError
+from egzos.trust import TrustError, said
 from egzos.web.strings import S, around, number_free, t
 
 COOKIE = "egzos_k"
@@ -427,8 +427,10 @@ class Lifeboat:
 
 
 def proposal_state(c: Container, pid: str) -> str:
-    """A digest of the proposal as stored: what a pending arm is bound to."""
-    p = c.backend.get_proposal(pid) or {}
+    """A digest of the proposal as the page shows it, its paths as its ids stand (rest.md §4.5):
+    what a pending arm is bound to, so a rename between the presses re-arms."""
+    p = c.backend.get_proposal(pid)
+    p = c.trust.proposal_now(p) if p else {}
     return hashlib.sha256(json.dumps(p, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -793,12 +795,13 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
     # -- the pending pages (the tap spec §3, §4, §18 — L column) -----------------------------------
     def queue() -> list[dict[str, Any]]:
         rows = []
-        for p in sorted(boat.open_proposals(), key=lambda p: p.get("created_at", "")):
+        for stored in sorted(boat.open_proposals(), key=lambda p: p.get("created_at", "")):
+            p = boat.c.trust.proposal_now(stored)  # rest.md §4.5: as its ids stand
             by = p.get("proposed_by") or {}
             rows.append({
                 "id": p["id"],
                 "label": S["kind.publish"],
-                "title": f"{len(p['items'])} items · {p['from_path']} → {p['to_path']}",
+                "title": f"{len(p['items'])} items · {said(p['from_path'])} → {said(p['to_path'])}",
                 "meta": " · ".join(x for x in (
                     f"agent:{by['client']}" if by.get("principal") == "client" else "you",
                     age(p.get("created_at")),

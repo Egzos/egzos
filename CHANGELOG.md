@@ -140,6 +140,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A parked proposal shows its two places as they stand now** (`rest.md` §4.1's `<proposal>`,
+  §4.5): `GET /v1/pending`, `egzoscore trust pending`, `egzoscore mv`'s gate line, the line after
+  a decision, the lifeboat's pending page and the page a person decides on render `from_path`
+  and `to_path` from the proposal's ids when they show it, so a place renamed since it was parked
+  shows the name it bears; an end whose place is gone shows no name. What a proposal stores, its
+  manifest and the decision on its ids are unchanged.
 - **A busy store on the tap page answers `busy`** (`rest.md` §3): a decision made on the tap page,
   the command line's or the one the lifeboat hosts for a promote, that meets a busy store (its
   write lock not taken in time) now

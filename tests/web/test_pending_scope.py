@@ -97,3 +97,13 @@ def test_context_fetch_pending_count_is_the_scoped_count(world):
     client.get("/pending")
     event = [e for e in c.ledger.tail(20) if e["details"].get("view") == "pending"][-1]
     assert event["details"]["pending_count"] == 1
+
+
+def test_the_queue_shows_a_place_by_the_name_it_bears_now(world):
+    """rest.md §4.5: the page lists a proposal's places as their ids stand, not as parked."""
+    c, _boat, client, pid, _narrow, _monkeypatch = world
+    dst = c.backend.get_node(c.backend.get_proposal(pid)["to"])
+    dst.name = "renamed"
+    c.backend.put_node(dst)
+    r = client.get("/pending")
+    assert "project:renamed" in r.text and "project:q" not in r.text
