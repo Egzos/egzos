@@ -79,7 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   way, the next request works again instead of every request answering `500` until a restart. A
   read outside a block is run once more; a write in which a statement before its COMMIT finds the
   connection ended answers `503` `busy`, nothing written; one whose COMMIT finds it ended answers
-  `500` `internal`, its outcome not known. Nothing that could write is ever sent twice.
+  `500` `internal`, its outcome not known. Nothing that could write is ever sent twice. A new
+  connection is checked against the home's binding before use (`storage.md` §3.7): one to a
+  database put back in time or swapped stops the container's use of it, `500`, until a restart.
+  It is opened within 5 seconds, and after a failed attempt none is made for 5 seconds.
 - **A file of 0 bytes is saved on an object store** (`rest.md` §4.4 item 1; `storage.md` §4;
   #473): where a service answers a HEAD of an empty object with no length, the object store asks
   whether a key is there, and how long it is, by a read of at most one byte, and writes 0 bytes
