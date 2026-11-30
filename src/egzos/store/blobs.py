@@ -253,6 +253,14 @@ class BlobStore:
         """Every transfer's own name in staging, for the open-time sweep alone."""
         return sorted(p.name for p in (self.root / "staging").iterdir() if _is_own(p.name))
 
+    def _own_uploads(self) -> list[tuple[str, str]]:
+        """A directory has no unfinished multipart uploads: nothing to list."""
+        return []
+
+    def _end_upload(self, name: str, upload_id: str) -> bool:
+        _check_own(name)
+        return False
+
 
 #: rest.md §6: a grant's fields in its URL's query, in this order; `sha256` is the path's.
 GRANT_QUERY = ("item", "token", "expires_at", "sig")

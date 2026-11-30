@@ -34,7 +34,7 @@ from egzos.backends.base import Backend
 from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
-from egzos.store.blobs import _HASH, BlobStore, _Copy, put_url
+from egzos.store.blobs import _HASH, BlobStore, _Copy, _is_own, put_url
 from egzos.store.deleted import deletable, move, settle
 from egzos.store.items import Store, StoreError
 from egzos.store.nodes import valid_filename
@@ -62,6 +62,10 @@ ADDRESS_CUTOFF_SECONDS = 900
 #: §4.4 item 2a: how long past its mark's time the open-time sweep leaves a transfer's own copy,
 #: so a door whose clock runs a little ahead takes none from a transfer still writing it.
 SWEEP_GRACE_SECONDS = 60
+#: storage.md §3.6: the most unfinished uploads one open-time sweep ends, and the seconds it gives
+#: them; what is left waits for the next open.
+SWEEP_ENDS_MOST = 32
+SWEEP_ENDS_SECONDS = 20
 #: §4.4 item 2: how far ahead a door writes a mark's lease, which it moves forward while the
 #: transfer is its own, never past the mark's cut-off.
 LEASE_SECONDS = 60
@@ -875,7 +879,13 @@ class Uploads:
         appended: each such delete finishes an act the chain already holds, or one it never did.
         A transfer's own copy goes too, and is counted (rest.md §4.4 item 2a), once its mark's time
         and `SWEEP_GRACE_SECONDS` have passed; one no mark names at all, only once an upload's hour
-        has passed since its name was made."""
+        has passed since its name was made. An unfinished upload of such a copy, which a writer that
+        never closed leaves on an object store, is ended by the same rule, its name's, and counted
+        (`_own_uploads`); a store with none lists none. Those calls are the store's own and are made
+        past the block, on what was read under the lock, which still holds: a name is never made
+        twice, and a mark whose time has passed is never renewed. One open ends at most
+        `SWEEP_ENDS_MOST` of them and gives them `SWEEP_ENDS_SECONDS`; the rest wait for the
+        next."""
         with self.backend.atomic():
             gone = [sha for sha in self.blobs._staged_names() if not self._shared(sha)]
             for sha in gone:
@@ -889,7 +899,15 @@ class Uploads:
                    and (name in named or ulid_ms(name) <= before)]
             for name in own:
                 self.blobs._drop(name)
-        return len(gone) + len(own)
+        stale = [(name, upload_id) for name, upload_id in self.blobs._own_uploads()
+                 if _is_own(name) and name not in live
+                 and (name in named or ulid_ms(name) <= before)]
+        ended, until = 0, time.monotonic() + SWEEP_ENDS_SECONDS
+        for name, upload_id in stale[:SWEEP_ENDS_MOST]:
+            if time.monotonic() > until:
+                break
+            ended += self.blobs._end_upload(name, upload_id)
+        return len(gone) + len(own) + ended
 
     def _staged_at(self, sha: str) -> set[str]:
         """The live items whose bytes are staged at `sha`: an artifact written from an upload that

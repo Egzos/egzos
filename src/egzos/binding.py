@@ -14,7 +14,8 @@ driver's error, which can echo it, is never chained to the one raised.
 The six `EGZOS_BLOBS_S3_*` variables name an object store beside a named database; none set, blobs
 stay in the home's `blobs/`. The binding records the blob root, `"home"` or the store's endpoint,
 bucket and prefix, and every open stops when the root named differs. The store's two keys are read
-from the environment only where the store is built, and handed to OpenDAL.
+from the environment where the store is built, to hand to OpenDAL, and where the open-time sweep
+signs a request of its own (`_keys`), and kept in no attribute, file or message.
 
 The first entry's hash is no secret, and it binds because no other database can reproduce it: an
 entry's hash covers its whole body, its `ts`, actor and details included (events.md §2-§3), not a
@@ -136,8 +137,10 @@ def object_store(root: dict[str, str]) -> Any:
     Content-MD5 or SSE, which it does not support. It does not honour If-None-Match either, so a
     layer turns off the create-only write and `put` asks `exists` before it writes. The keys are
     read from the environment here and handed to OpenDAL, kept in no attribute, file or message,
-    and OpenDAL reads no other credentials (no AWS config, no instance metadata). Building it does
-    no I/O. Stops when OpenDAL is not installed."""
+    and OpenDAL reads no other credentials (no AWS config, no instance metadata). The store is also
+    told where the root is and handed `_keys`, which reads the keys again each time the open-time
+    sweep signs a request of its own, path-style against the same endpoint. Building it does no
+    I/O. Stops when OpenDAL is not installed."""
     try:
         import opendal
         from opendal.layers import CapabilityOverrideLayer
@@ -145,6 +148,7 @@ def object_store(root: dict[str, str]) -> Any:
         opendal = None  # type: ignore[assignment]
     if opendal is None:
         raise HomeBindingError("blobs-driver")
+    from egzos.store._multipart import S3Place
     from egzos.store.objects import ObjectBlobStore
 
     try:
@@ -158,7 +162,16 @@ def object_store(root: dict[str, str]) -> Any:
         op = None
     if op is None:  # raised past the except block, so no OpenDAL error is chained (a1r on #345)
         raise HomeBindingError("blobs-endpoint")
-    return ObjectBlobStore(op.layer(CapabilityOverrideLayer("write_with_if_not_exists=false")))
+    place = S3Place(endpoint=root["endpoint"], region=os.environ["EGZOS_BLOBS_S3_REGION"],
+                    bucket=root["bucket"], prefix=root["prefix"], keys=_keys)
+    return ObjectBlobStore(op.layer(CapabilityOverrideLayer("write_with_if_not_exists=false")),
+                           s3=place)
+
+
+def _keys() -> tuple[str, str]:
+    """The object store's two keys, read from the environment each time they are asked for."""
+    return (os.environ["EGZOS_BLOBS_S3_ACCESS_KEY_ID"],
+            os.environ["EGZOS_BLOBS_S3_SECRET_ACCESS_KEY"])
 
 
 def _holds_chain(db: Path) -> bool:

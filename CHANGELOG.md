@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The open-time sweep ends an unfinished upload's parts** (`storage.md` §3.6): on an S3-style
+  store, a transfer's copy whose writer never closed, as when the container stopped mid-upload,
+  leaves parts the store's listing does not show; the next open lists them and ends each by the
+  rule it keeps for a transfer's own copy. Nothing a person sees changes.
 - **An approved agent sorts what it saves, in the contract** (`rest.md` §4, §4.1, §4.3, §4.5–§4.8,
   `identity.md` §4, `capabilities.md` §1, `container.md` §2, §7, `events.md` §1, `storage.md` §3,
   `context-item.md` §6, v0.7 §AO; #479): an approved agent given "Read, save and sort" makes

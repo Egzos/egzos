@@ -223,6 +223,58 @@ def test_the_open_time_sweep_deletes_a_transfers_copy_once_no_live_mark_names_it
     assert uploads.sweep() == 1 and uploads.blobs._own_names() == []
 
 
+def test_the_open_time_sweep_ends_an_unfinished_upload_by_its_names_rule(home, clock, monkeypatch):
+    """An object store's unfinished upload of a transfer's copy is its name's: one a live mark
+    names stays, one a lapsed mark names, or one whose name is older than an upload's hour, ends;
+    a key that is no transfer's own name is never asked to end."""
+    uploads = home().uploads
+    taken = _admit(uploads, ALICE)
+    lapsed = ulid(int(clock.now * 1000))
+    record = uploads.open(TERMINAL, scope=PLACE, **SHAPE)
+    uploads.backend.put_upload({**uploads.backend.get_upload(record["id"]), "receiving": {
+        "by": lapsed, "until": clock.now - SWEEP_GRACE_SECONDS - 1, "admitted": True}})
+    old, young = ulid(int((clock.now - UPLOAD_TTL_SECONDS - 1) * 1000)), ulid(int(clock.now * 1000))
+    listed = [(taken.name, "live"), (lapsed, "lapsed"), (old, "old"), (young, "young"),
+              ("staging/" + old, "foreign"), ("0" * 25, "short")]
+    ended = []
+    monkeypatch.setattr(uploads.blobs, "_own_uploads", lambda: list(listed), raising=False)
+    monkeypatch.setattr(uploads.blobs, "_end_upload",
+                        lambda name, upload_id: ended.append(upload_id) or True, raising=False)
+    assert uploads.sweep() == 2 and sorted(ended) == ["lapsed", "old"]
+
+
+def test_one_open_time_sweep_ends_a_bounded_number_of_unfinished_uploads_past_its_block(
+        home, clock, monkeypatch):
+    """The store's own calls are made past the sweep's block, and one open ends at most
+    `SWEEP_ENDS_MOST`; the rest go at the next open."""
+    from egzos.store.uploads import SWEEP_ENDS_MOST
+    uploads = home().uploads
+    stamp = int((clock.now - UPLOAD_TTL_SECONDS - 1) * 1000)
+    listed = [(ulid(stamp - i), str(i)) for i in range(SWEEP_ENDS_MOST + 5)]
+    depth, ended, atomic = [0], [], uploads.backend.atomic
+
+    @contextlib.contextmanager
+    def counted():
+        depth[0] += 1
+        try:
+            with atomic():
+                yield
+        finally:
+            depth[0] -= 1
+
+    def end(name, upload_id):
+        ended.append((upload_id, depth[0]))
+        listed.remove((name, upload_id))
+        return True
+
+    monkeypatch.setattr(uploads.backend, "atomic", counted)
+    monkeypatch.setattr(uploads.blobs, "_own_uploads", lambda: list(listed), raising=False)
+    monkeypatch.setattr(uploads.blobs, "_end_upload", end, raising=False)
+    assert uploads.sweep() == SWEEP_ENDS_MOST and len(listed) == 5
+    assert uploads.sweep() == 5 and listed == []
+    assert {inside for _, inside in ended} == {0}
+
+
 def test_the_sweep_leaves_a_transfers_copy_one_minute_past_its_mark(home, clock):
     uploads = home().uploads
     taken = _admit(uploads, ALICE)

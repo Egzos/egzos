@@ -406,8 +406,9 @@ local add of a file included, which reads the file before its block and writes i
 lock is held for a write of the file's size; in a container both stores hand a staged delete to
 the backend's work after the COMMIT, which re-checks in a block of its own, and the sweep runs at
 every open. The same sweep deletes a transfer's
-own copy that no transfer can record any more (`rest.md` §4.4 item 2a): running on both
-routes. A transfer holds the lock only to record its bytes and move them to their address: they
+own copy that no transfer can record any more (`rest.md` §4.4 item 2a), and on an S3-style store
+ends, by the same rule, the unfinished upload a writer that never closed left of one: running on
+both routes. A transfer holds the lock only to record its bytes and move them to their address: they
 are read, hashed and written before it, a piece at a time, under the transfer's own name, so the
 door holds a few pieces of a body at once, whatever its size, and an object store's writer a few
 of its larger parts. **a1p**; running on both routes.
