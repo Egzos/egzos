@@ -1910,7 +1910,7 @@ def create_app(
         return None
 
     def wire(cred: dict[str, Any]) -> dict[str, Any]:
-        return {k: cred[k] for k in ("id", "name", "created_at", "last_used")}
+        return {k: cred[k] for k in ("id", "name", "rp_id", "created_at", "last_used")}
 
     @app.get("/v1/credentials")
     async def credentials(request: Request):
