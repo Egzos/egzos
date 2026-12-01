@@ -9,7 +9,7 @@ never reached the place, where nothing holds them."""
 from __future__ import annotations
 
 import asyncio
-import time
+import threading
 
 import test_holds as files
 import test_remove_place as base
@@ -77,12 +77,21 @@ def test_bytes_never_copied_are_deleted_at_their_purge_after(c, door, alice, sig
     assert c.ledger.verify()["ok"]
 
 
-def test_the_removal_wakes_a_running_doors_pass(c, door, alice, sign):
+def test_the_removal_wakes_a_running_doors_pass(c, door, alice, sign, monkeypatch):
+    settled, real = threading.Event(), deleted._settle
+
+    def settle(backend, blobs, sha):
+        real(backend, blobs, sha)
+        settled.set()
+
+    monkeypatch.setattr(deleted, "_settle", settle)
     with TestClient(rest.create_app(c)):
-        _removed(c, door, alice, sign)
-        until = time.monotonic() + 30
-        while not c.backend.get_deleted(SHA)["settled"] and time.monotonic() < until:
-            time.sleep(0.01)
+        top = holds._make(door, alice, "top")
+        files._file(c, door, sign("alice", "a1"), top)
+        assert _yes(door, alice, top, _rm(door, alice, top).json()).json() == {"result": "removed"}
+        # the running door's own thread copies and settles it: this thread reads nothing of the
+        # store meanwhile, since a store's connection has one caller at a time
+        assert settled.wait(30)
     record = c.backend.get_deleted(SHA)
     assert (record["copied"], record["settled"]) == (True, True) and c.blobs._deleted_has(SHA)
 
