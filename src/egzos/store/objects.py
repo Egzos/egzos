@@ -34,6 +34,9 @@ What each method relies on is read from `capability()`, never assumed:
   read of at most one byte, so a file of 0 bytes takes every step a longer one takes. Such a
   service refuses a copy of an empty object too, so 0 bytes are written where they would be
   copied (`_copy`).
+- The open-time sweep's two calls OpenDAL does not offer, a listing of the unfinished multipart
+  uploads in staging and the end of one (`_own_uploads`, `_end_upload`), go to the S3 service
+  itself (`_multipart`), where the binding names one; elsewhere there are none.
 - `get` re-hashes what it read, so a store can lose bytes but never substitute them; `promote`
   does not yet (§4, a1p), as that would read every staged object before moving it.
 
@@ -43,11 +46,13 @@ Like the directory store it issues nothing: a URL is `grant_url`'s rendering of 
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from egzos._ids import ulid
+from egzos.store._multipart import Calls, S3Place, Unanswered
 from egzos.store.blobs import (
     GRANT_QUERY,
     PIECE,
@@ -65,6 +70,8 @@ if TYPE_CHECKING:
     import opendal
 
 __all__ = ["GRANT_QUERY", "ObjectBlobStore", "fs_operator", "grant_url"]
+
+log = logging.getLogger(__name__)
 
 #: The part a transfer's own copy is sent to the service in: S3's smallest multipart part.
 STAGE_PART = 5 << 20
@@ -92,11 +99,13 @@ class ObjectBlobStore:
 
     digest = staticmethod(BlobStore.digest)  # one definition of a content address
 
-    def __init__(self, op: opendal.Operator):
+    def __init__(self, op: opendal.Operator, s3: S3Place | None = None):
         opendal = _opendal()
         if not isinstance(op, opendal.Operator):  # an AsyncOperator answers with coroutines
             raise TypeError("ObjectBlobStore takes a synchronous opendal.Operator")
         self.op = op
+        self._calls = None if s3 is None else Calls(s3)
+        self._under = f"{s3.prefix}/staging/" if s3 is not None and s3.prefix else "staging/"
         self._missing = opendal.exceptions.NotFound
         self._taken = opendal.exceptions.ConditionNotMatch
         self._unanswered = opendal.exceptions.Unexpected
@@ -363,3 +372,38 @@ class ObjectBlobStore:
         """Every transfer's own name in staging, for the open-time sweep alone."""
         names = (entry.path.rpartition("/")[2] for entry in self.op.list("staging/"))
         return sorted(name for name in names if _is_own(name))
+
+    def _own_uploads(self, until: float | None = None) -> list[tuple[str, str]]:
+        """Every unfinished multipart upload of a transfer's own copy in staging, as (name, upload
+        id), for the open-time sweep alone: what a writer that never closed left on an S3 service,
+        which the store's listing does not show. Only a key that is the staging prefix followed by
+        a transfer's own name counts, and the listing is done by `until`, a `time.monotonic` value,
+        where one is given. Nothing where the store names no S3 service, or where the service does
+        not answer as expected, which is logged once, by the error's kind alone."""
+        if self._calls is None:
+            return []
+        try:
+            listed = self._calls.uploads(self._under, keep=lambda key: key.startswith(
+                self._under) and _is_own(key[len(self._under):]), until=until)
+        except Unanswered as e:
+            log.warning("unfinished uploads were not listed (%s); the next open lists them again",
+                        type(e).__name__)
+            return []
+        names = ((key[len(self._under):], upload_id) for key, upload_id in listed
+                 if key.startswith(self._under))
+        return sorted((name, upload_id) for name, upload_id in names if _is_own(name))
+
+    def _end_upload(self, name: str, upload_id: str, until: float | None = None) -> bool:
+        """Abort the unfinished upload `upload_id` of a transfer's own copy `name`, its parts with
+        it, by `until` where one is given; True where the service took it. Never raises for the
+        service's answer."""
+        _check_own(name)
+        if self._calls is None:
+            return False
+        try:
+            self._calls.end(f"{self._under}{name}", upload_id, until)
+        except Unanswered as e:
+            log.warning("an unfinished upload was not ended (%s); the next open ends it",
+                        type(e).__name__)
+            return False
+        return True

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The open-time sweep ends an unfinished upload's parts** (`storage.md` §3.6): on an S3-style
+  store, a transfer's copy whose writer never closed, as when the container stopped mid-upload,
+  leaves parts the store's listing does not show; the next open lists them and ends each by the
+  rule it keeps for a transfer's own copy. Nothing a person sees changes.
 - **`egzoscore blob rotate`: the owner replaces the grant key** (`rest.md` §6, #487): a new key
   takes the old one's place in the container's home, every download grant and upload address
   minted before it stops verifying, at a running door from its next request, and `blob.rotate`,
