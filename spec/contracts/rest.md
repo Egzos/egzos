@@ -1249,7 +1249,10 @@ storage (v0.7 §S).
    is an artifact not tombstoned, not quarantined and not promoted by a person
    (`provenance.approved_by`). A copy adds nothing of its own, and no bytes to the store (§4.1 item
    10); how far copies spread is bounded by the copy route's gate (`organize` on the destination,
-   and a person's confirm where the audience widens, §4.2) and by nothing else (**a1p**). An open
+   and a person's confirm where the audience widens, §4.2) and by nothing else (**a1p**). Where
+   a stored item that may name an agent's addresses cannot be read, every upload it wrote counts
+   as still held until it can be: never less than the true count, so an agent under the bound so
+   counted keeps saving and one past it is refused as any other (**a1p**; running). An open
    that would pass the bound
    answers `429` with `{"error":"too_many_bytes"}`; an open whose `size` alone passes it is the
    same `400` as one past `upload_max_bytes`. Both caps and the open's record are one atomic step:

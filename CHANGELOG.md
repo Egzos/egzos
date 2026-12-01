@@ -206,6 +206,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An agent's open no longer fails where a stored item cannot be read** (`rest.md` §4.4 item 1):
+  the bound on an agent's kept bytes reads the items that name its files' addresses, and a
+  stored item whose document could not be read ended the open with `500`, for every agent that
+  had saved a file. Every upload the agent wrote then counts as still held until the item can be
+  read: never less than the true count, so an agent under the bound so counted keeps saving and
+  one past it is refused as any other. The kind of the failure is logged once, with nothing of
+  the item's text. A file's removal on a store without the index of items by address keeps the
+  bytes in the same case, where it failed.
 - **`egzoscore web` opens in Safari** (#205): the hand-off that gives the browser its session on
   the launch's private `<random>.localhost` address now answers with a small page that moves on
   to `/` by itself, where it answered with a redirect. WebKit leaves a `SameSite=Strict` cookie
