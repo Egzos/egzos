@@ -2,17 +2,19 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """The two S3 calls the open-time sweep makes past OpenDAL, which offers neither (storage.md §4):
 ListMultipartUploads under the staging prefix, and AbortMultipartUpload of one upload, each signed
-with AWS Signature Version 4, path-style against the configured endpoint, from the standard
-library alone: built rather than bought on the Chief's recorded yes (decisions v0.7 §AR), it
-makes those two requests and no other. Every request has a timeout of `TIMEOUT` seconds, follows
-no redirect and reads at most `MOST` bytes of an answer; a listing whose pages do not all answer
-as expected is no listing. A caller gives the calls one time to end by, which the listing and the
-ends it leads to share (`LISTING_SECONDS` where none is given): no request starts past it and no
-piece of an answer is asked for past it; each piece is one read from the socket, which waits at
-most what was left of that time when the request started. An answer is read as UTF-8 text that
-declares nothing: one that carries a document type, an entity, a comment or a CDATA section is no
-listing, whatever XML library is underneath. No error raised here carries the endpoint, the
-bucket, a key or an answer's body."""
+with AWS Signature Version 4, path-style against the configured endpoint, from the standard library
+alone: built rather than bought on the Chief's recorded yes (decisions v0.7 §AR), it makes those
+two requests and no other, and only for keys under the place's own prefix with no empty, `.` or
+`..` step past it: a listing is asked under it and gives back only such keys that start with what
+was asked, and an upload is ended only where its key is one. Every request has a timeout of
+`TIMEOUT` seconds, follows no redirect and reads at most `MOST` bytes of an answer; a listing whose
+pages do not all answer as expected is no listing. A caller gives the calls one time to end by,
+which the listing and the ends it leads to share (`LISTING_SECONDS` where none is given): no
+request starts past it and no piece of an answer is asked for past it; each piece is one read from
+the socket, which waits at most what was left of that time when the request started. An answer is
+read as UTF-8 text that declares nothing: one that carries a document type, an entity, a comment or
+a CDATA section is no listing, whatever XML library is underneath. No error raised here carries the
+endpoint, the bucket, a key or an answer's body."""
 
 from __future__ import annotations
 
@@ -45,7 +47,8 @@ EMPTY = hashlib.sha256(b"").hexdigest()
 
 
 class Unanswered(Exception):
-    """A request that did not answer as expected; its text names no endpoint, bucket or key."""
+    """A request that did not answer as expected, or was not made because its key is not under
+    the place's prefix; its text names no endpoint, bucket or key."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -131,6 +134,14 @@ class Calls:
                      datetime.UTC)):
         self.place, self.send, self.clock = place, send, clock
 
+    def _clean(self, key: str, under: bool = False) -> bool:
+        """Whether `key` is under the place's own prefix with no empty, `.` or `..` step past it
+        (`under`: a prefix to list, which may end in a slash). No prefix: the whole bucket."""
+        root = self.place.prefix.strip("/")
+        steps = key[len(root) + 1 if root else 0:].split("/")
+        return (not root or key.startswith(f"{root}/")) and not any(
+            step in ("", ".", "..") for step in (steps[:-1] if under and not steps[-1] else steps))
+
     def _call(self, method: str, key: str, query: dict[str, str], until: float) -> bytes:
         failed = time.monotonic() > until
         try:
@@ -160,8 +171,12 @@ class Calls:
                 kept: int = KEPT, until: float | None = None) -> list[tuple[str, str]]:
         """The unfinished uploads whose key starts with `under` and that `keep` takes, as (key,
         upload id), a page at a time, at most `kept` of them: the rest wait for the next listing.
-        `Unanswered` where any page is not a listing, the pages do not end, or the whole is not
-        done by `until`, a `time.monotonic` value (`LISTING_SECONDS` from now where none)."""
+        A key a page lists that does not start with `under`, or is not `_clean`, is left out,
+        whatever the service answered. `Unanswered` where `under` is not `_clean` (nothing is sent),
+        any page is not a listing, the pages do not end, or the whole is not done by `until`, a
+        `time.monotonic` value (`LISTING_SECONDS` from now where none)."""
+        if not self._clean(under, under=True):
+            raise Unanswered("the place does not hold that key")
         if until is None:
             until = time.monotonic() + LISTING_SECONDS
         found: list[tuple[str, str]] = []
@@ -175,7 +190,8 @@ class Calls:
                 page = None
             if page is None:
                 raise Unanswered("the object store did not answer with a listing")
-            found += [upload for upload in page if keep(upload[0])]
+            found += [upload for upload in page if upload[0].startswith(under)
+                      and self._clean(upload[0]) and keep(upload[0])]
             if len(found) >= kept:
                 return found[:kept]
             if not truncated:
@@ -187,7 +203,10 @@ class Calls:
 
     def end(self, key: str, upload_id: str, until: float | None = None) -> None:
         """Abort the upload `upload_id` of `key`, within `TIMEOUT` seconds and by `until`, a
-        `time.monotonic` value, where one is given; `Unanswered` where it is past already."""
+        `time.monotonic` value, where one is given; `Unanswered` where it is past already, or
+        where `key` is not `_clean` (nothing is sent)."""
+        if not self._clean(key):
+            raise Unanswered("the place does not hold that key")
         deadline = time.monotonic() + TIMEOUT
         self._call("DELETE", key, {"uploadId": upload_id},
                    deadline if until is None else min(deadline, until))

@@ -7,7 +7,9 @@ that names no endpoint, bucket or key, and one time to end by shared by a listin
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import types
 import urllib.error
 from urllib.parse import parse_qs, urlsplit
 
@@ -126,79 +128,47 @@ def test_with_no_prefix_and_no_scheme_the_listing_goes_to_the_buckets_root_over_
     assert urlsplit(seen[0][1]).scheme == "https" and urlsplit(seen[0][1]).path == "/b/"
 
 
+def _answering(monkeypatch, read1, asked=None):
+    """The opener answers 200 with a body that `read1` gives a piece at a time."""
+
+    def open_(request, timeout):
+        if asked is not None:
+            asked["timeout"] = timeout
+        return contextlib.nullcontext(types.SimpleNamespace(status=200, read1=read1))
+
+    monkeypatch.setattr(_multipart._OPENER, "open", open_)
+
+
 def test_a_request_has_a_short_timeout_follows_no_redirect_and_reads_a_bounded_answer(
         monkeypatch):
     asked = {"reads": []}
 
-    class Answer:
-        status = 200
+    def read1(most):
+        asked["reads"].append(most)
+        return b"x" * most  # an answer that never ends
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read1(self, most):
-            asked["reads"].append(most)
-            return b"x" * most  # an answer that never ends
-
-    def open_(request, timeout):
-        asked["timeout"] = timeout
-        return Answer()
-
-    monkeypatch.setattr(_multipart._OPENER, "open", open_)
+    _answering(monkeypatch, read1, asked)
     status, body = _multipart._send("GET", "http://h.invalid/", {})
     assert status == 200 and len(body) == _multipart.MOST == 1 << 19
     assert asked["timeout"] == 10 and max(asked["reads"]) == _multipart.PIECE
     assert _multipart._NoRedirect().redirect_request() is None
 
 
-def test_a_request_reads_nothing_past_its_time(monkeypatch):
-    now = [100.0]
+@pytest.mark.parametrize("step, until, reads", [(7, 120.0, 3), (0.5, 103.0, 7)])
+def test_a_request_reads_nothing_past_its_time_however_its_answer_comes(monkeypatch, step, until,
+                                                                         reads):
+    now, seen = [100.0], []
 
-    class Answer:
-        status = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read1(self, most):
-            now[0] += 7  # each piece takes seven seconds to come
-            return b"x"
+    def read1(most):
+        seen.append(most)
+        now[0] += step  # each piece takes this long to come, well inside the socket's own wait
+        return b"x"
 
     monkeypatch.setattr(_multipart.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(_multipart._OPENER, "open", lambda request, timeout: Answer())
+    _answering(monkeypatch, read1)
     with pytest.raises(TimeoutError):
-        _multipart._send("GET", "http://h.invalid/", {}, until=120.0)
-
-
-def test_an_answer_that_comes_a_byte_at_a_time_is_read_no_further_than_its_time(monkeypatch):
-    now = [100.0]
-    reads = []
-
-    class Answer:
-        status = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def read1(self, most):
-            reads.append(most)
-            now[0] += 0.5  # one byte every half second, each well inside the socket's wait
-            return b"x"
-
-    monkeypatch.setattr(_multipart.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(_multipart._OPENER, "open", lambda request, timeout: Answer())
-    with pytest.raises(TimeoutError):
-        _multipart._send("GET", "http://h.invalid/", {}, until=103.0)
-    assert now[0] <= 103.5 and len(reads) == 7
+        _multipart._send("GET", "http://h.invalid/", {}, until=until)
+    assert now[0] <= until + step and len(seen) == reads
 
 
 DECLARES = [
@@ -229,19 +199,38 @@ def test_a_listing_is_read_with_the_declaration_a_service_sends():
         ("pre/fix/staging/a", "i")]
 
 
+def test_a_listing_gives_back_only_keys_that_start_with_what_it_asked():
+    body = _page([("pre/fix/staging/a", "i"), ("pre/fix/other/b", "j"), ("elsewhere/c", "k"),
+                  ("pre/fix/stagingx", "l"), ("pre/fix/staging/", "m"),
+                  ("pre/fix/staging/../../other/x", "n"), ("pre/fix/staging//x", "o")])
+    assert Calls(PLACE, send=lambda *a: (200, body)).uploads("pre/fix/staging/") == [
+        ("pre/fix/staging/a", "i")]
+
+
+@pytest.mark.parametrize("key", ["", "x", "staging/", "pre/fi/x", "pre/fix", "pre/fixture/x",
+                                 "/pre/fix/x", "other/pre/fix/x", "pre/fix/../other/x",
+                                 "pre/fix/a/../../../x", "pre/fix/./x", "pre/fix//x"])
+def test_neither_request_is_sent_for_a_key_outside_the_places_prefix(key):
+    seen = []
+    for ask in (lambda calls: calls.uploads(key), lambda calls: calls.end(key, "a")):
+        with pytest.raises(Unanswered) as e:
+            ask(_calls([(200, _page([]))], seen))
+        assert seen == [] and "pre" not in str(e.value) and e.value.__cause__ is None
+
+
 def test_a_listing_keeps_what_it_is_told_to_a_page_at_a_time_and_stops_at_its_bound():
-    pages = [(200, _page([(f"k{n}{i}", "i") for i in range(3)], truncated=True,
-                         after=(f"k{n}", "i"))) for n in range(5)]
+    pages = [(200, _page([(f"pre/fix/k{n}{i}", "i") for i in range(3)], truncated=True,
+                         after=(f"pre/fix/k{n}", "i"))) for n in range(5)]
     calls = Calls(PLACE, send=lambda *a: pages.pop(0))
-    assert calls.uploads("k", keep=lambda key: not key.endswith("0"), kept=4) == [
-        ("k01", "i"), ("k02", "i"), ("k11", "i"), ("k12", "i")]
+    assert calls.uploads("pre/fix/k", keep=lambda key: not key.endswith("0"), kept=4) == [
+        ("pre/fix/k01", "i"), ("pre/fix/k02", "i"), ("pre/fix/k11", "i"), ("pre/fix/k12", "i")]
     assert len(pages) == 3  # the two pages that filled the bound were read, and no more
 
 
 def test_a_page_of_more_uploads_than_a_service_sends_is_no_listing():
-    body = _page([(f"k{i}", "i") for i in range(_multipart.PAGE_MOST + 1)])
+    body = _page([(f"pre/fix/k{i}", "i") for i in range(_multipart.PAGE_MOST + 1)])
     with pytest.raises(Unanswered):
-        Calls(PLACE, send=lambda *a: (200, body)).uploads("k")
+        Calls(PLACE, send=lambda *a: (200, body)).uploads("pre/fix/k")
 
 
 def test_the_whole_listing_takes_no_longer_than_its_time(monkeypatch):
@@ -253,7 +242,7 @@ def test_the_whole_listing_takes_no_longer_than_its_time(monkeypatch):
         return 200, _page([("k", "i")], truncated=True, after=(f"k{now[0]}", "i"))
 
     with pytest.raises(Unanswered):
-        Calls(PLACE, send=send).uploads("k", until=120.0)
+        Calls(PLACE, send=send).uploads("pre/fix/k", until=120.0)
     assert now[0] == 130.0  # two pages were asked, the third never was
 
 
@@ -275,7 +264,7 @@ def test_an_answer_that_is_no_2xx_is_its_status_alone_with_its_connection_closed
 def test_with_no_time_given_a_listing_has_its_own(monkeypatch):
     monkeypatch.setattr(_multipart.time, "monotonic", lambda: 100.0)
     seen = []
-    _calls([(200, _page([]))], seen).uploads("k")
+    _calls([(200, _page([]))], seen).uploads("pre/fix/k")
     assert seen[0][2] == 100.0 + _multipart.LISTING_SECONDS
 
 
@@ -283,8 +272,8 @@ def test_an_end_is_bounded_by_the_time_its_caller_gives_and_by_its_own(monkeypat
     monkeypatch.setattr(_multipart.time, "monotonic", lambda: 100.0)
     seen = []
     calls = _calls([(204, b""), (204, b"")], seen)
-    calls.end("k", "a", until=103.0)
-    calls.end("k", "b", until=500.0)
+    calls.end("pre/fix/k", "a", until=103.0)
+    calls.end("pre/fix/k", "b", until=500.0)
     assert [until for _, _, until in seen] == [103.0, 100.0 + _multipart.TIMEOUT]
 
 
@@ -296,11 +285,11 @@ def test_a_listing_and_its_ends_share_one_time_and_nothing_starts_past_it(monkey
     def send(method, url, headers, until):
         seen.append(method)
         now[0] += 15  # each request takes fifteen seconds
-        return (200, _page([("k", "i")])) if method == "GET" else (204, b"")
+        return (200, _page([("pre/fix/k", "i")])) if method == "GET" else (204, b"")
 
     calls, until = Calls(PLACE, send=send), 120.0
-    assert calls.uploads("k", until=until) == [("k", "i")]
-    calls.end("k", "i", until=until)  # started at 115, within the time
+    assert calls.uploads("pre/fix/k", until=until) == [("pre/fix/k", "i")]
+    calls.end("pre/fix/k", "i", until=until)  # started at 115, within the time
     with pytest.raises(Unanswered):
-        calls.end("k", "i", until=until)  # 130: past it, so never asked
+        calls.end("pre/fix/k", "i", until=until)  # 130: past it, so never asked
     assert seen == ["GET", "DELETE"]

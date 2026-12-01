@@ -1700,11 +1700,15 @@ AR. THE CHIEF'S YES UNDER §R — THE OPEN-TIME SWEEP'S TWO OBJECT-STORE
 [NOTE]    2026-11-30, the operator: what the built module keeps, read
           from the yes above; the Chief decided nothing here. It makes
           the two requests and no other, against the endpoint, bucket
-          and prefix the binding already names; it reads the store's
-          keys where they are kept each time it signs, and holds them
-          in no attribute; no error or log line it raises carries the
-          endpoint, the bucket, a key or an answer's body. Each request
-          and each listing is bounded in time and in what it reads.
+          and prefix the binding already names: it lists back no key
+          that does not start with what it asked for, and sends
+          neither request for a key outside that prefix or with an
+          empty, "." or ".." step past it; it reads the
+          store's keys where they are kept each time it signs, and
+          holds them in no attribute; no error or log line it raises
+          carries the endpoint, the bucket, a key or an answer's body.
+          Each request and each listing is bounded in time and in what
+          it reads.
 
 ================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
