@@ -580,8 +580,8 @@ deleted_ready(role=None)                         -> bool                  # ever
 get_deleted(sha256)                              -> DeletedRecord | None
 put_deleted(record)                              -> None                  # insert or replace on sha256; none is ever deleted
 put_deleted_all(records)                         -> None                  # put_deleted for each record, in their order, at once
-deleted_due(now)                                 -> list[DeletedRecord]   # settled, not purged, purge_after <= now, by time then address, from an index
-deleted_unsettled()                              -> list[DeletedRecord]   # not settled, from an index
+deleted_due(now)                                 -> list[str]             # settled, not purged, purge_after <= now, by time then address, from an index: each record's document as stored
+deleted_unsettled()                              -> list[str]             # not settled, from an index: each record's document as stored
 copy_entry(item_id, made=False)                  -> AuditEntry | None     # the item's earliest entry, where it is its item.copy (made: item.add, item.copy or node.create)
 copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy_entry for each item, in one read
 ```
@@ -614,7 +614,10 @@ copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy
   each read from an index of their own, never by reading every record, so a record not settled is
   never due (§4). The records due come by `purge_after`, then by address, the order of their index
   on those two columns, so records due in the same second come in one fixed order; the index
-  serves that order, so a read need not sort them. A Postgres schema stepped with an older
+  serves that order, so a read need not sort them. Both lists hand each record's document as it
+  is stored, not parsed: the pass (§4) parses each in the block that takes it, so one row whose
+  document cannot be read fails alone and the rest of its list is taken (**a1p**; running on
+  sqlite, and on Postgres once the owner's schema step has run). A Postgres schema stepped with an older
   definition of that index is not ready until the step's undo and the step run again (§3.7). The
   schema step gives the container's role `SELECT`,
   `INSERT` and `UPDATE` on the records' table before any method uses them, since the owner runs it
@@ -878,9 +881,12 @@ store's `promote` keeps its name).
   takes each record in a short block of its own, read again there, never the lock across the whole
   list; a record that cannot be settled is never due, so it is never purged, and one that fails is
   left for the next pass, which goes on to the next record, each kind of failure logged once a
-  run, never by address; the lock not taken in time, in a record's block or in the delete after a
+  run, never by address; a record whose document cannot be read is such a failure of its own
+  kind: it is left exactly as it is, neither settled nor purged whatever its row's marks say, and
+  every pass that lists it by those marks meets and counts it again until it is repaired
+  (**a1p**); the lock not taken in time, in a record's block or in the delete after a
   purge's COMMIT, ends the run, logged once, since every record after it would wait as long; a
-  list of records that cannot be read ends the run too, logged once by its kind; each leaves its
+  list whose read fails ends the run too, logged once by its kind; each leaves its
   records to the next pass. **a1p**; running on sqlite, and on Postgres once
   the owner's schema step has run, for the pass at open: the settle, the purge with `blob.purge`,
   and the delete after its COMMIT; and for the pass at least once a day while the REST door

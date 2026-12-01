@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import calendar
 import hashlib
+import json
 import logging
 import time
 from types import SimpleNamespace
@@ -117,6 +118,51 @@ def test_records_that_cannot_be_settled_are_never_purged_and_never_stop_the_pass
     assert all(backend.get_deleted(s)["purged"] for s in SHA) and len(_purges(backend)) == 3
 
 
+@pytest.mark.parametrize(("text", "kind"), [
+    ('{"sha256": "cut off', "JSONDecodeError"), ("[1]", "AttributeError"), ("{}", "KeyError"),
+], ids=["no JSON", "no record", "no address"])
+def test_a_record_whose_document_cannot_be_read_is_left_as_it_is_and_the_others_are_taken(
+        backend, blobs, raw, caplog, deleted_row, text, kind):
+    """One row nobody can read stops neither list: it is counted by the kind of its failure and
+    left, not settled and not purged, at every pass, and every other record is taken."""
+    for n in range(3):
+        _remove(backend, blobs, n)
+    good = deleted_row(backend, SHA[1])[2]
+    deleted_row(backend, SHA[1], text)
+    late = _at(purge_after(T1), 86400)
+    for _ in range(2):  # the next pass meets it again and counts it again
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="egzos.store.deleted"):
+            _pass(backend, blobs, late)
+        assert caplog.messages == [
+            f"the pass for deleted bytes left 1 records not settled ({kind})"]
+        assert text not in caplog.text and SHA[1] not in caplog.text
+        assert deleted_row(backend, SHA[1]) == (False, False, text)
+        assert blobs.get(SHA[1]) == DATA[1] and raw(blobs, f"deleted/{SHA[1]}") == DATA[1]
+        assert [backend.get_deleted(s)["purged"] for s in (SHA[0], SHA[2])] == [True, True]
+        assert sorted(e["subject"] for e in _purges(backend)) == sorted([SHA[0], SHA[2]])
+    deleted_row(backend, SHA[1], good)  # repaired: the next pass settles it, then purges it
+    _pass(backend, blobs, late)
+    assert backend.get_deleted(SHA[1])["purged"] is True and len(_purges(backend)) == 3
+
+
+def test_a_record_due_whose_document_cannot_be_read_is_never_purged_and_the_others_are(
+        backend, blobs, raw, caplog, deleted_row):
+    for n in range(3):
+        _remove(backend, blobs, n)
+        settle(backend, blobs, SHA[n])
+    text = '{"sha256": "cut off'
+    deleted_row(backend, SHA[1], text)  # its marks still say settled and due: only its text is lost
+    with caplog.at_level(logging.WARNING, logger="egzos.store.deleted"):
+        _pass(backend, blobs, _at(purge_after(T1), 86400))
+    assert caplog.messages == [
+        "the pass for deleted bytes left 1 records not purged (JSONDecodeError)"]
+    assert text not in caplog.text and SHA[1] not in caplog.text
+    assert deleted_row(backend, SHA[1]) == (True, False, text)
+    assert raw(blobs, f"deleted/{SHA[1]}") == DATA[1]
+    assert sorted(e["subject"] for e in _purges(backend)) == sorted([SHA[0], SHA[2]])
+
+
 @pytest.mark.parametrize("state", ["changed", "early", "purged", "not settled"])
 def test_a_record_the_lock_reads_otherwise_than_the_list_is_left_and_logged_by_its_kind(
         backend, blobs, monkeypatch, caplog, state):
@@ -129,7 +175,7 @@ def test_a_record_the_lock_reads_otherwise_than_the_list_is_left_and_logged_by_i
     listed = {**record, "delete": 0} if state == "changed" else record
     kind = "changed since it was listed" if state == "changed" else "not due by its own document"
     monkeypatch.setattr(backend, "deleted_unsettled", lambda: [])
-    monkeypatch.setattr(backend, "deleted_due", lambda now: [listed])
+    monkeypatch.setattr(backend, "deleted_due", lambda now: [json.dumps(listed)])
     with caplog.at_level(logging.WARNING, logger="egzos.store.deleted"):
         _pass(backend, blobs, T1 if state == "early" else purge_after(T1))
     assert caplog.messages == [f"the pass for deleted bytes left 1 records {kind}"]

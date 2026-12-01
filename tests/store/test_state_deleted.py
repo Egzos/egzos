@@ -6,6 +6,7 @@ per address, read back as written, found by its partial indexes; the entry from 
 from __future__ import annotations
 
 import inspect
+import json
 
 import pytest
 
@@ -41,7 +42,7 @@ def test_writing_an_address_again_replaces_its_one_record_and_never_adds_a_secon
     backend.put_deleted(_record(purge_after="2026-12-01T00:00:00Z", purged=True))
     assert backend.deleted_due("2026-12-31T00:00:00Z") == []  # and its marks
     backend.put_deleted(_record(settled=False, delete=9))
-    assert [r["delete"] for r in backend.deleted_unsettled()] == [9]
+    assert [json.loads(r)["delete"] for r in backend.deleted_unsettled()] == [9]
     assert backend.deleted_due(LATE) == []
 
 
@@ -52,17 +53,17 @@ def test_a_record_is_due_from_its_purge_after_exactly_once_settled_and_until_pur
     backend.put_deleted(_record("d" * 64, "2026-12-01T00:00:00Z", purged=True))
     backend.put_deleted(_record("e" * 64, "2026-12-28T10:00:01Z"))
     backend.put_deleted(_record("0" * 64, "2026-12-01T00:00:00Z", settled=False))
-    due = backend.deleted_due("2026-12-28T10:00:00Z")
+    due = [json.loads(r) for r in backend.deleted_due("2026-12-28T10:00:00Z")]
     assert [r["sha256"] for r in due] == ["b" * 64, "a" * 64]
-    assert [r["sha256"] for r in backend.deleted_due("2026-12-28T09:59:58Z")] == []
-    assert [r["sha256"] for r in backend.deleted_unsettled()] == ["0" * 64, "c" * 64]
+    assert backend.deleted_due("2026-12-28T09:59:58Z") == []
+    assert [json.loads(r)["sha256"] for r in backend.deleted_unsettled()] == ["0" * 64, "c" * 64]
 
 
 def test_records_due_in_the_same_second_come_back_by_their_address(backend):
     for sha in ("c" * 64, "a" * 64, "b" * 64):  # written in no order of their own
         backend.put_deleted(_record(sha, "2026-12-28T10:00:00Z"))
     backend.put_deleted(_record("f" * 64, "2026-12-28T09:00:00Z"))
-    due = [r["sha256"][0] for r in backend.deleted_due("2026-12-28T10:00:00Z")]
+    due = [json.loads(r)["sha256"][0] for r in backend.deleted_due("2026-12-28T10:00:00Z")]
     assert due == ["f", "a", "b", "c"]
 
 

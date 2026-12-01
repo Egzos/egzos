@@ -179,6 +179,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **One record that cannot be read no longer stops the pass for deleted bytes** (`storage.md`
+  §3.8, §4): `deleted_due` and `deleted_unsettled` hand each record's document as it is stored,
+  and the pass parses each in the block that takes it. A record whose document cannot be read is
+  counted by the kind of its failure and left as it is, neither settled nor purged, at every
+  pass that lists it, and the records around it are settled and purged as they are due. Before, one such row
+  made its whole list unreadable, so the pass ended and nothing was deleted for good until the
+  row was repaired.
 - **`ls` and `find` rows name the place's path in `--json`** (#524): each row keeps `scope`, the
   id of the place the item is in, and gains `path`, that place's path, as `cd` and `pwd` answer
   both. The rows were written to carry the path under `scope`, where the item's own field of that

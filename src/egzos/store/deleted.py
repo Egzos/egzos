@@ -15,6 +15,7 @@ and deletes its copy after the COMMIT."""
 from __future__ import annotations
 
 import calendar
+import json
 import logging
 import time
 from collections import Counter
@@ -322,22 +323,25 @@ def steps(backend: Any, blobs: Any, ledger: Any, *,
     (`_copy`) and settled as `settle` does, then each record due at
     `now` (the chain's clock unless named) is marked purged with `blob.purge`, which carries the
     remover's actor and principal from the record and the latest `blob.delete`'s `seq`, and its
-    copy is deleted after the COMMIT (`_drop`). The lists are read outside the lock, and each
-    record is taken in a short block of its own under it, read again there; a record that cannot
-    be settled is never due, so it is never purged. A record that fails is left for the next pass
-    and the pass goes on: the records left are logged once a run for each kind, never by address
-    or document. The lock not taken in time ends the run, logged once, since every other record
-    would wait as long; so does a delete after a COMMIT that did not take it, once its record's
-    block has returned. A list that cannot be read ends it too, raised to its caller to log. It
-    yields after each record's blocks, never inside one, so a door lets its other work run in
-    between; closed there, it ends with the records after it left for the next pass."""
+    copy is deleted after the COMMIT (`_drop`). The lists are read outside the lock, each record
+    as its document is stored, and each is parsed and taken in a short block of its own, read
+    again under the lock there; a record that cannot be settled is never due, so it is never
+    purged. A record that fails, one whose document cannot be read included, is left as it is
+    for the next pass, neither settled nor purged, and the pass goes on: the records left are
+    logged once a run for each kind, never by address or document. The lock not taken in time
+    ends the run, logged once, since every other record would wait as long; so does a delete
+    after a COMMIT that did not take it, once its record's block has returned. A list whose read
+    fails ends it too, raised to its caller to log. It yields after each record's blocks, never
+    inside one, so a door lets its other work run in between; closed there, it ends with the
+    records after it left for the next pass."""
     if not backend.deleted_ready():  # its own one line says what is missing
         return
     left: Counter[str] = Counter()
     try:
         at = (now or now_iso)()
-        for record in backend.deleted_unsettled():
+        for text in backend.deleted_unsettled():
             try:
+                record = json.loads(text)  # here, so a document that cannot be read fails alone
                 if copied(record) or _copy(backend, blobs, record["sha256"], at):
                     _settle(backend, blobs, record["sha256"])
             except StorageBusy:
@@ -345,9 +349,9 @@ def steps(backend: Any, blobs: Any, ledger: Any, *,
             except Exception as e:
                 left[f"not settled ({_kind(e)})"] += 1
             yield
-        for listed in backend.deleted_due(at):
+        for text in backend.deleted_due(at):
             try:
-                _purge(backend, blobs, ledger, listed, at, left)
+                _purge(backend, blobs, ledger, json.loads(text), at, left)
             except StorageBusy:
                 raise
             except Exception as e:

@@ -469,6 +469,26 @@ def fail_close(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], None]:
 
 
 @pytest.fixture
+def deleted_row(backend_name: str) -> Callable[..., tuple[bool, bool, str]]:
+    """A record's row in the place for deleted bytes, read past its methods: its two marks and
+    its document's text, as the table holds them. Given a `text`, the document is first replaced
+    by it, committed, with the marks left as they were."""
+    mark = "%s" if backend_name == "postgres" else "?"
+
+    def row(backend: Any, sha: str, text: str | None = None) -> tuple[bool, bool, str]:
+        if text is not None:
+            with backend.atomic():  # committed, so no later block's rollback takes it back
+                backend.db.execute(
+                    f"UPDATE deleted_blobs SET doc = {mark} WHERE sha256 = {mark}", (text, sha))
+        settled, purged, doc = backend.db.execute(
+            f"SELECT settled, purged, doc FROM deleted_blobs WHERE sha256 = {mark}",
+            (sha,)).fetchone()
+        return bool(settled), bool(purged), doc
+
+    return row
+
+
+@pytest.fixture
 def staged(blob_store_name: str) -> Callable[[Any, str], bytes | None]:
     return BLOB_STORES[blob_store_name].staged
 

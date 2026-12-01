@@ -112,7 +112,8 @@ def test_an_index_of_the_place_held_otherwise_is_made_again_at_the_next_open_and
     backend.db.close()
     again = SqliteBackend(tmp_path / "egzos.db")
     assert again.deleted_ready() is True
-    assert again.deleted_due("2026-12-28T10:00:00Z") == sorted(records, key=lambda r: r["sha256"])
+    assert [json.loads(r) for r in again.deleted_due("2026-12-28T10:00:00Z")] == sorted(
+        records, key=lambda r: r["sha256"])
     assert again.db.execute("SELECT sql FROM sqlite_master WHERE name = 'deleted_blobs_other'"
                             ).fetchone() == other
 
