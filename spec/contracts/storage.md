@@ -177,10 +177,11 @@ audit_append_all(entries)            -> list[AuditEntry]
 audit_last()                         -> AuditEntry | None
 audit_iter()                         -> Iterator[AuditEntry]
 audit_tail(n)                        -> list[AuditEntry]
+audit_newest_each(wanted)            -> list[AuditEntry | None]
 ```
 
-**running** (all sixteen, as methods of the skeleton's `Backend`; `put_nodes` and
-`audit_append_all` are described below). sqlite by default, postgres at Phase 5. **Never delegated to a
+**running** (all seventeen, as methods of the skeleton's `Backend`; `put_nodes`,
+`audit_append_all` and `audit_newest_each` are described below). sqlite by default, postgres at Phase 5. **Never delegated to a
 third-party store.**
 
 `audit_append` receives an entry **without** `seq`: the ledger computes `hash` over the entry minus
@@ -205,6 +206,29 @@ appends the whole run with `audit_append_all` as the run ends without an error; 
 the one returned, or `ChainConflict`, raises, and the block rolls back. A run ended by an error
 appends nothing. **a1p** (#482); running on both stores. Each is used today by a place's removal
 (`rest.md` §4.8): `put_nodes` marks its places removed, and its entries are one run.
+
+**The newest entry that has given values** (#522). `audit_newest_each` takes several descriptions
+and answers each, in their order, with the entry of the highest `seq` that it describes, or None
+where the chain holds none. A description names any of `event`, `actor` and `subject`, and keys of
+`details` with their values; it describes an entry whose `event`, `actor` and `subject` equal
+those it names and whose `details` hold each key it names with that value. For each description
+that is the entry a walk of the whole chain (`audit_iter`) ends on, read from the chain's newest
+end where the store can, so that what a list reads from the ledger for each of its rows
+(`rest.md` §4.3's `last_seen` and `ended_at`) is not a walk of every entry into the process for
+every list. The store tests rows on the text of the values as the chain's writer stores them
+(`json.dumps`, on both stores, which writes a string of letters, digits, the space and `-._:@`
+as itself between two quotes), and the test above is then made on each entry found, so a row
+that only holds the same text is passed over. Every description of such values is first tried
+on the chain's newest rows: a thousand rows for each, fewer as the descriptions are more,
+sixteen thousand in all, and none where they are more than that. Those
+that read does not answer are read on to the chain's end, each by itself, where they are four at
+most, and by one walk for all of them where they are more; the walk also answers a description
+with a value of any other kind, and one whose four reads of sixty-four entries each found only
+other entries. So a call costs, at the most, the first read, four passes over the chain on the
+store's side and one walk, however many descriptions it is given. The method keeps nothing between calls, adds no
+index and needs no step of the owner's. An empty list reads nothing. On Postgres a read of
+several descriptions is one statement; sqlite, with no network to cross, runs one for each. **a1p** (#522); running on both stores, used today by
+`Identity.last_seen`, `terminal_last_seen` and `terminal_ended`.
 
 Node and chain semantics — container types, ring ranks, the chain walk, the serving policy, the
 gate and the container config object — are `container.md`'s, not this document's. This document

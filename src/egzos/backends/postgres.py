@@ -15,7 +15,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -38,6 +38,7 @@ from egzos._types import (
 )
 from egzos.backends.base import (
     DUE_ORDER,
+    NEWEST_TEXTS,
     PUT_DELETED,
     PUT_DELETED_ALL,
     ChainConflict,
@@ -49,6 +50,7 @@ from egzos.backends.base import (
     last_of_each,
     live_node,
     naming,
+    newest_each,
     node_row,
     place_ready,
     refuse_nul,
@@ -235,6 +237,21 @@ COPY_ENTRY = ("SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject
 COPY_ENTRIES = ("SELECT k.key, a.seq, a.doc FROM unnest(%s::text[]) AS k(key) CROSS JOIN LATERAL"
                 " (SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') "
                 + BYTEWISE + " = k.key ORDER BY seq LIMIT 1) AS a")
+#: `audit_newest_each` (storage.md §3). One statement for every description given: for each
+#: one's texts, by its place, its newest entries whose documents hold them all, the rows walked
+#: from the head by the primary key. `strpos` takes its text literally, so no character of a
+#: value is a pattern here; a description of fewer texts than `NEWEST_TEXTS` gives some twice.
+#: `{near}` keeps the walk to the chain's newest rows.
+_HOLDS = " AND ".join(["strpos(doc, {}) > 0"] * NEWEST_TEXTS)
+NEWEST_EACH = (f"SELECT k.i, a.seq, a.doc FROM unnest(%s::int[]{', %s::text[]' * NEWEST_TEXTS})"
+               f" AS k(i, {', '.join(f't{n}' for n in range(NEWEST_TEXTS))}) CROSS JOIN LATERAL"
+               f" (SELECT seq, doc FROM audit"
+               f" WHERE {_HOLDS.format(*(f'k.t{n}' for n in range(NEWEST_TEXTS)))}{{near}}"
+               f" ORDER BY seq DESC LIMIT %s) AS a ORDER BY k.i, a.seq DESC")
+NEWEST_NEAR = " AND seq > (SELECT coalesce(max(seq), 0) FROM audit) - %s"
+#: One description's next entries, older than a seq.
+NEWEST_MORE = (f"SELECT seq, doc FROM audit WHERE {_HOLDS.format(*['%s'] * NEWEST_TEXTS)}"
+               f" AND seq < %s ORDER BY seq DESC LIMIT %s")
 #: The vendor's own API roles: where one exists, the step takes back what a default gave it.
 VENDOR_ROLES = ("anon", "authenticated", "service_role")
 
@@ -957,6 +974,26 @@ class PostgresBackend:
         rows = self._all("SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT %s",
                          (n if n >= 0 else None,))  # sqlite reads a negative LIMIT as none
         return [{**json.loads(doc), "seq": seq} for seq, doc in reversed(rows)]
+
+    def audit_newest_each(
+        self, wanted: Iterable[Mapping[str, Any]]
+    ) -> list[dict[str, Any] | None]:
+        def first(texts: dict[int, list[str]], n: int,
+                  window: int | None) -> dict[int, list[dict[str, Any]]]:
+            padded = [(held * NEWEST_TEXTS)[:NEWEST_TEXTS] for held in texts.values()]
+            columns = [[held[at] for held in padded] for at in range(NEWEST_TEXTS)]
+            near = (NEWEST_NEAR, [window]) if window is not None else ("", [])
+            found: dict[int, list[dict[str, Any]]] = {}
+            for i, seq, doc in self._all(NEWEST_EACH.format(near=near[0]),
+                                         ([*texts], *columns, *near[1], n)):
+                found.setdefault(i, []).append({**json.loads(doc), "seq": seq})
+            return found
+
+        def more(texts: list[str], before: int, n: int) -> list[dict[str, Any]]:
+            rows = self._all(NEWEST_MORE, (*(texts * NEWEST_TEXTS)[:NEWEST_TEXTS], before, n))
+            return [{**json.loads(doc), "seq": seq} for seq, doc in rows]
+
+        return newest_each(wanted, first, more, self.audit_iter)
 
     # -- tokens -------------------------------------------------------------------------
     def put_token(self, token: Token) -> None:

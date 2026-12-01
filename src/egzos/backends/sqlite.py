@@ -7,7 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -35,6 +35,7 @@ from egzos.backends.base import (
     item_row,
     live_node,
     naming,
+    newest_each,
     node_row,
     refuse_nul,
     tombstoned,
@@ -459,6 +460,30 @@ class SqliteBackend:
             "SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT ?", (n,)
         ).fetchall()
         return [{**json.loads(doc), "seq": seq} for seq, doc in reversed(rows)]
+
+    def audit_newest_each(
+        self, wanted: Iterable[Mapping[str, Any]]
+    ) -> list[dict[str, Any] | None]:
+        def read(texts: list[str], n: int, *, window: int | None = None,
+                 before: int | None = None) -> list[dict[str, Any]]:
+            # `instr` takes its text literally: no character of a value is a pattern here.
+            where, args = ["instr(doc, ?) > 0"] * len(texts), [*texts]
+            if window is not None:
+                where.append("seq > (SELECT coalesce(max(seq), 0) FROM audit) - ?")
+                args.append(window)
+            if before is not None:
+                where.append("seq < ?")
+                args.append(before)
+            rows = self.db.execute(
+                f"SELECT seq, doc FROM audit WHERE {' AND '.join(where)} ORDER BY seq DESC LIMIT ?",
+                (*args, n))
+            return [{**json.loads(doc), "seq": seq} for seq, doc in rows]
+
+        return newest_each(
+            wanted,
+            lambda texts, n, window: {i: read(held, n, window=window)
+                                      for i, held in texts.items()},
+            lambda texts, before, n: read(texts, n, before=before), self.audit_iter)
 
     # -- tokens -------------------------------------------------------------------------
     def put_token(self, token: Token) -> None:

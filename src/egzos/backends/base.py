@@ -17,7 +17,7 @@ import dataclasses
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
@@ -28,6 +28,131 @@ from egzos._types import DeletedRecord
 from egzos.model import ContextItem, Node, Token
 
 log = logging.getLogger(__name__)
+
+#: `audit_newest_each` (storage.md §3): the entries one read takes for a description, newest
+#: first, and the reads it makes for one before the chain is walked for it instead.
+NEWEST_CANDIDATES = 64
+NEWEST_ROUNDS = 4
+#: The most values of a description whose text a read tests rows on.
+NEWEST_TEXTS = 5
+#: The newest rows every description is tested on first, in one read: this many for each, and
+#: fewer as the descriptions are more, `NEWEST_ROWS` in all. And how many descriptions not
+#: answered there are each read to the chain's end: more than that are answered by one walk for
+#: all of them. So a call's cost has a bound that the number of descriptions does not move.
+NEWEST_WINDOW = 1000
+NEWEST_ROWS = 16_000
+NEWEST_DEEP = 4
+#: The values a description may name beside `details`.
+_NAMED = ("event", "actor", "subject")
+#: A string the chain's writer (`json.dumps`, on both stores) stores as itself between two
+#: quotes, as does any writer that escapes only what JSON makes it escape, and those that
+#: escape `/`, `<`, `>` or `&` beside: letters, digits, the space and `-._:@`.
+_PLAIN = re.compile(r"[A-Za-z0-9 ._:@-]+")
+
+
+def entry_has(entry: Mapping[str, Any], want: Mapping[str, Any]) -> bool:
+    """Whether `entry` is one `want` describes (`audit_newest_each`, storage.md §3): its `event`,
+    `actor` and `subject` equal those `want` names, and its `details` hold each key `want`'s
+    `details` name with that value. The one exact test, on every backend and in the walk."""
+    details, asked = entry.get("details") or {}, want.get("details") or {}
+    return (all(entry.get(name) == want[name] for name in _NAMED if name in want)
+            and all(details.get(key) == value for key, value in asked.items()))
+
+
+def held_texts(want: Mapping[str, Any]) -> list[str] | None:
+    """Texts the stored document of every entry `want` describes holds: its values,
+    `NEWEST_TEXTS` of them at most, each between two quotes, as the chain's writer stores a
+    string of `_PLAIN`'s characters. A document can hold them and be another entry (the exact test
+    is `entry_has`); one that lacks any of them is never the entry. The longest come first and
+    a person's name (`user:`…) last: most entries of a chain hold one, so the others rule a row
+    out sooner; the order changes no answer. None where a value is not such a string, or `want`
+    names none: the store then walks the chain."""
+    values = [want[name] for name in _NAMED if name in want]
+    values += (want.get("details") or {}).values()
+    if not values or not all(isinstance(v, str) and _PLAIN.fullmatch(v) for v in values):
+        return None
+    first = sorted(set(values), key=lambda v: (v.startswith("user:"), -len(v), v))
+    return [f'"{v}"' for v in first[:NEWEST_TEXTS]]
+
+
+def newest_each(
+    wanted: Iterable[Mapping[str, Any]],
+    first: Callable[[dict[int, list[str]], int, int | None], dict[int, list[dict[str, Any]]]],
+    more: Callable[[list[str], int, int], list[dict[str, Any]]],
+    walk: Callable[[], Iterator[dict[str, Any]]],
+) -> list[dict[str, Any] | None]:
+    """`audit_newest_each`'s answer on any backend (storage.md §3). `first(texts, n, window)`
+    reads, for every description given by its place in `wanted`, its newest `n` entries whose
+    documents hold its texts, newest first, among the newest `window` rows of the chain, or among
+    all of them where `window` is None; `more(texts, seq, n)` reads one description's next ones,
+    older than `seq`; `walk` reads the whole chain, oldest first.
+
+    Every description that has texts is tried on the chain's newest rows (`NEWEST_WINDOW` of
+    them, fewer where the descriptions are many: `NEWEST_ROWS` in all, and none where they are
+    more than that) and answered by the first candidate `entry_has` accepts. Those left are
+    read to the chain's end where they are `NEWEST_DEEP` at most: answered by the first
+    candidate accepted, by None once fewer candidates came back than were asked for, and by the
+    walk after `NEWEST_ROUNDS` reads of only other entries. More than `NEWEST_DEEP`, and every
+    description that has no texts, are answered by one walk for all of them."""
+    wanted = list(wanted)
+    texts = {i: found for i, want in enumerate(wanted) if (found := held_texts(want)) is not None}
+    out: list[dict[str, Any] | None] = [None] * len(wanted)
+    walked = [i for i in range(len(wanted)) if i not in texts]
+    window = min(NEWEST_WINDOW, NEWEST_ROWS // len(texts)) if texts else 0
+    near = first(texts, NEWEST_CANDIDATES, window) if window else {}  # past NEWEST_ROWS, no read
+    for i in texts:
+        out[i] = next((entry for entry in near.get(i, []) if entry_has(entry, wanted[i])), None)
+    left = {i: held for i, held in texts.items() if out[i] is None}
+    if len(left) > NEWEST_DEEP:
+        walked += left
+    elif left:
+        deep = first(left, NEWEST_CANDIDATES, None)
+        for i, held in left.items():
+            batch = deep.get(i, [])
+            for reads in range(NEWEST_ROUNDS, 0, -1):
+                out[i] = next((entry for entry in batch if entry_has(entry, wanted[i])), None)
+                if out[i] is not None or len(batch) < NEWEST_CANDIDATES:
+                    break
+                if reads == 1:  # only other entries, read after read: the walk decides
+                    walked.append(i)
+                    break
+                batch = more(held, batch[-1]["seq"], NEWEST_CANDIDATES)
+    if walked:
+        _walk_for(wanted, walked, walk(), out)
+    return out
+
+
+def _walk_for(wanted: list[Mapping[str, Any]], walked: list[int],
+              chain: Iterator[dict[str, Any]], out: list[dict[str, Any] | None]) -> None:
+    """One walk of the chain for every description in `walked`: `out` gets, for each, the last
+    entry `entry_has` accepts. Descriptions naming the same fields are found by their values in
+    one lookup an entry, so the walk costs what it costs for one, however many they are; a
+    description with a value that cannot be looked up is tested on every entry."""
+    alike: dict[tuple[tuple[str, ...], tuple[str, ...]], dict[tuple, list[int]]] = {}
+    slow = []
+    for i in walked:
+        want, asked = wanted[i], wanted[i].get("details") or {}
+        names = tuple(n for n in _NAMED if n in want)
+        try:
+            keys = tuple(sorted(asked))
+            values = alike.setdefault((names, keys), {})
+            values.setdefault((*(want[n] for n in names), *(asked[k] for k in keys)), []).append(i)
+        except TypeError:  # a list or a mapping as a value, or keys that do not sort
+            slow.append(i)
+    for entry in chain:
+        details = entry.get("details") or {}
+        for (names, keys), values in alike.items():
+            held = (*(entry.get(n) for n in names), *(details.get(k) for k in keys))
+            try:
+                found = values.get(held)
+            except TypeError:  # this entry holds a list or a mapping there: no value asked for
+                found = None
+            for i in found or ():
+                out[i] = entry
+        for i in slow:
+            if entry_has(entry, wanted[i]):
+                out[i] = entry
+
 
 def holds_nul(value: Any) -> bool:
     """Whether a string in `value`, a key or an item at any depth, holds U+0000: no store keeps
@@ -278,6 +403,9 @@ class Backend(Protocol):
     def audit_last(self) -> dict[str, Any] | None: ...
     def audit_iter(self) -> Iterator[dict[str, Any]]: ...
     def audit_tail(self, n: int) -> list[dict[str, Any]]: ...
+    def audit_newest_each(
+        self, wanted: Iterable[Mapping[str, Any]]
+    ) -> list[dict[str, Any] | None]: ...
 
     # tokens
     def put_token(self, token: Token) -> None: ...

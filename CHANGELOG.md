@@ -79,6 +79,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The lists of agents and terminals read `last_seen` and `ended_at` from the chain's newest
+  end** (`rest.md` §4.3, `storage.md` §3; #522): the three readers behind them each walked every
+  entry of the chain into the process, a thousand entries a statement on Postgres. The store now
+  answers each row with the newest entry that has the values asked for (`audit_newest_each`, on
+  both stores): it tests rows on the values' own text and the exact test is made on each entry
+  found. A row whose values the store can test is first tried on the chain's newest entries (a
+  thousand for each row, fewer as the rows are more, sixteen thousand in all; one statement for
+  all of a reader's rows on Postgres). Rows that read does not answer are read on to the chain's
+  end where they are four at most, and by one walk for all of them where they are more, so each
+  of the three readers costs at most that first read, four passes on the store's side and one
+  walk. It adds no index and
+  needs no step of the owner's, and the answers are the same.
 - **A search reads the places once and asks the store for all of them together** (`rest.md`
   §4.1, `GET /v1/find`, the command line's `find`, the lifeboat's search; #514): `find` asked the
   store for items once for every place it searched, and each of its callers then named every
