@@ -174,9 +174,10 @@ def unauthorized(metadata: str | None = None) -> Response:
     return _json(401, {"error": "unauthorized"}, {"WWW-Authenticate": challenge})
 
 
-def invalid() -> Response:
-    """§3: a request that fails on a fact identical for every container."""
-    return _json(400, {"error": "invalid_request"})
+def invalid(field: str | None = None) -> Response:
+    """§3: a request that fails on a fact identical for every container. `field`, on the one
+    route that names it (§4.3's `POST /v1/grants`), is the body field at fault."""
+    return _json(400, {"error": "invalid_request"} | ({"field": field} if field else {}))
 
 
 def busy() -> Response:
@@ -190,6 +191,14 @@ def ambiguous(paths: list[str]) -> Response:
 
 class Invalid(Exception):
     """The request's shape is wrong: answered `400` before any lookup."""
+
+
+class InvalidField(Invalid):
+    """`Invalid`, for the value of one named body field (§4.3's `POST /v1/grants`)."""
+
+    def __init__(self, field: str):
+        super().__init__(field)
+        self.field = field
 
 
 class Stalled(Exception):
@@ -604,7 +613,7 @@ def create_app(
 
     @app.exception_handler(Invalid)
     async def on_invalid(request: Request, exc: Invalid):
-        return invalid()
+        return invalid(exc.field if isinstance(exc, InvalidField) else None)
 
     @app.exception_handler(AmbiguousRef)
     async def on_ambiguous(request: Request, exc: AmbiguousRef):
@@ -1339,15 +1348,22 @@ def create_app(
                              {"sub", "name", "scopes"})
         proof = presented(body)
         refs = body["scopes"]
-        try:  # as `grant_user` checks them, so it never refuses one under the lock
+        # As `grant_user` checks them, so it never refuses one under the lock. The `400` names the
+        # field at fault, the first in this order (§4.3): decided on the body alone, as every `400`.
+        at = "sub"
+        try:
             sub = c.identity.user_id(body["sub"])
+            at = "name"
             name = display_name(body["name"])
-            caps = c.identity.expand(body.get("role"), body.get("capabilities"))
-        except ValueError as e:
-            raise Invalid from e
-        if not isinstance(refs, list) or not 0 < len(refs) <= scopes_max:
-            raise Invalid
-        refs = [_str(r) for r in refs]
+            role, named = body.get("role"), body.get("capabilities")  # null is absent, as `expand`
+            at = "capabilities" if named is not None and role is None else "role"
+            caps = c.identity.expand(role, named)
+            at = "scopes"
+            if not isinstance(refs, list) or not 0 < len(refs) <= scopes_max:
+                raise ValueError("scopes")
+            refs = [_str(r) for r in refs]
+        except (ValueError, Invalid) as e:
+            raise InvalidField(at) from e
         # The lookups, after every shape check (§3): a ref resolves as §3's do (an ambiguous tail
         # is its 409), and the grant holds the node ids, never the refs.
         nodes = [d.scope(token, r) for r in refs if r != "*"]

@@ -88,6 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A refused `POST /v1/grants` names the field at fault** (`rest.md` §3, §4.3; #372): where the
+  body is well formed but for the value of `sub`, `name`, `role`, `capabilities` or `scopes`, the
+  `400` carries `"field"` beside `"error":"invalid_request"`: the first at fault in that order.
+  It is decided on the body alone, before any lookup, as every `400` is. A `400` for any other
+  cause (a missing key, a key the body may not carry, text no request may hold, a malformed
+  `confirm`), and every other route's, is unchanged. Additive: a client that does not know the
+  key ignores it.
 - **A listed credential names the host it was made at** (`rest.md` §4.3, #376): `<credential>`
   gains `rp_id`, the host of the origin the key was made at, on `GET /v1/credentials` and on the
   answer that registers one. A key is asserted only at an origin of the host it was made at,
