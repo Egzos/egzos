@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import os
 import threading
 import time
@@ -22,7 +24,7 @@ from egzos.api.throttle import PER_TOKEN, RATE, WINDOW_SECONDS, Throttle
 from egzos.container import OWNER, Container
 from egzos.identity import Jwks
 from egzos.store.blobs import grant_url
-from egzos.trust import _after, grant_expiry
+from egzos.trust import TrustEngine, TrustError, _after, grant_expiry
 
 NOT_FOUND = b'{"error":"not_found"}'
 #: rest.md §6, line for line: the bytes go out under these and no others.
@@ -353,7 +355,7 @@ def test_a_new_key_voids_every_outstanding_grant_and_an_unusable_one_stops_downl
     client, throttle, clock = _clocked(c)
     item = _artifact(c, tmp_path)
     url = _url(client, c.owner, item)
-    (c.home / "grant.key").unlink()  # rest.md §6: the owner's remedy until rotation runs
+    (c.home / "grant.key").unlink()  # rest.md §6: the remedy where the command cannot run
     before = len(c.ledger.tail(10_000))
     assert client.get(url).content == NOT_FOUND
     assert len(c.ledger.tail(10_000)) == before  # it no longer verifies: forged, untraced
@@ -371,6 +373,82 @@ def test_a_new_key_voids_every_outstanding_grant_and_an_unusable_one_stops_downl
     throttle.close()
     (tally,) = _events(c, "rest.tally")
     assert tally["details"]["forged"] == 2
+
+
+def test_a_rotation_voids_what_was_minted_before_it_at_a_door_that_is_running(c, tmp_path):
+    """rest.md §6: the owner's rotation, made as the command line makes it (its own container on
+    the same home), reaches a running door at its next request and is on the chain."""
+    client, _, _ = _clocked(c)
+    item = _artifact(c, tmp_path)
+    url = _url(client, c.owner, item)
+    old = (c.home / "grant.key").read_bytes()
+    cli = Container(c.home)
+    cli.trust.rotate(token=cli.require_token())
+    cli.close()
+    new = (c.home / "grant.key").read_bytes()
+    assert new != old and len(new) == 32
+    assert (c.home / "grant.key").stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in c.home.iterdir() if "grant.key" in p.name] == ["grant.key"]
+    before = len(c.ledger.tail(10_000))
+    assert client.get(url).content == NOT_FOUND  # minted before: it no longer verifies
+    assert len(c.ledger.tail(10_000)) == before  # as any forged descriptor, untraced
+    assert client.get(_url(client, c.owner, item)).status_code == 200  # minted after
+    (entry,) = _events(c, "blob.rotate")
+    assert (entry["actor"], entry["principal"], entry["subject"], entry["scope"]) == (
+        OWNER, "interactive", None, None)
+    assert entry["details"] == {}  # no key material: nothing but who and when
+    text = json.dumps(entry)
+    assert not any(k.hex() in text or base64.b64encode(k).decode() in text for k in (old, new))
+
+
+def test_only_the_owner_rotates_and_a_refusal_changes_nothing(c, tmp_path):
+    client, _, _ = _clocked(c)
+    url = _url(client, c.owner, _artifact(c, tmp_path))
+    old = (c.home / "grant.key").read_bytes()
+    narrow = c.auth.mint(principal="interactive", owner=OWNER, client="cli", role="admin",
+                         scopes=[c.p.id], actor=OWNER, by_principal="interactive")
+    for token in (_client(c, role="admin"), _client(c, role="curator"), narrow):
+        with pytest.raises(TrustError, match="^rotating the grant key is the owner's act$"):
+            c.trust.rotate(token=token)
+    assert (c.home / "grant.key").read_bytes() == old and not _events(c, "blob.rotate")
+    assert client.get(url).status_code == 200  # still good
+
+
+def test_an_entry_that_cannot_be_appended_leaves_the_key_in_force(c, tmp_path, monkeypatch):
+    """The key is the block's last step: nothing that fails before it replaces the key."""
+    client, _, _ = _clocked(c)
+    url = _url(client, c.owner, _artifact(c, tmp_path))
+    old = (c.home / "grant.key").read_bytes()
+    append = c.ledger.append
+
+    def refuse(event, **kw):
+        if event == "blob.rotate":
+            raise RuntimeError("the chain takes no entry")
+        return append(event, **kw)
+
+    with monkeypatch.context() as only_this:
+        only_this.setattr(c.ledger, "append", refuse)
+        with pytest.raises(RuntimeError):
+            c.trust.rotate(token=c.owner)
+    assert (c.home / "grant.key").read_bytes() == old and not _events(c, "blob.rotate")
+    assert client.get(url).status_code == 200  # the grant minted before is still good
+    c.trust.rotate(token=c.owner)
+    assert (c.home / "grant.key").read_bytes() != old and len(_events(c, "blob.rotate")) == 1
+
+
+def test_a_key_that_cannot_be_replaced_is_no_rotation(c, tmp_path):
+    client, _, _ = _clocked(c)
+    _url(client, c.owner, _artifact(c, tmp_path))
+    (c.home / "grant.key").unlink()
+    (c.home / "grant.key").mkdir()  # nothing can be renamed over it
+    with pytest.raises(OSError):
+        c.trust.rotate(token=c.owner)
+    assert not _events(c, "blob.rotate")
+    assert [p.name for p in c.home.iterdir() if "grant.key" in p.name] == ["grant.key"]
+    unwired = TrustEngine(c.backend, c.ledger, c.nodes)  # no home's key to replace
+    with pytest.raises(OSError):
+        unwired.rotate(token=c.owner)
+    assert not _events(c, "blob.rotate")
 
 
 # -- the MAC, the URL, and what a redemption never asks (#167, #168, #170) ----------------------

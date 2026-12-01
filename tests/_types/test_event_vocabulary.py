@@ -48,6 +48,7 @@ UPLOAD_EVENTS = ("upload.put", "upload.discard")
 # their code.
 DELETED_EVENTS = ("blob.delete", "blob.purge")
 PLACE_EVENTS = ("node.remove",)  # rest.md §4.8: the removal of an empty place
+KEY_EVENTS = ("blob.rotate",)  # rest.md §6: the owner's rotation of the grant key
 
 # The nineteen names events.md §1 carried before this PR, unchanged and in place.
 PRIOR_EVENTS = (
@@ -76,9 +77,9 @@ PRIOR_EVENTS = (
 def test_event_is_the_prior_nineteen_then_authz_owner_state_rest_identity_confirm_upload_deleted():
     assert t.EVENTS == (
         PRIOR_EVENTS + AUTHZ_EVENTS + OWNER_STATE_EVENTS + REST_EVENTS + IDENTITY_EVENTS
-        + CONFIRM_EVENTS + UPLOAD_EVENTS + DELETED_EVENTS + PLACE_EVENTS
+        + CONFIRM_EVENTS + UPLOAD_EVENTS + DELETED_EVENTS + PLACE_EVENTS + KEY_EVENTS
     )
-    assert len(t.EVENTS) == len(set(t.EVENTS)) == 41
+    assert len(t.EVENTS) == len(set(t.EVENTS)) == 42
 
 
 def test_authz_family_is_exactly_the_nine():
@@ -96,9 +97,10 @@ def test_grant_decision_and_register_op_are_closed():
     assert typing.get_args(t.ClientRegisterOp) == t.AS_CLIENT_REGISTER_OPS
 
 
-def test_rotation_has_no_event_of_its_own():
-    # [0.3 · 30]: rotation writes `token.mint`; events.md §4 invariant 2 names the exception.
-    assert not any("rotat" in e for e in t.EVENTS)
+def test_a_refresh_rotation_has_no_event_of_its_own():
+    # [0.3 · 30]: a refresh rotation writes `token.mint`; events.md §4 invariant 2 names the
+    # exception. The one event with the word is the grant key's (rest.md §6).
+    assert [e for e in t.EVENTS if "rotat" in e] == ["blob.rotate"]
 
 
 def test_the_three_refusal_names_are_in_the_vocabulary():

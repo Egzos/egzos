@@ -33,7 +33,7 @@ from egzos.model import Node
 from egzos.serving import without_lossy_inline
 from egzos.store.items import StoreError
 from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
-from egzos.trust import TrustError, said
+from egzos.trust import GRANT_KEY_FILE, TrustError, said
 
 #: The command this program installs. The cloud's command line is a different program, `egzos`.
 PROG = "egzoscore"
@@ -52,12 +52,14 @@ token_app = typer.Typer(help="Tokens: client principals and their capabilities."
 config_app = typer.Typer(help="Config: the container's settings (container.md §8).")
 credential_app = typer.Typer(help="Credentials: the Face ID / Touch ID keys people confirm with.")
 grant_app = typer.Typer(help="Grants: people who sign in at your provider and may use this.")
+blob_app = typer.Typer(help="Blobs: the key that signs download grants and upload addresses.")
 app.add_typer(trust_app, name="trust")
 app.add_typer(audit_app, name="audit")
 app.add_typer(token_app, name="token")
 app.add_typer(config_app, name="config")
 app.add_typer(grant_app, name="grant")
 app.add_typer(credential_app, name="credential")
+app.add_typer(blob_app, name="blob")
 
 _state: dict[str, Any] = {"json": False}
 
@@ -919,6 +921,34 @@ def credential_rm(credential_id: str = typer.Argument(..., help="An id from `cre
     if not removed:
         _fail("no credential with that id")
     _out({"id": credential_id, "removed": True}, f"removed {credential_id} ({cred['person']})")
+
+
+# -- blob -------------------------------------------------------------------------------------
+@blob_app.command("rotate")
+def blob_rotate():
+    """Replace the grant key (rest.md §6): every download grant and upload address minted before
+    now stops verifying, at a running door from its next request, and `blob.rotate` is recorded.
+    The owner's act, held by the owner token."""
+    c = _container()
+    token = _admin(c, "rotating the grant key")
+
+    def held() -> bytes | None:
+        try:
+            return (c.home / GRANT_KEY_FILE).read_bytes()
+        except OSError:
+            return None
+
+    before = held()
+    try:
+        c.trust.rotate(token=token)
+    except Exception as e:
+        if held() != before:  # said as it is, whatever failed after the key was replaced
+            _fail("the grant key was replaced, but no rotation is recorded: run it again")
+        if isinstance(e, OSError):
+            _fail("the grant key could not be replaced, and nothing is recorded")
+        raise
+    _out({"rotated": True}, "the grant key is replaced: grants and upload addresses minted "
+                            "before now no longer verify")
 
 
 # -- audit ------------------------------------------------------------------------------------

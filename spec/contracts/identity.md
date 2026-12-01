@@ -315,7 +315,8 @@ registration" is either.
   (`rest.md` §6, `storage.md` §3.1); its database and object store are named by the host's secrets,
   never by config keys (`storage.md` §3.7). Its owner has no shell on the host, so the operator
   replaces either key, from the host. After any restore of the database, the operator replaces
-  `grant.key` (until `egzos blob rotate` runs, by deleting it) before the door serves again, and
+  `grant.key` (`egzoscore blob rotate` on the host, or where the command cannot run by deleting
+  the file: `rest.md` §6) before the door serves again, and
   re-applies the revocations the restore undid. **a1p** (v0.7 §AF). `TODO(a1p)`, #283: the record
   outside the database those revocations are re-applied from, since the restore takes their own
   entries with it; it joins `storage.md` §1's outside anchor, which comes with sync (v0.7 §V).

@@ -289,6 +289,7 @@ Event = Literal[
     "blob.delete",
     "blob.purge",
     "node.remove",
+    "blob.rotate",
 ]
 #: An append whose event name is not here MUST be rejected. `approval.stale` is a TOCTOU refusal,
 #: split from a human `approval.deny` (freeze item 39); `step_up` runs (the MVP tap, ahead of 2.2);

@@ -121,6 +121,11 @@ def _after(text: str, when: float) -> bool:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() > when
 
 
+def _no_grant_key() -> None:
+    """`TrustEngine.new_grant_key` until a container wires its home's in."""
+    raise OSError("no home keeps a grant key here")
+
+
 class TrustEngine:
     def __init__(self, backend: Backend, ledger: Ledger, nodes: NodeService):
         self.backend = backend
@@ -140,6 +145,9 @@ class TrustEngine:
         # reaches every process; the principal a grant names, as it stands now; and the serving
         # predicate a fetch applies (`find.shown`). Unwired, nothing is signed and nothing served.
         self.grant_key: Callable[[], bytes] = bytes
+        # rest.md §6's rotation, wired by the container: a new key in the old one's place.
+        # Unwired there is no key to replace, and nothing is recorded as a rotation.
+        self.new_grant_key: Callable[[], None] = _no_grant_key
         self.named: Callable[[str], Token | None] = lambda token_id: None
         self.shown: Callable[[Token, ContextItem, Node], bool] = lambda token, item, node: False
         self.clock: Callable[[], float] = time.time
@@ -221,6 +229,22 @@ class TrustEngine:
                            subject=item.id, scope=item.scope, token=token.id, sha256=sha,
                            expires_at=expires_at)
         return grant
+
+    def rotate(self, *, token: Token) -> None:
+        """rest.md §6: the owner's rotation of the grant key, an interactive principal's act with
+        `admin` over the whole container; anyone else is refused before anything changes. In one
+        block under the write lock `blob.rotate` is appended, with no key material, and a new key
+        then takes the old one's place, the last step before the block commits: every grant and
+        upload address minted under the old key fails its check from then on, at the next use in
+        any process, which reads the key afresh. A key that cannot be replaced raises `OSError`
+        and the entry rolls back with the block, so the chain never names a rotation that did not
+        happen. A block that fails once the key is replaced leaves the new key with no entry, as
+        deleting the file does."""
+        if token.principal != "interactive" or not token.has("admin") or "*" not in token.scopes:
+            raise TrustError("rotating the grant key is the owner's act")
+        with self.backend.atomic():
+            self.ledger.append("blob.rotate", actor=token.owner, principal=token.principal)
+            self.new_grant_key()  # last: nothing after it but the commit
 
     def _key(self) -> bytes | None:
         """The container's grant key, read afresh at every use; None when it cannot be read or is
