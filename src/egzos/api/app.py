@@ -384,12 +384,16 @@ class Door:
         if more is not None:
             log.warning("no usable connection to the database: busy answered%s", more)
 
-    def origins(self) -> set[str]:
-        return set((self.c.config_value("identity.browser_origins") or "").split())
+    def origins(self, config: Callable[[str], Any] | None = None) -> set[str]:
+        """The browser origins allowed, from `config` (the request's one read) when given."""
+        config = self.c.config_value if config is None else config
+        return set((config("identity.browser_origins") or "").split())
 
-    def caller(self, header: str | None) -> Token | None:
+    def caller(self, header: str | None,
+               config: Callable[[str], Any] | None = None) -> Token | None:
         """The live caller a bearer value proves, or None (`rest.md` §2): a container `Token`,
-        else a provider token through all seven checks. Only the `Authorization` header is read."""
+        else a provider token through all seven checks, its provider from `config` when given.
+        Only the `Authorization` header is read."""
         if not header or not header.startswith("Bearer "):
             return None
         value = header[len("Bearer "):]
@@ -398,7 +402,8 @@ class Door:
         token = self.c.auth.use(value)
         if token is not None:
             return token
-        return self.c.identity.verify(value)
+        identity = self.c.identity if config is None else self.c.identity.reading(config)
+        return identity.verify(value)
 
     # -- shared reads ---------------------------------------------------------------------------
     def probe(self, token: Token, ref: str | None) -> None:
@@ -486,10 +491,11 @@ def create_app(
             await asyncio.to_thread(ended.shutdown)
             await asyncio.gather(*endings)  # and a copy cut short there is deleted, its read freed
 
-    def public() -> str:
+    def public(config: Callable[[str], Any] | None = None) -> str:
         """The container's public origin (identity.md §2), read on every request so that a
-        `config set` reaches a running door; absent, the origin `serve` binds."""
-        named = c.config_value("identity.origin")
+        `config set` reaches a running door; absent, the origin `serve` binds. From `config`, the
+        request's one read, when given."""
+        named = (c.config_value if config is None else config)("identity.origin")
         return own if named is None else named
 
     # `egzos_get` writes a download address on the public origin (rest.md §4.7).
@@ -512,6 +518,7 @@ def create_app(
         origin = request.headers.get("origin")
         cors: dict[str, str] = {}
         in_route = False
+        settings = c.settings()  # the request's one read of the config, made at first need
 
         def out(response: Response) -> Response:
             for key, value in HEADERS.items():  # §4.1's headers on MCP's answers too
@@ -525,14 +532,14 @@ def create_app(
             return await call_next(admitted)
 
         try:
-            if origin is not None and origin in d.origins():
+            if origin is not None and origin in d.origins(settings):
                 cors = {
                     "Access-Control-Allow-Origin": origin,
                     "Access-Control-Allow-Headers": CORS_ALLOW_HEADERS,
                     "Access-Control-Allow-Methods": METHODS,
                     "Vary": "Origin",
                 }
-            return await admit(request, route, out, cors)
+            return await admit(request, route, out, cors, settings)
         except StorageBusy:  # §3: the write lock was not taken in time, the token check's included
             return out(busy())
         except Exception as e:  # noqa: BLE001 — never a stack, a path or an exception's text
@@ -545,7 +552,8 @@ def create_app(
             d.failed(e)
             return out(_json(500, {"error": "internal"}))
 
-    async def admit(request: Request, call_next, out, cors: dict[str, str]) -> Response:
+    async def admit(request: Request, call_next, out, cors: dict[str, str],
+                    settings: Callable[[str], Any]) -> Response:
         """Past CORS: the preflight, the metadata, the throttle, the credential, then the route."""
         path = request.url.path
         if request.method == "OPTIONS":
@@ -558,7 +566,7 @@ def create_app(
             # Public and the same for every caller, so it needs no credential and is never held:
             # a client reads it to learn where to get one (identity.md §7).
             return out(resource_metadata() if request.method == "GET" else refusal())
-        metadata = public() + METADATA_PATH if path == MCP_PATH else None
+        metadata = public(settings) + METADATA_PATH if path == MCP_PATH else None
         address = request.client.host if request.client else None
         # §6 and §4.4 item 2a: a redemption and an upload's address are the descriptor's alone, so
         # no Authorization header is read on them. Decided on the path the router matches, so no
@@ -572,7 +580,7 @@ def create_app(
         if d.throttle.holds(address):
             d.throttle.count(address, refused=True)
             return out(refusal() if bare else unauthorized(metadata))
-        token = None if bare else d.caller(request.headers.get("authorization"))
+        token = None if bare else d.caller(request.headers.get("authorization"), settings)
         if token is None and not bare:
             d.throttle.count(address, refused=False)
             return out(unauthorized(metadata))
