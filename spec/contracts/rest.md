@@ -2336,13 +2336,18 @@ one). The MAC is HMAC-SHA256 over every descriptor field but `sig`, written as `
   reads unspent for what is left of its 300 seconds: after such a restore the owner replaces the
   key (below). Restored without the key, the container makes a new one at first need, which voids
   every grant minted under the old one.
-- **Rotated by the owner, from the CLI with the owner `Token`** (`egzos blob rotate`): a new key
-  replaces the old one in place, every outstanding grant and upload address fails check 2 from then
-  on, and `blob.rotate` is appended, `actor` the owner and no key material. Every mint, address and
-  redemption reads the key afresh, so a rotation reaches a running door at its next request.
-  `blob.rotate` enters `events.md` §1 and `_types.py` with the code that appends it. **Not
-  running**: until it does, the owner deletes `grant.key`, and the next mint, address or redemption
-  makes a new one, to the same effect but with no entry.
+- **Rotated by the owner, from the CLI with the owner `Token`** (`egzoscore blob rotate`): a new
+  key replaces the old one in place, every outstanding grant and upload address fails check 2 from
+  then on, and `blob.rotate` is appended, `actor` the owner and no key material. Every mint,
+  address and redemption reads the key afresh, so a rotation reaches a running door at its next
+  request. The act is an interactive principal's with `admin` over the whole container; anyone
+  else is refused before anything changes. In one block under the write lock the entry is
+  appended and the key then replaced, whole and by a rename, so a reader holds the old key or the
+  new one; the replacement is the block's last step before its commit. A key that cannot be
+  replaced leaves no entry, so the chain never names a rotation that did not happen. A block that
+  fails once the key is replaced leaves the new key with no entry, as deleting `grant.key` does:
+  the command says so, and run again it records itself. Deleting the file stays the remedy where
+  the command cannot run. **running** (**a1p**, #487).
 - **The spent records persist in the container's state**, as `storage.md` §3.5's `GrantState`, on
   the `ContainerState` substrate as the confirm's challenges are: a spend is one atomic write every
   process serving the container sees. A record is a `sig`'s sha256 and its grant's `expires_at`, no

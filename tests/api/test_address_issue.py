@@ -218,6 +218,19 @@ def test_an_earlier_address_stays_good_beside_a_fresh_one(c):
     assert (r.status_code, r.json()) == (200, {"upload": opened["upload"], "sha256": SHA})
 
 
+def test_an_address_minted_before_a_rotation_takes_no_bytes_and_a_fresh_one_does(c):
+    """rest.md §6: the owner's rotation voids every outstanding address with every grant. The
+    upload stands, and its opener is handed a fresh address under the new key."""
+    opened = _opened(c, c.bot)
+    c.trust.rotate(token=c.owner)
+    assert _refused(c.door.put(opened["put_url"], content=DATA))
+    fresh = _fresh(c, c.bot, opened["upload"])
+    assert fresh.status_code == 200
+    r = c.door.put(fresh.json()["put_url"], content=DATA)
+    assert (r.status_code, r.json()) == (200, {"upload": opened["upload"], "sha256": SHA})
+    assert [e["event"] for e in _log(c) if e["event"].startswith("blob.")] == ["blob.rotate"]
+
+
 # -- end to end -----------------------------------------------------------------------------------
 def _item(c, token, upload):
     return c.door.post("/v1/items", headers=_bearer(token),

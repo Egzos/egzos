@@ -71,6 +71,30 @@ def home_secret(path: Path, size: int = 32) -> bytes:
     return path.read_bytes()
 
 
+def replace_home_secret(path: Path, size: int = 32) -> None:
+    """A new per-container secret in the place of the home's one (rest.md §6, the grant key's
+    rotation): `size` bytes from `secrets`, 0600, written whole to a private file and renamed over
+    the old one, so a reader holds the old key or the new one and never half of either. The
+    home's own record of the name is flushed before this returns, so what the caller writes next
+    is never ahead of the key on the disk."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(secrets.token_bytes(size))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+    home = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(home)
+    finally:
+        os.close(home)
+
+
 class Auth:
     def __init__(self, home: Path, backend: Backend, ledger: Ledger):
         self.home = Path(home)

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`egzoscore blob rotate`: the owner replaces the grant key** (`rest.md` §6, #487): a new key
+  takes the old one's place in the container's home, every download grant and upload address
+  minted before it stops verifying, at a running door from its next request, and `blob.rotate`,
+  a new event, is appended with the owner as `actor` and no key material. The act is the owner
+  token's, with `admin` over the whole container; anyone else is refused before anything
+  changes. The entry is appended and the key replaced in one block, the key last, so the chain
+  never names a rotation that did not happen. Deleting `grant.key`, the only way until now,
+  records nothing; it stays the remedy where the command cannot run. `events.md` §1 lists forty-two events, thirty-three
+  running.
 - **Every place a caller covers, in one read** (`rest.md` §4.1 item 5, §4.6,
   `GET /v1/scopes?tree=1`; #518): with `tree=1` the listing answers every place under its start
   that the token covers, each as the `<node>` the listing serves, sorted by path and then by id,

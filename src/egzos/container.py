@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from egzos._types import CONTAINER_CONFIG_DEFAULTS, CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY
-from egzos.auth import Auth, home_secret
+from egzos.auth import Auth, home_secret, replace_home_secret
 from egzos.binding import HomeBinding, HomeBindingError
 from egzos.confirm import Confirm
 from egzos.identity import (
@@ -101,6 +101,8 @@ class Container:
         # whom a grant names, as they stand now, an id no record holds any more as a revoked
         # stand-in, so a refusal is still attributed to it; and what is shown.
         self.trust.grant_key = lambda: home_secret(self.home / GRANT_KEY_FILE, GRANT_KEY_BYTES)
+        self.trust.new_grant_key = lambda: replace_home_secret(
+            self.home / GRANT_KEY_FILE, GRANT_KEY_BYTES)
         self.trust.named = lambda tid: (
             self.identity.named(tid) or self.backend.get_token(tid)
             or Token(id=tid, principal="client", owner=tid, client="", capabilities=[],
