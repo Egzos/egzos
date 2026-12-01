@@ -152,24 +152,26 @@ class TrustEngine:
         """Grants bind to container ids; coverage is computed at check time down the path."""
         return node.id in self.covered(token, [node])
 
-    def covered(self, token: Token, nodes: Iterable[Node]) -> set[str]:
+    def covered(self, token: Token, nodes: Iterable[Node],
+                known: dict[str, Node] | None = None) -> set[str]:
         """The ids of `nodes` that `token` covers, `covers`' rule for each: none where the token is
         not live, all of them where it names everything, else those that are a place it names or
         have one on their path up (`NodeService.within`: a parent among `nodes` is not read again,
-        and every other parent is read once for all of them)."""
+        and every other parent is read once for all of them; `known` as for `within`)."""
         given = list(nodes)
         if not token.live:
             return set()
         if "*" in token.scopes:
             return {n.id for n in given}
-        return self.nodes.within(token.scopes, given)
+        return self.nodes.within(token.scopes, given, known)
 
     def audience(self, node: Node) -> list[dict[str, Any]]:
         """Who can see `node`: every live token whose coverage reaches it — people AND agents —
         and every live user grant and agent registration (identity.md §4), counted the same way."""
         out = []
+        known = {node.id: node}  # the place's path up, read once for every token
         for t in [*self.backend.list_tokens(), *self.principals()]:
-            if self.covers(t, node):
+            if node.id in self.covered(t, [node], known):
                 out.append(
                     {
                         "token": t.id,
