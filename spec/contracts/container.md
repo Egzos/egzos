@@ -218,15 +218,17 @@ otherwise — `approve.pending` sits outside the capability vocabulary, so a max
 **quarantined item is not promoted** — lifting a quarantine is a separate deliberate act. **running.**
 
 **Quarantine requires `curate`** and **propagates via `derived_from`**: quarantining an item also
-quarantines every item whose `provenance.derived_from` names it, with reason `derived from <id>`.
-Every affected id is recorded on the single `trust.quarantine` event (`events.md` §1). **running.**
-
-TODO(a1p): propagation walks **one generation** — an item derived from a *derived* item is not
-reached, because the sweep matches `derived_from == item.id` and does not re-run over what it just
-marked. v0.3 §5 says quarantine "propagates immediately to descendants", which reads transitive. The
-freeze should say whether this is transitive closure (and whether a `derived_from` cycle must then be
-tolerated) or one generation by design. The skeleton's single pass is the thing in doubt, not the
-answer.
+quarantines every item derived from it, through every generation: each item whose
+`provenance.derived_from` names it, each item derived from one of those, and so on, with reason
+`derived from <id>`, the id of the item the quarantine was made on. An item already quarantined
+keeps its own reason and a deleted item is not written again; the items derived from either are
+reached through it. A chain of sources that comes back on itself is walked once. Every affected id
+is recorded on the single `trust.quarantine` event (`events.md` §1), and the caller is told each
+affected item it covers, one reached through an item it does not cover included. **running**;
+every generation is **a1p**'s reading of v0.3 §5, which says a quarantine "propagates immediately
+to descendants" (#486). `TODO(a1p)`: a chain that passes through an item removed with its place
+(`rest.md` §4.8) ends at that item, because no read of the store lists the items of a removed
+place (`storage.md` §3); going on past it needs one.
 
 ## 6 · The gate
 

@@ -197,6 +197,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A quarantine reaches every generation derived from the item** (`container.md` §5, #486):
+  quarantining an item quarantines each item derived from it, each item derived from one of those,
+  and so on, with reason `derived from <id>`, the id of the item the quarantine was made on. An
+  item already quarantined keeps its own reason and a deleted item is not written again, and what
+  was derived from either is reached through it; a chain of sources that comes back on itself is
+  walked once. The one `trust.quarantine` entry carries every affected id. Before, the sweep
+  stopped at the items derived directly from the quarantined one, so an item derived from one of
+  those kept its status.
 - **One record that cannot be read no longer stops the pass for deleted bytes** (`storage.md`
   §3.8, §4): `deleted_due` and `deleted_unsettled` hand each record's document as it is stored,
   and the pass parses each in the block that takes it. A record whose document cannot be read is
