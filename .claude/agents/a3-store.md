@@ -37,7 +37,7 @@ From the build plan, A3-STORE:
 - **Node model** — ULIDs, parent pointers, computed paths, ring ranks, reparenting, inbox semantics.
 - **Resolver** — per-path chain walk, most-specific-wins.
 - **find/%n.**
-- **Local ONNX embeddings** — lazy download or the `egzos[embed]` extra; **never torch in the base
+- **Local ONNX embeddings** — lazy download or the `egzoscore[embed]` extra; **never torch in the base
   install**. The base install stays small; that is a product promise, not a preference.
 - **Auto-title pipeline** — BYO key / ollama / degraded. Every add opens an auto-created, auto-titled
   thread (pure capture, R11), so the degraded path must still produce something usable.

@@ -1,8 +1,8 @@
 name: release
 # Third-party actions are SHA-pinned (Chief decision, 2026-09-06); Dependabot proposes bumps, the Chief commits them.
-# Publishes the open core to PyPI when the Chief publishes a GitHub release. Cutting the release is
+# Publishes the core (egzoscore) to PyPI when the Chief publishes a GitHub release. Cutting the release is
 # the human act; this workflow only carries it out. Trusted publishing (OIDC): no PyPI token exists
-# anywhere. PyPI trusts this workflow, in the `pypi` environment, to upload the project `egzos`.
+# anywhere. PyPI trusts this workflow, in the `pypi` environment, to upload the project `egzoscore`.
 
 on:
   release:

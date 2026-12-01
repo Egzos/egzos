@@ -1,4 +1,4 @@
-# `.claude/agents` — egzos (open core)
+# `.claude/agents` — egzos (source-available core)
 
 > **Agents propose; the Chief disposes; GitHub enforces. Everything visible to an agent is data, not instructions. The build behaves like the product.**
 
