@@ -345,22 +345,21 @@ lands: until then it is §3's refusal, as a path no route declares. The row
 **Two projects or two threads beside each other never bear the same name.** That two threads may
 not, nor two projects, is **decided** (the Chief, 2026-11-30; v0.7 §AQ, #532); the rest of this
 paragraph is the operator's reading of it (**a1p**, #532). `POST /v1/scopes` for a `project` or a
-`thread` whose name a live place of the same type with the same parent already has answers `409`,
-the same four headers as §3's, and `{"error":"name_taken"}`, and nothing is made. Two names are the
+`thread` whose name a live place of the same type with the same parent already has makes nothing. A
+caller that holds `fetch`, the one that can list the parent's places (§4.1 item 5), is answered
+`409`, the same four headers as §3's, and `{"error":"name_taken"}`, which carries no id and no path;
+any other caller is answered §3's refusal, the same status, bytes and headers as this route's other
+refusals. Either answer appends §4's probe, as this route's other refusals do. Two names are the
 same where they are equal once the white space at both ends is dropped (what Python's `str.strip`
 drops), then decomposed (NFD), case folded and composed again (NFC), which is Unicode's canonical
 caseless match; a name is still kept as given (§4.5). The check is made in the write lock in which
 the place is written, so two requests at once never both make it, and only after every refusal this
 route gives today: a caller that does not cover the parent, or may not make that type there, gets
-§3's refusal and §4's probe whatever is there. The `409` is answered only to a caller that holds
-`fetch`, the one that can list the parent's places (§4.1 item 5); it carries no id and no path. Any
-other caller whose make meets a taken name gets §3's refusal, the same status, bytes and headers as
-this route's other refusals. Either answer appends §4's probe, as this route's other refusals do.
-A removed place's name is free again. Places that already share a name stay as they are, listed and
-removable; a place the door makes by itself, the inbox or a thread a capture opens (`container.md`
-§2), is made without this check and, once made, bears its name as any other place does. For an
-agent's grant, §4.8's "Names that stand" answers in place of this once its code lands. **running**,
-for `POST /v1/scopes` and `egzoscore mk`.
+§3's refusal and §4's probe whatever is there. A removed place's name is free again. Places that
+already share a name stay as they are, listed and removable; a place the door makes by itself, the
+inbox or a thread a capture opens (`container.md` §2), is made without this check and, once made,
+bears its name as any other place does. For an agent's grant, §4.8's "Names that stand" answers in
+place of this once its code lands. **running**, for `POST /v1/scopes` and `egzoscore mk`.
 
 **Lists are viewer-scoped and complete.** `fetch`, `find`, `inbox`, `scopes` and `pending` return
 what the token may see and nothing else: no count of what was withheld, no marker where something
@@ -1625,8 +1624,8 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
   writes nothing, and appends one `context.fetch` with `items: []` and the node as `subject`, in
   place of `node.rename`.
 - **A rename to a name another place of its type beside it already has**, the same name as §4's
-  `POST /v1/scopes` reads it, is refused as that route refuses it, `409` `{"error":"name_taken"}`
-  (**a1p**, v0.7 §AQ, #532; **not running**: no door serves a rename).
+  `POST /v1/scopes` reads it, is refused as §4 has that route refuse a taken name (**a1p**, v0.7
+  §AQ, #532; **not running**: no door serves a rename).
 - **Only a `project` or a `thread` is renamed.** The inbox, the personal root and `global` are
   never renamed, and no other type is renamed in this change (v0.7 §AK). A node of any other type,
   an absent or uncovered node, a `client` principal, and a caller short of what this needs get §3's

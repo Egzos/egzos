@@ -1642,7 +1642,7 @@ AQ. AMENDMENT — TWO THREADS, OR TWO PROJECTS, MAY NOT HAVE THE SAME NAME
               a project.
           (c) Places that already share a name stay as they are: both
               are listed, and either can be removed.
-          (d) Places the cloud makes by itself (the inbox, the threads a
+          (d) Places the door makes by itself (the inbox, the threads a
               capture opens) are made without the check; once made, a
               place bears its name as any other does.
           (e) The answer is 409 with {"error": "name_taken"} at the place
