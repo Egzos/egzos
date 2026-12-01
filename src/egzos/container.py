@@ -82,6 +82,7 @@ class Container:
         self.trust = TrustEngine(self.backend, self.ledger, self.nodes)
         self.resolver = Resolver(self.backend, self.ledger, self.nodes, self.trust)
         self.store.covers = self.trust.covers
+        self.store.covered = self.trust.covered
         self.store.shown = lambda token, item, node: shown(self, token, item, node)
         self.nodes.covers = self.trust.covers
         self.identity = Identity(

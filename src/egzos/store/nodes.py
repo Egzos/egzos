@@ -12,7 +12,7 @@ global (v0.4 §2) — with the personal root slotted between org and global by d
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from egzos._ids import ulid
 from egzos.backends.base import Backend
@@ -182,13 +182,19 @@ class NodeService:
         self.backend.put_node(node)
 
     # -- addressing ----------------------------------------------------------------------
-    def ancestors(self, node: Node) -> list[Node]:
-        """node itself first, then each parent up to a root."""
+    def ancestors(self, node: Node, known: dict[str, Node] | None = None) -> list[Node]:
+        """node itself first, then each parent up to a root. Where `known` is given, a parent is
+        taken from it before the store is read and a parent read is kept in it, so the paths of
+        several places read a shared parent once."""
         out = [node]
         seen = {node.id}
         cur = node
         while cur.parent and cur.parent not in seen:
-            parent = self.backend.get_node(cur.parent)
+            parent = known.get(cur.parent) if known is not None else None
+            if parent is None:
+                parent = self.backend.get_node(cur.parent)
+                if parent is not None and known is not None:
+                    known[parent.id] = parent
             if not parent:
                 break
             out.append(parent)
@@ -196,9 +202,17 @@ class NodeService:
             cur = parent
         return out
 
-    def path(self, node: Node) -> str:
+    def within(self, ids: Iterable[str], nodes: Iterable[Node]) -> set[str]:
+        """The ids of `nodes`, places as read in one block, that are one of `ids` or have one of
+        them on their path up (`ancestors`). A parent among `nodes` is not read again, and every
+        other parent is read once for all of them."""
+        wanted, given = set(ids), list(nodes)
+        known = {n.id: n for n in given}
+        return {n.id for n in given if any(a.id in wanted for a in self.ancestors(n, known))}
+
+    def path(self, node: Node, known: dict[str, Node] | None = None) -> str:
         parts = []
-        for n in reversed(self.ancestors(node)):
+        for n in reversed(self.ancestors(node, known)):
             parts.append(
                 n.type if n.type in ROOT_TYPES and n.type == "global" else f"{n.type}:{n.name}"
             )

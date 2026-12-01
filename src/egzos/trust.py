@@ -150,12 +150,19 @@ class TrustEngine:
     # -- coverage & audience -----------------------------------------------------------------
     def covers(self, token: Token, node: Node) -> bool:
         """Grants bind to container ids; coverage is computed at check time down the path."""
+        return node.id in self.covered(token, [node])
+
+    def covered(self, token: Token, nodes: Iterable[Node]) -> set[str]:
+        """The ids of `nodes` that `token` covers, `covers`' rule for each: none where the token is
+        not live, all of them where it names everything, else those that are a place it names or
+        have one on their path up (`NodeService.within`: a parent among `nodes` is not read again,
+        and every other parent is read once for all of them)."""
+        given = list(nodes)
         if not token.live:
-            return False
+            return set()
         if "*" in token.scopes:
-            return True
-        ancestor_ids = {n.id for n in self.nodes.ancestors(node)}
-        return any(s in ancestor_ids for s in token.scopes)
+            return {n.id for n in given}
+        return self.nodes.within(token.scopes, given)
 
     def audience(self, node: Node) -> list[dict[str, Any]]:
         """Who can see `node`: every live token whose coverage reaches it — people AND agents —
