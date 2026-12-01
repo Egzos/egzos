@@ -469,10 +469,17 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         handoff = request.query_params.get("h")
         if boat.launch_host is not None and request.method == "GET" and handoff is not None:
             if boat.take_handoff(handoff):
-                resp = RedirectResponse("/", status_code=303)
+                # A page, never a redirect: the browser came here by a redirect from the launch
+                # host, another site, and one that counts that against the request a redirect
+                # would make next (WebKit) leaves a `SameSite=Strict` cookie out of it. The
+                # page is this host's own, so the visit it makes to `/` carries the cookie.
+                resp = HTMLResponse(_ARRIVED)
                 # Host-only (no Domain): sent to this label host alone, never to 127.0.0.1.
                 resp.set_cookie(COOKIE, boat.session, httponly=True, samesite="strict", path="/")
                 return _harden(resp, path)
+            if _same(request.cookies.get(COOKIE, ""), boat.session):
+                # The session's own browser, back on the address the hand-off used: on to `/`.
+                return _harden(RedirectResponse("/", status_code=303), path)
             return _harden(HTMLResponse(_LOCKED, status_code=403), path)
         if boat.launch_host is None and request.method == "GET" and key is not None:
             # The launch key works once: whoever redeems it first holds the session, and a copy
@@ -1033,3 +1040,10 @@ _LOCKED = (
     "<main><h1>Nothing here.</h1></main></body></html>"
 )
 _REFUSED = _LOCKED
+#: The hand-off's answer on the session host: it holds nothing, and moves on to `/` at once. Its
+#: one link, for a browser that makes no such move, carries the nav's own name for that page.
+_ARRIVED = (
+    "<!doctype html><html lang=en><head><meta charset=utf-8>"
+    '<meta http-equiv=refresh content="0;url=/"><title>egzos</title></head><body>'
+    f'<main><p><a href=/>{S["nav.search"]}</a></p></main></body></html>'
+)

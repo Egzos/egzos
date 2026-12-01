@@ -89,10 +89,23 @@ def test_the_session_lives_on_a_per_launch_label_host(tmp_path, monkeypatch):
     assert launch.get(url, follow_redirects=False).status_code == 403  # the key works once
     home = TestClient(app, base_url=f"http://{boat.host}")
     r = home.get(to, follow_redirects=False)
-    assert r.status_code == 303 and "domain=" not in r.headers["set-cookie"].lower()  # host-only
+    # A page that moves on by itself, never a redirect: a `SameSite=Strict` cookie set on a
+    # redirect that follows one from another site is left out of the next request by WebKit.
+    assert r.status_code == 200 and "location" not in r.headers
+    assert '<meta http-equiv=refresh content="0;url=/">' in r.text and boat.session not in r.text
+    assert "<a href=/>search</a>" in r.text  # lifeboat.md §13's own name for the page at `/`
+    cookie = r.headers["set-cookie"].lower()
+    assert "domain=" not in cookie and "samesite=strict" in cookie and "httponly" in cookie
     home.cookies.set(COOKIE, boat.session)
     assert home.get("/").status_code == 200
     assert TestClient(app, base_url=f"http://{boat.host}").get(to).status_code == 403  # once
+    back = home.get(to, follow_redirects=False)  # the session's own browser, back on that address
+    assert (back.status_code, back.headers["location"]) == (303, "/")
+    assert "set-cookie" not in back.headers
+    wrong = TestClient(app, base_url=f"http://{boat.host}")
+    wrong.cookies.set(COOKIE, "x" * len(boat.session))  # a cookie of that name is not the session
+    r = wrong.get(to, follow_redirects=False)
+    assert r.status_code == 403 and "location" not in r.headers
     launch.cookies.set(COOKIE, boat.session)
     assert launch.get("/").status_code == 403  # the session opens nothing on 127.0.0.1
     other = TestClient(app, base_url="http://other.localhost:7425")
