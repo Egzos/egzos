@@ -48,7 +48,7 @@ requires.
 | `identity.client_id` | absent | this container's own OAuth client at the provider (§3a), registered at the provider first and recorded here when the container is provisioned or linked (§4) |
 | `identity.audience` | `authenticated` | the `aud` value an access token must carry |
 | `identity.algorithms` | `ES256 RS256` | the signing algorithms accepted. Never `none`, never a symmetric `HS*` |
-| `identity.browser_origins` | `https://egzos.io` | origins the REST door answers CORS for (§6). While §3a's stand-in holds (v0.7 §AE), it is set to the stand-in origin, never left at the default |
+| `identity.browser_origins` | `https://egzos.io` | origins the REST door answers CORS for (§6) |
 | `identity.origin` | absent | the origin clients reach the container at, e.g. `https://ali.egzos.cloud`: `https`, or `http` on a loopback host only, written exactly as a browser sends an `Origin` and checked as an `identity.browser_origins` entry is. It names §7's `resource` and the metadata URL in its `401`, and §3a's container callback. Absent: the origin `serve` binds, read from the socket, never from `Host` or a forwarded header (#294) |
 | `confirm.allow_button` | `true` | whether the confirm accepts the button proof (§5); `false` requires `biometric` |
 
@@ -101,10 +101,10 @@ session. Each token is bound to one container through the provider's own OAuth 2
   `identity.origin` (#294)
   — never an origin, a prefix or a pattern, so an open redirect elsewhere on either origin cannot receive
   a code. PKCE with `code_challenge_method=S256` is required; `plain` is refused. **a1p** (a6 on #282).
-  Until egzos.io is bought, `https://egzos-site.vercel.app` stands in for it here and in
-  `identity.browser_origins`. No confirm credential (§5) is ever enrolled on the stand-in origin, and
-  on the switch to egzos.io the stand-in leaves every client's redirect URIs and every container's
-  `identity.browser_origins`. **decided** (v0.7 §AE).
+  The stand-in v0.7 §AE set until egzos.io was bought, `https://egzos-site.vercel.app`, has ended:
+  egzos.io was bought on 2026-11-12 (the registry's record reads 2026-11-13T04:38Z), and as §AE
+  decided for the switch, no client's redirect URIs and no container's `identity.browser_origins`
+  may name the stand-in. **decided** (v0.7 §AE); the date is **a1p**'s record (#382).
 - **A person reaches a container with a token issued to that container's client.** egzos.io runs the
   authorization-code flow with PKCE for the container's `client_id`; the consent page egzos.io hosts
   approves a person's own containers without asking again. One sign-in still covers every container:

@@ -172,6 +172,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `details.reset` (#121), the grant routes' act names, `revokes` keys and `sub` rule (#299),
   staged deletes after the COMMIT (#351), and `egzoscore` where a verb is this program's alone
   (#395).
+- **The identity contract no longer speaks of the stand-in origin as current** (`identity.md` §2,
+  §3a; #382, no behaviour changes): egzos.io was bought on 2026-11-12, which ended the stand-in
+  v0.7 §AE set until then. §3a says so with the date, and the `identity.browser_origins` row
+  loses its "while the stand-in holds" sentence.
 
 ### Fixed
 
