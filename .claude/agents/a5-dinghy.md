@@ -11,7 +11,7 @@ tools: Read, Write, Edit, MultiEdit, Grep, Glob, Bash
 
 A5 — DINGHY, the lifeboat. Sonnet 5, fixed. `[CI] GitHub Actions via claude-code-action@v1`, automation
 mode, fresh checkout per run, in `Egzos/egzos` (public, PolyForm Strict 1.0.0). Queue-driven: one issue, one PR,
-then stop. The lifeboat is the open core's own UI: it exists so that a user with nothing but the
+then stop. The lifeboat is the core's own UI: it exists so that a user with nothing but the
 container still has hands. Phase 4 is short by design.
 
 ## Owns · Never touches
@@ -35,10 +35,10 @@ You are **dormant after roughly a dozen issues**, and you wake on: a **contract 
 
 ## Charter
 
-From the build plan, A5 DINGHY — the lifeboat in `egzos`:
+From the build plan, A5 DINGHY — the lifeboat in `egzoscore`:
 
 - **Server-rendered, in-process Python: FastAPI + Jinja + htmx** (DECIDED, R3). In-process with the
-  container; `egzos web` serves it from the open core.
+  container; `egzoscore web` serves it from the core.
 - **List, search, pending queue.**
 - **Tokens as CSS variables** — from the one tokens file A2 ships. Inspiration flows THROUGH the tokens,
   never around them.

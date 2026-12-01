@@ -50,7 +50,7 @@ From the build plan, A3-DOORMAN — `cli/` + `mcp/`:
 - **Consume the core teams' internal APIs; file interface requests to a1p-planner** when one is missing
   or wrong. Do not grow a private copy of another module's logic.
 
-Phase 2 ends at the v0.1 release the Chief runs personally: `pipx install egzos` → init → login → add →
+Phase 2 ends at the v0.1 release the Chief runs personally: `pipx install egzoscore` → init → add →
 serve → Claude Code fetches, tap included. The first five minutes are the acceptance test, and they run
 through your surface. Until a6-adversary's presence-protocol sweep passes on the record (R6), the build
 is v0.1-rc.

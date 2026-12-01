@@ -42,8 +42,8 @@ From the build plan, A3-LEDGER:
 - **The event taxonomy** — reads, blob pulls, `step_ups`, **silent gate passes**, approvals. The silent
   gate pass is the one an ordinary audit log would miss and the one the product's honesty rests on: a
   request that passed without the user noticing still leaves a record.
-- **Anomaly primitives**, and **the free `audit anomalies` query path** — free means available in the
-  open core, not paywalled. Capabilities are never paywalled in this repository.
+- **Anomaly primitives**, and **the free `audit anomalies` query path** — free means it is part of
+  the core, whose use its licence governs (PolyForm Strict 1.0.0).
 
 The primitives you ship are consumed later by the platform's anomaly dashboard (Phase 7.1) over the
 container contract, so keep them expressible as data rather than as a UI-shaped answer.

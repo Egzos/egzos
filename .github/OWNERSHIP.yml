@@ -102,6 +102,7 @@ agents:
       - "src/egzos/authz/**"
       - "src/egzos/trust.py"
       - "src/egzos/auth.py"
+      - "src/egzos/confirm.py"
       - "src/egzos/identity.py"
       - "tests/trust/**"
       - "tests/authz/**"
