@@ -14,9 +14,11 @@ import test_remove_place_size as size
 from fastapi.testclient import TestClient
 from mcp import Client
 
+from egzos._ids import ulid
 from egzos.api.app import create_app
 from egzos.container import OWNER, Container
 from egzos.mcp.server import build
+from egzos.model import Node
 
 KW = {"actor": OWNER, "principal": "interactive"}
 
@@ -178,7 +180,8 @@ def test_listings_and_paths_answer_as_before_for_hidden_twin_removed_and_deep_pl
     deep = made[0][1][0]
     for i in range(2, 6):
         deep = c.nodes.create("thread", f"d{i}", deep, token=c.owner, **KW)
-    c.nodes.create("thread", "t0", made[4][0], token=c.owner, **KW)  # p4 has t0 twice
+    # p4 has t0 twice, stored as a container written before names were held apart (v0.7 §AQ)
+    c.backend.put_node(Node(id=ulid(), type="thread", name="t0", parent=made[4][0].id))
     gone = made[2][1][1]
     c.backend.put_node(type(gone).from_dict({**gone.to_dict(), "removed_at": now_iso()}))
     # Stored by hand: a thread whose parent is not there (its path is its own name alone).
@@ -240,7 +243,8 @@ def test_one_read_answers_what_the_walk_of_listings_assembles(tmp_path):
     deep = made[0][1][0]
     for i in range(2, 6):  # a thread five levels under the project
         deep = c.nodes.create("thread", f"d{i}", deep, token=c.owner, **KW)
-    c.nodes.create("thread", "t0", made[3][0], token=c.owner, **KW)  # p3 has t0 twice
+    # p3 has t0 twice, stored as a container written before names were held apart (v0.7 §AQ)
+    c.backend.put_node(Node(id=ulid(), type="thread", name="t0", parent=made[3][0].id))
     gone = made[2][1][1]
     c.backend.put_node(type(gone).from_dict({**gone.to_dict(), "removed_at": now_iso()}))
     c.identity.grant_user("bob", name="bob", role="operator",

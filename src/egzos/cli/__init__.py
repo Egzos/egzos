@@ -32,7 +32,7 @@ from egzos.identity import ConfigError, LastAdmin
 from egzos.model import Node
 from egzos.serving import without_lossy_inline
 from egzos.store.items import StoreError
-from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
+from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
 from egzos.trust import TrustError, said
 
 #: The command this program installs. The cloud's command line is a different program, `egzos`.
@@ -443,6 +443,9 @@ def mk(
     p = _scope_or(c, parent, c.nodes.user_root())
     try:
         node = c.nodes.create(type, name, p, token=token, actor=OWNER, principal=token.principal)
+    except NameTaken:
+        _out({"error": "name_taken"}, f"a {type} named {name!r} is already there; nothing was made")
+        raise typer.Exit(1) from None
     except StructureError as e:
         _fail(str(e))
     _out(node.to_dict(), f"{node.id}  {c.nodes.path(node)}")

@@ -120,10 +120,10 @@ def test_the_door_makes_a_place_whose_name_keeps_the_rule_as_given(door, c, name
     assert c.backend.get_node(r.json()["node"]["id"]).name == name  # no normalisation
 
 
-def test_two_places_side_by_side_may_still_share_a_name(door, c):
-    for _ in range(2):
-        assert door.post("/v1/scopes", headers=_auth(c),
-                         json={"type": "project", "name": "twin"}).status_code == 200
+def test_two_places_side_by_side_may_not_share_a_name(door, c):
+    codes = [door.post("/v1/scopes", headers=_auth(c),
+                       json={"type": "project", "name": "twin"}).status_code for _ in range(2)]
+    assert codes == [200, 409]  # rest.md §4, `POST /v1/scopes` (v0.7 §AQ)
 
 
 @pytest.mark.parametrize("name", ["a/b", "a:b", "a\u202eb", "*", "a\tb"])
