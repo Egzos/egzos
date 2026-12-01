@@ -22,7 +22,8 @@ if TYPE_CHECKING:
 #: rest.md §4.6: the words `GET /v1/limits` names, each only once its code runs here and every
 #: condition §4.6 sets for it holds. `items.rename` and `scopes.rename` wait on their routes;
 #: `grants.own` is named with the read it names, which lands after every rule it needs (§4.3).
-FEATURES: tuple[DoorFeature, ...] = ("terminals.machine", "grants.own", "scopes.remove")
+FEATURES: tuple[DoorFeature, ...] = ("terminals.machine", "grants.own", "scopes.remove",
+                                     "scopes.tree")
 
 
 def limits(c: Container, token: Token) -> dict[str, Any]:

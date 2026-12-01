@@ -301,6 +301,7 @@ spec's job).
 | `GET /v1/items/{id}` | one item | `fetch` on its scope | the lifeboat's item read; `egzos_get` (§4.7) | `context.fetch`; `blob.grant` per §6 |
 | `GET /v1/inbox` | captured, not yet wrapped or promoted | `fetch` on the inbox | `egzos_inbox` | `context.fetch` |
 | `GET /v1/scopes?under=` | the child nodes of a node the token covers | `fetch` | `egzos ls`, `egzos_places` | `context.fetch` |
+| `GET /v1/scopes?tree=1&under=` | every place under a start the token covers, in one read (§4.1 item 5) | `fetch` | — (new: #518, **a1p**) | `context.fetch` (`read: tree`) |
 | `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish` (§4.7, running), and within `egzos_add_file` (§4.7, running) | `item.add`; `blob.put` where an artifact is promoted |
 | `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, running), and within `egzos_add_file` (§4.7, running) | none |
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, running) | none; `context.fetch` on a refusal |
@@ -337,7 +338,9 @@ access names, nor a place under it (§4.8); a place another's access names, or u
 names one, answers its `409` `{"error": "not_empty"}` to every caller who covers it until that
 paragraph of §4.8 lands (**not running**). The row
 `POST /v1/scopes/{id}/keep` is **decided** (v0.7 §AO; #479), and **not running** until its code
-lands: until then it is §3's refusal, as a path no route declares.
+lands: until then it is §3's refusal, as a path no route declares. The row
+`GET /v1/scopes?tree=1&under=` is **a1p** (#518), its capability and its event included, and
+**running** (§4.1 item 5).
 
 **Lists are viewer-scoped and complete.** `fetch`, `find`, `inbox`, `scopes` and `pending` return
 what the token may see and nothing else: no count of what was withheld, no marker where something
@@ -440,6 +443,7 @@ the row does not name is `400` (§3).
 | `GET /v1/items/{id}` | — | `<entry>` |
 | `GET /v1/inbox` | — | `{"items": [<entry>]}` |
 | `GET /v1/scopes` | — | `{"nodes": [<node>]}` |
+| `GET /v1/scopes?tree=1` | — | `{"nodes": [<node>]}` (§4.1 item 5; **a1p**, running) |
 | `POST /v1/items` | `{"body", "kind"?, "scope"?, "key"?, "tags"?}`, or `{"kind": "artifact", "upload", "scope"?, "key"?, "tags"?}` (§4.4) | `{"item": <item>}` |
 | `POST /v1/uploads` | `{"scope", "name", "mime", "size", "sha256"}` | `{"upload": <id>, "expires_at"}`, and `"put_url"`, `"put_expires_at"` (§4.4 item 2a; running) |
 | `POST /v1/uploads/{id}/address` | — | `{"upload": <id>, "put_url", "put_expires_at"}` (§4.4 item 2a; running) |
@@ -509,6 +513,25 @@ the row does not name is `400` (§3).
    names that exists and it covers, each as a `<node>` whose `parent` is null where the token does
    not cover that parent, sorted by path, in one `context.fetch` whose `subject` and `scope` are
    null. **a1p** (#415, 2026-11-27).
+   **`GET /v1/scopes?tree=1`** answers in one read what a client assembles from these listings one
+   request at a time: the listing of the start, then the listing under every place it finds, breadth
+   first, each place once. The start is `under` where it is given, a place the token covers as for
+   the listing; with no `under`, the personal root for a token over everything, and for a narrower
+   one every place `egzos_places` lists for it with no `under`, each served as there (its `parent`
+   null where the token does not cover that parent), and none where no place it names is live:
+   `{"nodes": []}`, where the listing with no `under` refuses it. A place is served only where the
+   token covers it, and only places under one served are read further. Each is the `<node>` the
+   listing serves, its `path` included, and the list is sorted by path, then by id, so two places of
+   one name keep one order. Every such place is served: the list is complete, with no pagination, as
+   every list here is. `tree` takes the one value `1`: any other value, the parameter twice, or a
+   parameter the route does not name is §3's `400`, as today. Who may ask is who may list places: a
+   token holding `fetch`, and with `under` one covering it; any other gets §3's refusal and §4's
+   probe. The read appends one `context.fetch` with `items: []`, `details.read: tree`,
+   `details.places` the number of places served, its `subject` and `scope` the start (null for a
+   narrower token with no `under`): it does not name each place, since what it served follows from
+   the start, the caller and the entries before it on the chain that made, renamed or removed
+   places. `egzos_places` is unchanged. **a1p** (#518, 2026-11-30); **running**, the rule of this
+   sentence (`tests/api/test_listing_reads.py`).
 6. **`POST /v1/items`** returns the item as written: `trust.status` is `unverified` (`container.md`
    §5). `kind` defaults to `memory`; `scope` absent is pure capture, a fresh auto-titled thread in
    the inbox (R11), as `egzos_remember`.
@@ -1631,6 +1654,9 @@ word's code runs.
   step has run): a client that finds it offers the removal of a project or a thread. Where another's access names the place or
   a place under it, the route answers the `409` until §4.8's paragraph of that name runs
   (**a1p**, running).
+  `scopes.tree` is named once `GET /v1/scopes?tree=1` answers as §4.1 item 5 says: a client that
+  finds it reads every place it covers under a start in one request, and on a door without it
+  goes on listing them one place at a time (**a1p**, #518, running).
   `agents.sort` (v0.7 §AO) is named only where `agents.places` and `scopes.remove` are, and only
   once every rule of §4.8 runs: an agent's grant makes places and moves items only as §4.8 says,
   under a `client_id` of `identity.md` §4's form; `<node>` carries `made_by` and `named_by`; an
