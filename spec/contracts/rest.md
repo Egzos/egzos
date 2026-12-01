@@ -238,9 +238,10 @@ Timing is a SHOULD (clause 4). **decided.**
 **Malformed requests get one other answer.** A request that fails on a fact identical for every
 container (unparseable JSON, a missing required field, a `kind` outside `context-item.md` §2, a
 `find` query outside the grammar) gets `400` with `{"error":"invalid_request"}` and the same four
-headers. **a1p**, by `authorization-server.md` §7.1's split between `invalid_scope` and
-`access_denied`. Validation of the request's shape runs **before any lookup**, so a `400` never
-depends on an id the request names.
+headers; on one route the body also names the field at fault (§4.3, `POST /v1/grants`; running).
+**a1p**, by `authorization-server.md` §7.1's split between `invalid_scope` and `access_denied`.
+Validation of the request's shape runs **before any lookup**, so a `400` never depends on an id
+the request names.
 A string anywhere in the request that holds U+0000 is one such fact: no store keeps it outside a
 document (`storage.md` §3.7). **a1p** (#331).
 A string anywhere in the request that is not well-formed Unicode (a surrogate code point outside a
@@ -746,7 +747,14 @@ the CLI or the lifeboat (`identity.md` §4).
   else is §3's `400`, before any lookup. (**running**, the rule of this sentence.) The `sub` of
   `POST /v1/grants` is the provider's user id: 1 to 255 characters, with no whitespace and no
   control or format character; any other is §3's `400`, before any lookup. **a1p** (#299,
-  running; `tests/api/test_grants.py`).
+  running; `tests/api/test_grants.py`). Where the body of `POST /v1/grants` is well formed but
+  for the value of `sub`, `name`, `role`, `capabilities` or `scopes`, its `400` names that field
+  beside the error, as in `{"error":"invalid_request","field":"scopes"}`: the first at fault in
+  that order, and `role` where the body names both or neither of `role` and `capabilities` (a
+  `null` names nothing). It is decided on the body alone, as every `400` is (§3). A `400` for any
+  other cause carries no `field`: a missing key, a key the body may not carry, text §3 refuses
+  anywhere in a request (U+0000, ill-formed Unicode) and a malformed `confirm` among them. No
+  other route's `400` carries one. **a1p** (#372, running; `tests/api/test_grants.py`).
 - **Who registers an agent: each person, their own.** Anyone holding a user grant registers agents
   that serve themselves, an admin the same way, with the confirm and never beyond their own grant
   (above), and needs no `publish`; `identity.md` §4's intersection still applies at check time. Nobody

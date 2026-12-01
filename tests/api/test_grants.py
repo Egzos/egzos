@@ -161,20 +161,42 @@ def test_the_button_grants_nothing_without_a_fresh_sign_in(c, door, sign):
     assert c.backend.get_user_grant("dave") is None
 
 
-@pytest.mark.parametrize("bad", [
-    {"capabilities": ["fetch"]}, {"role": None}, {"role": "emperor"}, {"role": ["reader"]},
-    {"role": None, "capabilities": ["fly"]}, {"role": None, "capabilities": "fetch"},
-    {"scopes": []}, {"scopes": "*"}, {"scopes": [""]}, {"scopes": [1]}, {"scopes": ["x"] * 65},
-    {"name": "Dave\u202e"}, {"sub": " dave"}, {"sub": "da\nve"}, {"sub": "da\u200bve"},
-    {"sub": ""}, {"sub": "d" * 256},
-    {"extra": 1}, {"confirm": {"challenge": "", "proof": "button"}},
+@pytest.mark.parametrize(("bad", "field"), [
+    ({"capabilities": ["fetch"]}, "role"), ({"role": None}, "role"), ({"role": "emperor"}, "role"),
+    ({"role": ["reader"]}, "role"), ({"role": None, "capabilities": ["fly"]}, "capabilities"),
+    ({"role": None, "capabilities": "fetch"}, "capabilities"),
+    ({"scopes": []}, "scopes"), ({"scopes": "*"}, "scopes"), ({"scopes": [""]}, "scopes"),
+    ({"scopes": [1]}, "scopes"), ({"scopes": ["x"] * 65}, "scopes"),
+    ({"name": "Dave\u202e"}, "name"), ({"sub": " dave"}, "sub"), ({"sub": "da\nve"}, "sub"),
+    ({"sub": "da\u200bve"}, "sub"), ({"sub": ""}, "sub"), ({"sub": "d" * 256}, "sub"),
+    ({"sub": " dave", "name": "Dave\u202e", "role": "emperor", "scopes": []}, "sub"),  # the first
+    ({"name": "Dave\u202e", "scopes": [1]}, "name"),
+    ({"extra": 1}, None), ({"confirm": {"challenge": "", "proof": "button"}}, None),
 ])
-def test_a_malformed_grant_is_400_before_any_lookup(c, door, sign, bad):
-    """Its scope names no node, so a lookup made first would answer §3's refusal instead."""
+def test_a_malformed_grant_is_400_before_any_lookup(c, door, sign, bad, field):
+    """Its scope names no node, so a lookup made first would answer §3's refusal instead. The
+    `400` names the field whose value is at fault (§4.3, #372), and nothing else about it."""
     body = {k: v for k, v in {**DAVE, "scopes": ["no-such-node"], **bad}.items() if v is not None}
     reads = len(_events(c, "context.fetch"))
     r = door.post("/v1/grants", headers=sign(), json=body)
     assert r.status_code == 400 and len(_events(c, "context.fetch")) == reads
+    assert r.json() == {"error": "invalid_request"} | ({"field": field} if field else {})
+
+
+@pytest.mark.parametrize(("body", "field"), [
+    ({**DAVE, "role": None, "capabilities": ["fly"]}, "capabilities"),  # a null names nothing
+    ({**DAVE, "role": None, "capabilities": None}, "role"),
+    ({"sub": "dave", "name": "Dave", "capabilities": None, "scopes": ["*"]}, "role"),
+    ({**DAVE, "capabilities": None, "role": "emperor"}, "role"),
+    ({"sub": "dave", "name": "Dave", "role": "reader"}, None),  # a missing key
+    ({**DAVE, "name": "Da\x00ve"}, None), ({**DAVE, "sub": "da\x00ve"}, None),  # §3's own refusal
+    ({**DAVE, "sub": " dave", "confirm": "yes"}, None),  # a malformed confirm, whatever else
+])
+def test_a_malformed_grants_400_names_a_field_as_the_wire_sent_it(c, door, sign, body, field):
+    """The body as sent, a JSON `null` kept: the field named follows what the check reads."""
+    r = door.post("/v1/grants", headers=sign(), json=body)
+    assert r.status_code == 400
+    assert r.json() == {"error": "invalid_request"} | ({"field": field} if field else {})
 
 
 @pytest.mark.parametrize("case", ["beyond the caller's capabilities", "an absent scope",
@@ -267,6 +289,7 @@ def test_a_biometric_needs_no_fresh_sign_in(c, door, sign):
 def test_a_malformed_revoke_is_400_and_revokes_nothing(c, door, sign, body):
     r = door.request("DELETE", "/v1/grants/bob", headers=sign(), json=body)
     assert r.status_code == 400 and not c.backend.get_user_grant("bob")["revoked"]
+    assert r.json() == {"error": "invalid_request"}  # no other route's 400 names a field
 
 
 def test_the_last_admin_grant_is_never_revoked(c, door, sign):
