@@ -7,6 +7,7 @@ ledger's run, whose entries reach the store together when it ends (events.md §2
 from __future__ import annotations
 
 import inspect
+import json
 
 import pytest
 
@@ -180,7 +181,7 @@ def test_put_deleted_all_writes_what_put_deleted_writes_for_each_and_refuses_all
     backend.put_deleted_all([])
     assert backend.get_deleted(a) == _record(a)
     assert backend.get_deleted(b) == _record(b, settled=True)
-    assert [r["sha256"] for r in backend.deleted_unsettled()] == [a]
+    assert [json.loads(r)["sha256"] for r in backend.deleted_unsettled()] == [a]
     with pytest.raises(ValueError):
         backend.put_deleted_all([_record("c" * 64), _record("not a digest")])
     assert backend.get_deleted("c" * 64) is None

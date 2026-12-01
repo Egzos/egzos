@@ -830,14 +830,14 @@ class PostgresBackend:
             self._place()
             self._write(PUT_DELETED_ALL, [list(c) for c in zip(*rows, strict=True)])
 
-    def deleted_due(self, now: str) -> list[DeletedRecord]:
+    def deleted_due(self, now: str) -> list[str]:
         utc(now)
         self._place()
-        return [json.loads(doc) for (doc,) in self._all(self._reads["DELETED_DUE"], (now,))]
+        return [doc for (doc,) in self._all(self._reads["DELETED_DUE"], (now,))]  # as stored: §3.8
 
-    def deleted_unsettled(self) -> list[DeletedRecord]:
+    def deleted_unsettled(self) -> list[str]:
         self._place()
-        return [json.loads(doc) for (doc,) in self._all(self._reads["DELETED_UNSETTLED"])]
+        return [doc for (doc,) in self._all(self._reads["DELETED_UNSETTLED"])]
 
     def copy_entry(self, item_id: str, *, made: bool = False) -> AuditEntry | None:
         refuse_nul(item_id)

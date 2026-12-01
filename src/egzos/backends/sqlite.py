@@ -382,12 +382,12 @@ class SqliteBackend:
             with self.atomic():
                 self.db.executemany(PUT_DELETED.replace("%s", "?"), rows)
 
-    def deleted_due(self, now: str) -> list[DeletedRecord]:
+    def deleted_due(self, now: str) -> list[str]:
         utc(now)
-        return [json.loads(doc) for (doc,) in self._indexed_read(DELETED_DUE, now)]
+        return [doc for (doc,) in self._indexed_read(DELETED_DUE, now)]  # as stored: §3.8
 
-    def deleted_unsettled(self) -> list[DeletedRecord]:
-        return [json.loads(doc) for (doc,) in self._indexed_read(DELETED_UNSETTLED)]
+    def deleted_unsettled(self) -> list[str]:
+        return [doc for (doc,) in self._indexed_read(DELETED_UNSETTLED)]
 
     def copy_entry(self, item_id: str, *, made: bool = False) -> AuditEntry | None:
         refuse_nul(item_id)
