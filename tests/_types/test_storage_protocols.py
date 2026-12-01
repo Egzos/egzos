@@ -39,6 +39,8 @@ ITEM_STORE_PLACE = frozenset({"items_naming", "items_naming_any"})
 #: storage.md §2, §3: the writes of several records at once, each its single write's, one by one.
 ITEM_STORE_SEVERAL = frozenset({"put_items"})
 CONTAINER_STATE_SEVERAL = frozenset({"put_nodes", "audit_append_all"})
+#: storage.md §3: the read of the newest entry that has given values, one answer a description.
+CONTAINER_STATE_NEWEST = frozenset({"audit_newest_each"})
 
 CONTAINER_STATE = frozenset(
     {
@@ -66,7 +68,8 @@ def test_item_store_method_set():
 
 
 def test_container_state_method_set():
-    assert _methods(t.ContainerState) == CONTAINER_STATE | CONTAINER_STATE_SEVERAL
+    assert _methods(t.ContainerState) == (
+        CONTAINER_STATE | CONTAINER_STATE_SEVERAL | CONTAINER_STATE_NEWEST)
 
 
 def test_blob_store_method_set():
@@ -79,6 +82,7 @@ def test_split_is_a_partition_of_the_skeleton_union():
     assert not (ITEM_STORE & CONTAINER_STATE)
     assert not (ITEM_STORE_PLACE & SKELETON_BACKEND)
     assert not ((ITEM_STORE_SEVERAL | CONTAINER_STATE_SEVERAL) & SKELETON_BACKEND)
+    assert not (CONTAINER_STATE_NEWEST & SKELETON_BACKEND)
 
 
 def test_the_audit_chain_is_never_in_the_pluggable_contract():
@@ -86,7 +90,7 @@ def test_the_audit_chain_is_never_in_the_pluggable_contract():
 
     Amends v0.4 §11, which had `audit_append` in the single pluggable backend contract.
     """
-    audit = {"audit_append", "audit_last", "audit_iter", "audit_tail"}
+    audit = {"audit_append", "audit_last", "audit_iter", "audit_tail", "audit_newest_each"}
     assert audit <= _methods(t.ContainerState)
     assert not (audit & _methods(t.ItemStore))
 

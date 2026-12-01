@@ -560,3 +560,27 @@ def test_a_limit_outside_1_to_200_is_400_before_any_lookup(c, door, sign, limit)
     r = door.get(f"/v1/agents/nobody/log?limit={limit}", headers=sign())
     assert (r.status_code, r.content) == (400, INVALID)
     assert len(_events(c, "context.fetch")) == reads
+
+
+def test_the_list_never_walks_the_chain_and_reads_nothing_where_no_agent_is_listed(
+        c, door, sign, monkeypatch):
+    """storage.md §3: each listed agent's `last_seen` is asked of the store, all in one read, so
+    the list is no walk of the chain however long it grows; no agent listed, nothing asked."""
+    walks, asked = [], []
+    walk, newest = c.backend.audit_iter, c.backend.audit_newest_each
+
+    def counting(wanted):
+        wanted = list(wanted)
+        asked.append(len(wanted))
+        return newest(wanted)
+
+    monkeypatch.setattr(c.backend, "audit_iter", lambda: walks.append(1) or walk())
+    monkeypatch.setattr(c.backend, "audit_newest_each", counting)
+    assert door.get("/v1/agents", headers=sign()).json() == {"agents": []} and asked == []
+    for sub in ("alice", "bob"):
+        _put(c, "helper", sub)
+    assert door.get("/v1/fetch", headers=sign("bob", client_id="helper")).status_code == 200
+    for _ in range(3):  # every request appends; the list asks the same each time
+        agents = door.get("/v1/agents", headers=sign()).json()["agents"]
+    assert {a["sub"]: a["last_seen"] is not None for a in agents} == {"alice": False, "bob": True}
+    assert asked == [2, 2, 2] and walks == []

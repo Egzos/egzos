@@ -761,3 +761,33 @@ def test_an_upload_of_the_persons_shows_in_the_log_and_anothers_does_not(c, door
                         subject=carols, items=[], layers=[], withheld=0)
     lines = door.get("/v1/terminals/laptop/log", headers=sign("bob")).json()["entries"]
     assert [(e["event"], e["subject"]) for e in lines] == [("upload.put", mine)]
+
+
+def test_neither_list_walks_the_chain_and_no_terminal_listed_asks_nothing(c, door, sign,
+                                                                          monkeypatch):
+    """storage.md §3: `last_seen` and `ended_at` are asked of the store for the terminals listed,
+    one read each, so neither list is a walk of the chain; none listed, nothing asked."""
+    walks, asked = [], []
+    walk, newest = c.backend.audit_iter, c.backend.audit_newest_each
+
+    def counting(wanted):
+        wanted = list(wanted)
+        asked.append(len(wanted))
+        return newest(wanted)
+
+    monkeypatch.setattr(c.backend, "audit_iter", lambda: walks.append(1) or walk())
+    monkeypatch.setattr(c.backend, "audit_newest_each", counting)
+    bob = sign("bob")
+    for query in ("", "?ended=1"):
+        assert door.get(f"/v1/terminals{query}", headers=bob).json() == {"terminals": []}
+    assert asked == []
+    _terminal(c, "laptop", "bob")
+    _terminal(c, "desk", "bob")
+    _terminal(c, "old", "bob", revoked=True)
+    assert door.get("/v1/fetch", headers=sign("bob", client_id="laptop")).status_code == 200
+    live = door.get("/v1/terminals", headers=bob).json()["terminals"]
+    assert {t["client_id"]: t["last_seen"] is not None for t in live} == {"laptop": True,
+                                                                           "desk": False}
+    assert [t["client_id"] for t in door.get("/v1/terminals?ended=1", headers=bob).json()[
+        "terminals"]] == ["old"]
+    assert asked == [2, 1, 1] and walks == []  # the live two; the ended one's two times

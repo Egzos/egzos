@@ -1021,25 +1021,30 @@ class Identity:
     def acted(self, client_id: str, sub: str) -> list[dict[str, Any]]:
         """What an agent did for one person, oldest first: every entry attributed to it that
         names that person (`details.for`, §3a), its refusals included. Read from the chain in one
-        pass, as `last_seen` reads it (rest.md §4.3's log)."""
+        pass (rest.md §4.3's log)."""
         pair = (f"agent:{client_id}", f"user:{sub}")
         return [e for e in self.ledger.backend.audit_iter()
                 if (e["actor"], e["details"].get("for")) == pair]
 
+    def _newest(self, wanted: dict[tuple[str, str], dict[str, Any]]) -> dict[tuple[str, str], str]:
+        """When the newest entry each description describes was appended, by its key; a key the
+        chain holds no such entry for is absent. The chain is the only record of it (rest.md
+        §4.3), and the store answers each from its newest end (`audit_newest_each`, storage.md
+        §3), so a list is not a walk of every entry. No description, no read."""
+        if not wanted:
+            return {}
+        found = self.ledger.backend.audit_newest_each(wanted.values())
+        return {key: entry["ts"] for key, entry in zip(wanted, found, strict=True)
+                if entry is not None}
+
     def last_seen(self, registrations: Iterable[Registration]) -> dict[tuple[str, str], str]:
         """When each agent last acted for the person it serves, by `(client_id, sub)`: its newest
         entry attributed to it and naming that person (`details.for`, §3a). A pair never seen is
-        absent, and so is every registration that is not an agent's. Read from the chain in one
-        pass, as nothing else records it (rest.md §4.3)."""
-        wanted = {(f"agent:{r['client_id']}", f"user:{r['sub']}"): (r["client_id"], r["sub"])
-                  for r in registrations if of_kind(r, "agent")}
-        seen: dict[tuple[str, str], str] = {}
-        if wanted:
-            for entry in self.ledger.backend.audit_iter():
-                pair = wanted.get((entry["actor"], entry["details"].get("for")))
-                if pair is not None:
-                    seen[pair] = entry["ts"]
-        return seen
+        absent, and so is every registration that is not an agent's (rest.md §4.3)."""
+        return self._newest({
+            (r["client_id"], r["sub"]): {"actor": f"agent:{r['client_id']}",
+                                         "details": {"for": f"user:{r['sub']}"}}
+            for r in registrations if of_kind(r, "agent")})
 
     # -- terminal registrations (§4, rest.md §4.3) ----------------------------------------------
     def register_terminal(self, person: GrantToken, client_id: str, *, authorization_id: str,
@@ -1094,15 +1099,10 @@ class Identity:
         """When each terminal was last used, by `(client_id, sub)`: its newest entry whose `actor`
         is its person and whose `details.terminal` is its `client_id` (§3a). A terminal not used
         yet is absent, and so is every registration that is not a terminal's (rest.md §4.3)."""
-        wanted = {(f"user:{r['sub']}", r["client_id"]): (r["client_id"], r["sub"])
-                  for r in registrations if of_kind(r, "terminal")}
-        seen: dict[tuple[str, str], str] = {}
-        if wanted:
-            for entry in self.ledger.backend.audit_iter():
-                pair = wanted.get((entry["actor"], entry["details"].get("terminal")))
-                if pair is not None:
-                    seen[pair] = entry["ts"]
-        return seen
+        return self._newest({
+            (r["client_id"], r["sub"]): {"actor": f"user:{r['sub']}",
+                                         "details": {"terminal": r["client_id"]}}
+            for r in registrations if of_kind(r, "terminal")})
 
     def terminal_ended(
         self, registrations: Iterable[Registration]
@@ -1110,19 +1110,11 @@ class Identity:
         """When each terminal was ended, by `(client_id, sub)`: the time of its `identity.revoke`
         (`kind: terminal`, `for` its person), rest.md §4.3's `ended_at`. A live one is absent, and
         so is every registration that is not a terminal's."""
-        wanted = {(r["client_id"], f"user:{r['sub']}"): (r["client_id"], r["sub"])
-                  for r in registrations if of_kind(r, "terminal")}
-        ended: dict[tuple[str, str], str] = {}
-        if wanted:
-            for entry in self.ledger.backend.audit_iter():
-                details = entry["details"]
-                if (entry["event"] != "identity.revoke" or details.get("kind") != "terminal"
-                        or details.get("outcome") != "revoked"):
-                    continue
-                pair = wanted.get((entry["subject"], details.get("for")))
-                if pair is not None:
-                    ended[pair] = entry["ts"]
-        return ended
+        return self._newest({
+            (r["client_id"], r["sub"]): {
+                "event": "identity.revoke", "subject": r["client_id"],
+                "details": {"kind": "terminal", "outcome": "revoked", "for": f"user:{r['sub']}"}}
+            for r in registrations if of_kind(r, "terminal")})
 
 
 def _whole(grant: UserGrant) -> bool:
