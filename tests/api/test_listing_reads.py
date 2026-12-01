@@ -58,6 +58,8 @@ def _cases(c, door, made, t):
     return {
         "scopes": lambda: door.get("/v1/scopes", headers=auth).json(),
         "scopes_under": lambda: door.get(f"/v1/scopes?under={under}", headers=auth).json(),
+        "tree": lambda: door.get("/v1/scopes?tree=1", headers=auth).json(),
+        "tree_under": lambda: door.get(f"/v1/scopes?tree=1&under={under}", headers=auth).json(),
         "tool": lambda: _tool(c, t, {}),
         "tool_under": lambda: _tool(c, t, {"under": under}),
         "save_by_path": lambda: door.post("/v1/items", headers=auth, json={
@@ -210,3 +212,110 @@ def test_listings_and_paths_answer_as_before_for_hidden_twin_removed_and_deep_pl
     assert c.nodes.resolve_ref("lost", wide).id == lost.id  # found by its own name
     assert c.nodes.resolve_ref("lost", narrow) is None  # nothing it names is on its path up
     assert c.nodes.path(lost, {}) == c.nodes.path(lost) == "thread:lost"
+
+
+# -- every place under a start in one read (rest.md §4.1 item 5, `?tree=1`) ----------------------
+def _walk(c, token, start):
+    """What a client assembles from today's listings: the start listing, then the listing under
+    every place found, breadth first, each place once; then put in the tree's order."""
+    from egzos.places import children, granted
+
+    if start is None and "*" not in token.scopes:
+        level = granted(c, token)
+    else:
+        level = children(c, token, start or c.nodes.user_root())
+    found = {}
+    while level:
+        fresh = [n for n in level if n["id"] not in found]
+        found.update((n["id"], n) for n in fresh)
+        level = [k for n in fresh for k in children(c, token, c.backend.get_node(n["id"]))]
+    return sorted(found.values(), key=lambda n: (n["path"], n["id"]))
+
+
+def test_one_read_answers_what_the_walk_of_listings_assembles(tmp_path):
+    from egzos.model import now_iso
+    from egzos.places import tree
+
+    c, made, tokens = _cloud(tmp_path, 4, 2)
+    deep = made[0][1][0]
+    for i in range(2, 6):  # a thread five levels under the project
+        deep = c.nodes.create("thread", f"d{i}", deep, token=c.owner, **KW)
+    c.nodes.create("thread", "t0", made[3][0], token=c.owner, **KW)  # p3 has t0 twice
+    gone = made[2][1][1]
+    c.backend.put_node(type(gone).from_dict({**gone.to_dict(), "removed_at": now_iso()}))
+    c.identity.grant_user("bob", name="bob", role="operator",
+                          scopes=[made[1][0].id, made[3][0].id], **KW)
+    ticked = [made[0][1][0].id, made[2][0].id]  # a thread whose project is not ticked, a project
+    c.identity.grant_user("carol", name="carol", role="operator", scopes=["*"], **KW)
+    c.backend.put_agent_registration({
+        "client_id": "a1", "sub": "carol", "name": "a1", "kind": "agent", "scopes": ticked,
+        "capabilities": ["fetch", "remember"], "created_at": "2026-10-23T00:00:00Z",
+        "revoked": False})
+    person = next(t for t in c.trust.principals() if t.owner == "user:bob"
+                  and t.principal == "interactive")
+    agent = next(t for t in c.trust.principals() if t.principal == "client")
+    callers = {"owner": c.owner, **tokens, "person": person, "agent": agent}
+    for who, t in callers.items():
+        for start in [None, made[0][0], made[0][1][0], made[3][0], deep]:
+            if start is not None and not c.trust.covers(t, start):
+                continue
+            got = tree(c, t, start)
+            assert got == {"nodes": _walk(c, t, start)}, (who, start)
+    whole = tree(c, c.owner, None)["nodes"]
+    paths = [n["path"] for n in whole]
+    assert paths.count("user:self/project:p3/thread:t0") == 2
+    assert len({n["id"] for n in whole}) == len(whole)  # each place once
+    assert "user:self/project:p2/thread:t1" not in paths  # removed
+    assert paths[-1].endswith("project:p3/thread:t1") and any(p.endswith("d5") for p in paths)
+    mine = tree(c, agent, None)["nodes"]
+    assert {n["id"]: n["parent"] for n in mine if n["id"] in ticked} == {
+        ticked[0]: None, ticked[1]: None}  # neither's parent is ticked: null, as `granted`
+    assert len(mine) == 2 + 4 + 1  # the thread and the four under it, the project and its live t0
+
+
+def _answer(door, c, query, auth):
+    """A response's status, body and headers, and the entry it appended without its place on the
+    chain: what two answers must share to be the same answer."""
+    r = door.get(f"/v1/scopes{query}", headers=auth)
+    entry = {k: v for k, v in c.ledger.tail(1)[-1].items()
+             if k not in ("ts", "seq", "hash", "prev_hash")}
+    return r.status_code, r.content, sorted(r.headers.items()), entry
+
+
+def test_the_tree_is_complete_and_is_refused_as_a_listing_is(tmp_path):
+    c, made, tokens = _cloud(tmp_path, 3, 2)
+    door = TestClient(create_app(c))
+    auth = {"Authorization": f"Bearer {c.owner.secret}"}
+    before = len(c.ledger.tail(50))
+    whole = door.get("/v1/scopes?tree=1", headers=auth).json()
+    assert len(c.ledger.tail(50)) == before + 1  # one read, one entry
+    read = c.ledger.tail(1)[-1]
+    assert whole == {"nodes": _walk(c, c.owner, None)}
+    assert len(whole["nodes"]) == 1 + 3 + 6  # the inbox counted: every place, none left out
+    assert (read["event"], read["subject"], read["details"]["read"],
+            read["details"]["places"]) == ("context.fetch", c.nodes.user_root().id, "tree", 10)
+    for query in ["?tree=0", "?tree=", "?tree=1&tree=1", "?tree=1&deep=1"]:
+        assert door.get(f"/v1/scopes{query}", headers=auth).status_code == 400, query
+    other = c.auth.mint(principal="client", owner=OWNER, client="w", role="contributor",
+                        scopes=[made[0][0].id], actor=OWNER, by_principal="interactive")
+    blind = c.auth.mint(principal="client", owner=OWNER, client="b", role="contributor",
+                        scopes=["*"], actor=OWNER, by_principal="interactive")
+    blind.capabilities = ["remember"]  # may write, may not list places
+    c.backend.put_token(blind)
+    for t in (other, blind):
+        h = {"Authorization": f"Bearer {t.secret}"}
+        for under in [made[1][0].id, "nosuch", made[0][1][0].id]:
+            if t is other and under == made[0][1][0].id:
+                continue  # covered: served, not refused
+            tree_answer = _answer(door, c, f"?tree=1&under={under}", h)
+            assert tree_answer == _answer(door, c, f"?under={under}", h), (t.client, under)
+            assert tree_answer[0] == 404
+    h = {"Authorization": f"Bearer {blind.secret}"}
+    assert _answer(door, c, "?tree=1", h) == _answer(door, c, "", h)  # no `fetch`, no `under`
+    gone = c.auth.mint(principal="client", owner=OWNER, client="g", role="contributor",
+                       scopes=["nosuch"], actor=OWNER, by_principal="interactive")
+    nothing = {"Authorization": f"Bearer {gone.secret}"}
+    assert door.get("/v1/scopes?tree=1", headers=nothing).json() == {"nodes": []}
+    assert door.get("/v1/scopes", headers=nothing).status_code == 404
+    limits = door.get("/v1/limits", headers=auth).json()["features"]
+    assert "scopes.tree" in limits

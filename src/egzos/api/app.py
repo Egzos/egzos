@@ -70,7 +70,7 @@ from egzos.identity import (
 from egzos.ledger import attributed
 from egzos.mcp.http import StreamableHttp
 from egzos.model import CONTAINER_TYPES, KINDS, ContextItem, Node, Token
-from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, survey
+from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, survey, tree
 from egzos.places import remove as remove_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
@@ -694,12 +694,18 @@ def create_app(
     @app.get("/v1/scopes")
     async def scopes(request: Request):
         token: Token = request.state.token
-        _only(request.query_params, {"under"})
+        _only(request.query_params, {"under", "tree"})
         ref = request.query_params.get("under") or None
-        node = d.scope(token, ref)
-        if node is None or not token.has("fetch"):
+        whole = request.query_params.get("tree")
+        if whole not in (None, "1"):
+            raise Invalid
+        named = ref is not None or whole is None  # the tree's own start needs no listing's
+        node = d.scope(token, ref) if named else None
+        if (named and node is None) or not token.has("fetch"):
             d.probe(token, ref)
             return refusal()
+        if whole:  # every place under the start in one read (§4.1 item 5)
+            return _json(200, tree(c, token, node))
         return _json(200, {"nodes": children(c, token, node)})  # as `egzos_places` lists them
 
     @app.get("/v1/pending")

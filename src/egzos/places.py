@@ -60,6 +60,39 @@ def granted(c: Container, token: Token) -> list[dict[str, Any]]:
     return out
 
 
+def tree(c: Container, token: Token, node: Node | None) -> dict[str, Any]:
+    """`GET /v1/scopes?tree=1` (rest.md §4.1 item 5): every place the walk of today's listings
+    finds from its start, each once, from one read of the places. The start is `node`; with none,
+    the personal root for a token over everything, and for a narrower one the places `granted`
+    lists, each served as there. Coverage and paths come from that one read; the places are
+    sorted by path, then id, and every one is served: the list is complete, as every list is."""
+    every = c.backend.list_nodes()
+    known = {n.id: n for n in every}
+    under: dict[str | None, list[Node]] = {}
+    for n in every:
+        under.setdefault(n.parent, []).append(n)
+    given = node is None and "*" not in token.scopes
+    start = None if given else node or c.nodes.user_root()
+    if start is None:
+        level = [known[s] for s in dict.fromkeys(token.scopes) if s in known]
+    else:
+        known.setdefault(start.id, start)
+        level = under.get(start.id, [])
+    top, found = {n.id for n in level}, {}
+    while level:  # breadth first through covered places, each once, as the walk asks
+        shown = c.trust.covered(token, level, known)
+        fresh = list({n.id: n for n in level if n.id in shown and n.id not in found}.values())
+        found.update((n.id, n) for n in fresh)
+        level = [k for n in fresh for k in under.get(n.id, [])]
+    out = sorted((_given(c, token, n, known) if given and n.id in top else place(c, n, known)
+                  for n in found.values()), key=lambda n: (n["path"], n["id"]))
+    at = start.id if start else None
+    c.ledger.append("context.fetch", actor=token.owner, principal=token.principal, subject=at,
+                    scope=at, client=token.client, read="tree", places=len(out), items=[],
+                    layers=[], withheld=0)
+    return {"nodes": out}
+
+
 #: The places a person removes (rest.md §4.8): a project or a thread. `init`'s nodes, the inbox,
 #: the personal root and `global`, are never removed.
 REMOVABLE = ("project", "thread")

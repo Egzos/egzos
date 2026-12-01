@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every place a caller covers, in one read** (`rest.md` §4.1 item 5, §4.6,
+  `GET /v1/scopes?tree=1`; #518): with `tree=1` the listing answers every place under its start
+  that the token covers, each as the `<node>` the listing serves, sorted by path and then by id,
+  the whole list with no pagination: what a client assembles today from one listing a place. The
+  start is `under`, or with none the personal root for a token over everything and, for a
+  narrower one, every place `egzos_places` lists for it, each served as there. It appends one
+  `context.fetch` with `read: tree` and the number of places served. `GET /v1/limits` names
+  `scopes.tree`; a client that does not find it goes on listing one place at a time. The store is
+  read once for the places whatever their number: on a cloud of 101 places a client made 102
+  listings for what this answers in one.
 - **A person removes a project or thread that holds things** (`rest.md` §4.2, §4.8,
   `DELETE /v1/scopes/{id}`; v0.7 §AP): the first request removes nothing and answers the confirm
   with `"removes"`, how many places are under it and how many items are in it and under it; the
