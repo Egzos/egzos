@@ -198,7 +198,9 @@ def survey(c: Container, token: Token, node: Node) -> dict[str, Any] | None:
     made = makers(b, [*(n.id for n in under), *(i.id for i in items)])
     if any(made[n.id] != me for n in under):
         return None
-    if any(made[i.id] != me or not readable(c, token, i, nodes[i.scope]) for i in items):
+    covered = c.trust.covered(token, nodes.values()) if items else set()
+    if any(made[i.id] != me or not readable(c, token, i, nodes[i.scope],
+                                            covered=i.scope in covered) for i in items):
         return None
     if _named_for_others(c, token, set(nodes)):
         return None  # ending another's access with a removal is not built: never removed here

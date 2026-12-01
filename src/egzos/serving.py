@@ -49,14 +49,17 @@ def in_force(c: Container) -> dict[str, Any]:
     }
 
 
-def readable(c: Container, token: Token, item: ContextItem, node: Node) -> bool:
+def readable(c: Container, token: Token, item: ContextItem, node: Node, *,
+             covered: bool | None = None) -> bool:
     """Whether `GET /v1/items/{id}` and `egzos_get` serve the item to this token (rest.md §3's
-    list): never quarantined, a rule only once verified, and `fetch` over a place it covers."""
+    list): never quarantined, a rule only once verified, and `fetch` over a place it covers.
+    `covered`, where given, is `TrustEngine.covered`'s answer for `node`, read in the same block."""
     if item.status == "quarantined":
         return False
     if item.kind in VERIFIED_ONLY_KINDS and item.status != "verified":
         return False
-    return token.has("fetch") and c.trust.covers(token, node) and shown(c, token, item, node)
+    return (token.has("fetch") and (c.trust.covers(token, node) if covered is None else covered)
+            and shown(c, token, item, node))
 
 
 def exact_inline(content: Mapping[str, Any]) -> str | None:

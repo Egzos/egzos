@@ -10,7 +10,7 @@ auto-created, auto-titled thread inside the inbox.
 from __future__ import annotations
 
 import mimetypes
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -63,8 +63,9 @@ class Store:
         self.inline_blob_limit = (
             default_limit if config is None else config.get("blobs_inline_max_bytes", default_limit)
         )
-        # coverage predicate, wired by the container once the trust engine exists
+        # coverage predicates (one place, many places), wired once the trust engine exists
         self.covers: Callable[[Token, Node], bool] | None = None
+        self.covered: Callable[[Token, Iterable[Node]], set[str]] | None = None
         # the serving predicate search uses (`find.shown`), wired by the container likewise
         self.shown: Callable[[Token, ContextItem, Node], bool] | None = None
         # whether an artifact's bytes are staged by its upload's record (rest.md §6 item 2), asked

@@ -954,16 +954,19 @@ class Uploads:
         return self.place
 
     def tombstonable(self, token: Token, item: ContextItem | None,
-                     node: Node | None = None) -> bool:
+                     node: Node | None = None, covered: bool | None = None) -> bool:
         """Whether `token` may tombstone `item`: a person, never an agent, holding `organize`
         where the item sits, and an item live and not quarantined. Anything else is §3's refusal.
-        `node`, the item's place as read in the same block, is not read again."""
+        `node`, the item's place as read in the same block, is not read again, nor its coverage
+        where `covered` gives it (`TrustEngine.covered`, read in that block)."""
         if (item is None or item.status == "quarantined" or token.principal != "interactive"
                 or not token.has("organize")):
             return False
         if node is None or node.id != item.scope:
             node = self.backend.get_node(item.scope)
-        return node is not None and self.store.covers is not None and self.store.covers(token, node)
+        if node is None or self.store.covers is None:
+            return False
+        return self.store.covers(token, node) if covered is None else covered
 
     def tombstone(self, token: Token, item_id: str, *,
                   unpromoted_only: bool = False) -> ContextItem | None:
@@ -1013,8 +1016,12 @@ class Uploads:
                                        for i in held})
             writes: list[ContextItem] | None = None if read is None else []
             records: list[Any] = []
+            many = self.store.covered
+            covered = many(token, nodes.values()) if many is not None and items else None
             for item in items:
-                if not self.tombstonable(token, item, nodes.get(item.scope)):
+                known = covered is not None and item.scope in nodes
+                if not self.tombstonable(token, item, nodes.get(item.scope),
+                                         item.scope in covered if known else None):
                     return False
                 self._tombstone(token, item, read, writes, later=records)
             if writes:
