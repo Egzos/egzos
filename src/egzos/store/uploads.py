@@ -265,6 +265,7 @@ class Uploads:
         #: Whether the place for deleted bytes is there (storage.md §3.8), read at a removal that
         #: could move bytes until it is, then kept for this open: until then none moves, as before.
         self.place: bool | None = None
+        self._unread: set[str] = set()  # the kinds of failed read `kept_bytes` has logged here
         #: Reading transfers whose upload a discard took (item 2a), each with its mark's `until`.
         self.dropped: dict[str, float] = {}
         #: How far ahead a mark's lease is written (`LEASE_SECONDS` at the door); None, no lease.
@@ -334,8 +335,10 @@ class Uploads:
         open or orphaned, or written and its item, or a live copy of it, an artifact not
         tombstoned, not quarantined and not promoted by a person. A fixed number of reads: its
         records by `uploads_principal`, and the items naming their addresses in one read of the
-        place's index, or where that index is not there, one read of every artifact. A person's
-        uploads count toward no agent's bound, and the bound counts none for a person: 0."""
+        place's index, or where that index is not there, one read of every artifact. Where a
+        stored item's document cannot be read there, every upload it wrote counts as held, and
+        the kind of the failure is logged once. A person's uploads count toward no agent's bound,
+        and the bound counts none for a person: 0."""
         if token.principal != "client":
             return 0
         records = [r for r in self.backend.list_uploads(principal=token.id)
@@ -347,12 +350,23 @@ class Uploads:
             return kept
         shas = frozenset(r["sha256"] for r in written.values())
         try:
-            naming = self.backend.items_naming_any(shas)
-        except NotIndexed:
-            naming = [i for i in self.backend.query(
-                [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
-                include_tombstoned=True) if isinstance(at := i.content.get("sha256"), str)
-                and at in shas]
+            try:
+                naming = self.backend.items_naming_any(shas)
+            except NotIndexed:
+                naming = [i for i in self.backend.query(
+                    [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
+                    include_tombstoned=True) if isinstance(at := i.content.get("sha256"), str)
+                    and at in shas]
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            # A stored item whose document cannot be read: nothing is decided on a guess, so
+            # every upload it wrote counts as held, never less than the true count. Only a
+            # document's own failures, unlike `_staged_at`: there a failed read keeps bytes,
+            # here it could refuse an open, so a store that did not answer stays that failure.
+            if (kind := type(e).__name__) not in self._unread:
+                self._unread.add(kind)
+                log.warning("an agent's bound counted every file it wrote: what names their "
+                            "addresses could not be read (%s)", kind)
+            return kept + sum(r["size"] for r in written.values())
         by_id = {i.id: i for i in naming if i.kind == "artifact"}
         reach: dict[str, str | None] = {}  # an item's id: the written item its walk ends at
         def end(at: ContextItem | None) -> str | None:
@@ -935,13 +949,14 @@ class Uploads:
         records = {r["item"]: r for r in (self.backend.list_uploads() if read is None
                                           else read.uploads) if r["item"] is not None}
         try:  # every item naming the address, tombstoned ones and those in a removed place included
-            every = {i.id: i for i in (self.backend.items_naming(sha) if read is None
-                                       else read.naming[sha].values()) if i.kind == "artifact"}
-        except NotIndexed:  # a store with no index holds no removed place's items: every item
-            every = {i.id: i for i in self.backend.query(
-                [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
-                include_tombstoned=True)}
-        except Exception:  # noqa: BLE001 - not read
+            try:
+                every = {i.id: i for i in (self.backend.items_naming(sha) if read is None
+                                           else read.naming[sha].values()) if i.kind == "artifact"}
+            except NotIndexed:  # a store with no index holds no removed place's items: every item
+                every = {i.id: i for i in self.backend.query(
+                    [n.id for n in self.backend.list_nodes()], kinds=["artifact"],
+                    include_tombstoned=True)}
+        except Exception:  # noqa: BLE001 - not read, by the index or without it
             return None
 
         def staged(item: ContextItem | None) -> bool:

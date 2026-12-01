@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from egzos._ids import ulid
-from egzos._types import StorageBusy
+from egzos._types import NotIndexed, StorageBusy
 from egzos.identity import principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token
@@ -185,6 +185,18 @@ def test_bytes_whose_holders_cannot_be_read_count_as_held(make_backend, blobs, m
     uploads = _uploads(make_backend, blobs)
     monkeypatch.setattr(uploads.backend, "items_naming",
                         lambda _: (_ for _ in ()).throw(OSError("x")))
+    assert uploads._staged_at(SHA) is None and uploads._shared(SHA)
+
+
+def test_bytes_whose_holders_cannot_be_read_without_the_index_count_as_held(make_backend, blobs,
+                                                                            monkeypatch):
+    """The same where the index of items by address is not there and the read of every artifact
+    is what fails."""
+    uploads = _uploads(make_backend, blobs)
+    monkeypatch.setattr(uploads.backend, "items_naming",
+                        lambda _: (_ for _ in ()).throw(NotIndexed("x")))
+    monkeypatch.setattr(uploads.backend, "query",
+                        lambda *a, **k: (_ for _ in ()).throw(ValueError("x")))
     assert uploads._staged_at(SHA) is None and uploads._shared(SHA)
 
 
