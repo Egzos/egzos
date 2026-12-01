@@ -99,12 +99,27 @@ class NodeService:
         # Trust's coverage check, wired by the container. Unwired, every token-scoped lookup
         # fails closed: a node nobody can prove coverage of is a node nobody sees.
         self.covers: Callable[[Token, Node], bool] | None = None
+        # The same check for many places at once (`TrustEngine.covered`), wired by the container.
+        # Unwired, each place is checked by `covers` as above.
+        self.covered: Callable[[Token, Iterable[Node], dict[str, Node] | None], set[str]] | None
+        self.covered = None
 
     def visible(self, token: Token | None, node: Node) -> bool:
         """Whether `token` may see `node`; `None` is the container itself (no principal)."""
         if token is None:
             return True
         return self.covers is not None and self.covers(token, node)
+
+    def seen(self, token: Token | None, nodes: Iterable[Node],
+             known: dict[str, Node] | None = None) -> set[str]:
+        """The ids of `nodes` that `token` may see, `visible`'s answer for each; `known` as for
+        `ancestors`, so the places' parents are read once for all of them."""
+        given = list(nodes)
+        if token is None:
+            return {n.id for n in given}
+        if self.covered is not None:
+            return self.covered(token, given, known)
+        return {n.id for n in given if self.visible(token, n)}
 
     # -- roots ---------------------------------------------------------------------------
     def ensure_roots(self, *, actor: str, principal: str) -> dict[str, Node]:
@@ -202,12 +217,15 @@ class NodeService:
             cur = parent
         return out
 
-    def within(self, ids: Iterable[str], nodes: Iterable[Node]) -> set[str]:
+    def within(self, ids: Iterable[str], nodes: Iterable[Node],
+               known: dict[str, Node] | None = None) -> set[str]:
         """The ids of `nodes`, places as read in one block, that are one of `ids` or have one of
         them on their path up (`ancestors`). A parent among `nodes` is not read again, and every
-        other parent is read once for all of them."""
+        other parent is read once for all of them; `known`, where given, is shared with the
+        caller's other reads of the same block and gains every place read here."""
         wanted, given = set(ids), list(nodes)
-        known = {n.id: n for n in given}
+        known = {} if known is None else known
+        known.update((n.id, n) for n in given)
         return {n.id for n in given if any(a.id in wanted for a in self.ancestors(n, known))}
 
     def path(self, node: Node, known: dict[str, Node] | None = None) -> str:
@@ -248,23 +266,24 @@ class NodeService:
         if node:
             return node if self.visible(token, node) else None
         parts = ref.strip("/").split("/")
-        candidates = [
-            n
-            for n in self.backend.list_nodes()
-            if _matches_tail(self, n, parts) and self.visible(token, n)
-        ]
+        every = self.backend.list_nodes()
+        known = {n.id: n for n in every}  # each place's parents are among the places read
+        matches = [n for n in every if _matches_tail(self, n, parts, known)]
+        shown = self.seen(token, matches, known)
+        candidates = [n for n in matches if n.id in shown]
         if len(candidates) == 1:
             return candidates[0]
         if len(candidates) > 1:
             # Nothing is picked (the Chief's revision of freeze answer 1, 2026-10-03): any rule
             # that picks — recency of creation or of activity — can be steered by whoever writes
             # into one of the candidates. The caller names one: a longer path, or the id.
-            raise AmbiguousRef(sorted(self.path(n) for n in candidates))
+            raise AmbiguousRef(sorted(self.path(n, known) for n in candidates))
         return None
 
 
-def _matches_tail(svc: NodeService, node: Node, parts: list[str]) -> bool:
-    anc = list(reversed(svc.ancestors(node)))
+def _matches_tail(svc: NodeService, node: Node, parts: list[str],
+                  known: dict[str, Node] | None = None) -> bool:
+    anc = list(reversed(svc.ancestors(node, known)))
     labels = [n.type if n.type == "global" else f"{n.type}:{n.name}" for n in anc]
     if len(parts) > len(labels):
         return False

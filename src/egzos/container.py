@@ -85,6 +85,7 @@ class Container:
         self.store.covered = self.trust.covered
         self.store.shown = lambda token, item, node: shown(self, token, item, node)
         self.nodes.covers = self.trust.covers
+        self.nodes.covered = self.trust.covered
         self.identity = Identity(
             self.backend,
             self.ledger,
