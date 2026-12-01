@@ -1656,6 +1656,57 @@ AQ. AMENDMENT — TWO THREADS, OR TWO PROJECTS, MAY NOT HAVE THE SAME NAME
               rename is served; moving a thread is not settled here.
 
 ================================================================================
+AR. THE CHIEF'S YES UNDER §R — THE OPEN-TIME SWEEP'S TWO OBJECT-STORE
+    REQUESTS ARE BUILT, NOT BOUGHT (the Chief, 2026-11-30; storage.md
+    §3.6, §4)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-11-30. Recorded by the operator.
+          This is a yes under §R to building one commodity piece; it
+          changes no contract.
+
+          The Chief's words, verbatim: "For the 4 short answers, keep
+          the built one."
+
+          The question he answered, as put to him on 2026-11-29: "keep
+          the built one" or "use Amazon's library". An object store
+          takes a transfer's copy in parts and makes the object when
+          its writer closes; a writer that never closes leaves an
+          unfinished upload, whose parts the store keeps and bills and
+          no one can read. The open-time sweep ends those by the rule
+          it keeps for a transfer's own copy. The store's library,
+          OpenDAL, offers neither of the two requests that needs: a
+          listing of the unfinished uploads under the staging prefix
+          (ListMultipartUploads) and the end of one
+          (AbortMultipartUpload).
+
+          What is built: one module, from the standard library alone,
+          that signs (AWS Signature Version 4) and sends those two
+          requests and nothing else.
+
+          What was passed over, and why:
+          (1) Amazon's library (boto3, with botocore), which has both
+              requests and the signer: measured, it adds 28 MB on disk
+              and about 47 MB of memory to import it and make one
+              client, on a hosted machine of 512 MB, and it is a new
+              dependency.
+          (2) The bucket's own lifecycle rule,
+              AbortIncompleteMultipartUpload, which ends unfinished
+              uploads with no request from the container on plain S3:
+              the storage service the hosted cloud uses (Supabase
+              Storage) does not accept that rule, and does not end
+              unfinished uploads by itself.
+
+[NOTE]    2026-11-30, the operator: what the built module keeps, read
+          from the yes above; the Chief decided nothing here. It makes
+          the two requests and no other, against the endpoint, bucket
+          and prefix the binding already names; it reads the store's
+          keys where they are kept each time it signs, and holds them
+          in no attribute; no error or log line it raises carries the
+          endpoint, the bucket, a key or an answer's body. Each request
+          and each listing is bounded in time and in what it reads.
+
+================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
 
