@@ -523,14 +523,16 @@ class TrustEngine:
                 reason=reason,
                 affected=affected,
             )
-        # The caller learns only what it may see; the chain keeps the whole propagation.
-        return [
-            i
-            for i in affected
-            if (it := self.backend.get(i))
-            and (n := self.backend.get_node(it.scope))
-            and self.covers(token, n)
-        ]
+            # The caller learns only what it may see, read under the lock of the writes it is
+            # told of; the chain keeps the whole propagation.
+            told = [
+                i
+                for i in affected
+                if (it := self.backend.get(i))
+                and (n := self.backend.get_node(it.scope))
+                and self.covers(token, n)
+            ]
+        return told
 
     def _may_quarantine(self, item: ContextItem, token: Token) -> None:
         """A quarantine's checks, before its lock and again under it: coverage, then `curate`."""

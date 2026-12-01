@@ -5,6 +5,8 @@ again under the lock, against the item as it stands there."""
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from egzos.container import OWNER, Container
@@ -118,6 +120,32 @@ def test_the_caller_learns_only_what_it_covers_and_the_chain_keeps_every_generat
     assert told == [source.id, back.id]  # reached through the copy it is not told of
     assert all(c.store.get(i.id).status == "quarantined" for i in (source, elsewhere, back))
     assert _quarantines(c)[-1]["details"]["affected"] == [source.id, elsewhere.id, back.id]
+
+
+def test_what_the_caller_is_told_is_read_under_the_lock_of_the_writes(box, monkeypatch):
+    c, owner, item = box
+    child = _derived(c, owner, item, "child")
+    atomic, get = c.backend.atomic, c.backend.get
+    held, read_while_held = [0], []
+
+    @contextlib.contextmanager
+    def counted():
+        with atomic():
+            held[0] += 1
+            try:
+                yield
+            finally:
+                held[0] -= 1
+
+    def read(item_id):
+        if item_id == child.id:
+            read_while_held.append(held[0] > 0)
+        return get(item_id)
+
+    monkeypatch.setattr(c.backend, "atomic", counted)
+    monkeypatch.setattr(c.backend, "get", read)
+    assert c.trust.quarantine(item, token=owner, actor=OWNER, reason="x") == [item.id, child.id]
+    assert read_while_held == [True]  # the one read of it that decides what the caller is told
 
 
 def test_a_deleted_item_on_the_way_is_walked_through_and_not_written_again(box):
