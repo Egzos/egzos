@@ -175,6 +175,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`ls` and `find` rows name the place's path in `--json`** (#524): each row keeps `scope`, the
+  id of the place the item is in, and gains `path`, that place's path, as `cd` and `pwd` answer
+  both. The rows were written to carry the path under `scope`, where the item's own field of that
+  name replaced it, so a reader of the JSON got the id and never the path the text shows. `ls`
+  also works each place's path out once for a listing, where it read the place's parents twice
+  for every item.
 - **A parked proposal shows its two places as they stand now** (`rest.md` §4.1's `<proposal>`,
   §4.5): `GET /v1/pending`, `egzoscore trust pending`, `egzoscore mv`'s gate line, the line after
   a decision, the lifeboat's pending page and the page a person decides on render `from_path`

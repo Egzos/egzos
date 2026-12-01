@@ -295,10 +295,17 @@ def ls(
         layers=[],
         withheld=held - len(rows),  # what the serving policy kept back, as the door records it
     )
+    paths: dict[str, str] = {}  # each place's path, worked out once for the listing
+    for n, _ in rows:
+        if n.id not in paths:
+            paths[n.id] = c.nodes.path(n)
     _out(
-        [{"scope": c.nodes.path(n), **without_lossy_inline(i.to_dict())} for n, i in rows],
+        [
+            {"scope": n.id, "path": paths[n.id], **without_lossy_inline(i.to_dict())}
+            for n, i in rows
+        ],
         "\n".join(
-            f"{i.id}  {i.kind:<10} {i.status:<10} {c.nodes.path(n)}  "
+            f"{i.id}  {i.kind:<10} {i.status:<10} {paths[n.id]}  "
             f"“{i.content.get('auto_title', '')}”"
             for n, i in rows
         )
@@ -374,13 +381,14 @@ def find(
         layers=[],
         withheld=0,
     )
+    paths = [c.nodes.path(n, known) for n, _ in hits]  # each result's path, worked out once
     _out(
         [
-            {"n": i + 1, "scope": c.nodes.path(n, known), **without_lossy_inline(item.to_dict())}
+            {"n": i + 1, "scope": n.id, "path": paths[i], **without_lossy_inline(item.to_dict())}
             for i, (n, item) in enumerate(hits)
         ],
         "\n".join(
-            f"%{i + 1:<3} {item.kind:<10} {item.status:<10} {c.nodes.path(n, known)}  "
+            f"%{i + 1:<3} {item.kind:<10} {item.status:<10} {paths[i]}  "
             f"“{item.content.get('auto_title', '')}”"
             for i, (n, item) in enumerate(hits)
         )
