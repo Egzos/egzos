@@ -78,7 +78,7 @@ from egzos.serving import readable, without_lossy_inline
 from egzos.store.blobs import ADDRESS_QUERY, PIECE, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, StoreError
-from egzos.store.nodes import AmbiguousRef, StructureError, valid_name
+from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
 from egzos.store.uploads import (
     LEASE_SECONDS,
     Admission,
@@ -945,6 +945,8 @@ def create_app(
         try:
             node = c.nodes.create(kind, name, parent, token=token, actor=token.owner,
                                   principal=token.principal)
+        except NameTaken:  # every refusal above is decided first; this one appends nothing
+            return _json(409, {"error": "name_taken"})
         except StructureError:
             d.probe(token, ref)
             return refusal()

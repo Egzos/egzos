@@ -28,6 +28,15 @@ class InvalidName(StructureError):
     """A place's name outside rest.md §4.5's rule: the door's `400`, refused on every surface."""
 
 
+class NameTaken(StructureError):
+    """A person's new project or thread whose name a live place of its kind beside it already
+    has (rest.md §4, `POST /v1/scopes`): the door's `409` `name_taken`; nothing is made."""
+
+
+#: The kinds of place whose names may not repeat beside one another (v0.7 §AQ).
+UNIQUE_NAMED = frozenset({"project", "thread"})
+
+
 #: rest.md §4.5: a place's name is 1 to this many Unicode scalar values.
 NAME_MAX = 255
 #: The characters with Unicode's Bidi_Control property (PropList.txt): ALM, LRM, RLM, the
@@ -59,6 +68,14 @@ def valid_name(name: object) -> bool:
         and name != "*"
         and not any(ch in "/:" or _barred(ch) or _surrogate(ch) for ch in name)
     )
+
+
+def name_key(name: str) -> str:
+    """The form in which two places' names are compared (rest.md §4, `POST /v1/scopes`): the
+    white space at both ends dropped (what `str.strip` drops), then Unicode's canonical caseless
+    match: decomposed (NFD), case folded, and composed again (NFC). Two names are the same name
+    where their keys are equal; a name is kept as given, and only compared in this form."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name.strip()).casefold())
 
 
 def valid_filename(name: object) -> bool:
@@ -179,6 +196,11 @@ class NodeService:
         with self.backend.atomic():  # the node and its entry, together (GHSA-2478-6jv5-83ff)
             if self.backend.get_node(parent.id) is None:  # read again under the lock (rest.md §4.8)
                 raise StructureError("scope not found")
+            if type in UNIQUE_NAMED:  # under the same lock, so two at once cannot both pass
+                key = name_key(name)
+                if any(name_key(n.name) == key
+                       for n in self.backend.list_nodes(parent=parent.id, type=type)):
+                    raise NameTaken("name_taken")
             self.backend.put_node(node)
             self.ledger.append(
                 "node.create",

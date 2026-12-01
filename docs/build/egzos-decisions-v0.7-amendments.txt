@@ -892,7 +892,8 @@ AK. AMENDMENT — A PERSON RENAMES AN ITEM OR A PLACE; THE DOOR SAYS WHAT IT
 
 [LATER]   Unique names among siblings, and which type of place may sit
           under which; left out because pure capture names inbox
-          threads from titles that may repeat.
+          threads from titles that may repeat (settled for threads and
+          projects in §AQ).
 
 [LATER]   Removing a place, in its own change (§AO removes an empty
           one; §AP one that holds things).
@@ -1601,6 +1602,56 @@ AP. AMENDMENT — REMOVING A PLACE THAT HOLDS THINGS (the Chief,
               its subject (storage.md §3.8).
 
 ================================================================================
+AQ. AMENDMENT — TWO THREADS, OR TWO PROJECTS, MAY NOT HAVE THE SAME NAME
+    (the Chief, 2026-11-30; rest.md §4, §4.5; Egzos/egzos#532)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-11-30. Recorded by the operator,
+          enacted by the merge of the contract change; the Chief may
+          veto by reverting.
+
+          The Chief's words, 2026-11-30, about 20:58 Pacific: "And 2
+          threads should not be able to have the same name. You should
+          alert for a change of name, or as in just show a little
+          notification that says you can't save this thread's name
+          because it's already exists."
+
+          The Chief's words the same evening, about 22:05 Pacific, asked
+          whether two projects are held to it too: "Projects 2. I want
+          every object to follow the same name rule, other than the
+          agents, as in items in the memory space."
+
+          His rule: two threads may not have the same name, nor two
+          projects; where one would, the screen shows a small notice
+          instead of saving. It answers, for threads and projects,
+          §AK's open question on unique names among siblings. What his
+          second sentence covers beyond threads and projects is not
+          settled here: the operator has asked him, and nothing is
+          built on it.
+
+[NOTE]    2026-11-30, the operator: readings of that ruling; the Chief
+          decided nothing here, and each is a1p, his to veto. rest.md
+          §4 and §4.5 carry them.
+
+          (a) "The same name": two names are the same where they are
+              equal once the white space at both ends is dropped, without
+              regard to capital and small letters, compared in Unicode's
+              composed form (its canonical caseless match).
+          (b) It holds among places with the same parent only: a thread
+              may bear the name of a thread in another project, and of
+              a project.
+          (c) Places that already share a name stay as they are: both
+              are listed, and either can be removed.
+          (d) Places the cloud makes by itself (the inbox, the threads a
+              capture opens) are made without the check; once made, a
+              place bears its name as any other does.
+          (e) The answer is 409 with {"error": "name_taken"} at the place
+              a person makes it (POST /v1/scopes), after every refusal
+              that route gives today, and it appends nothing. A rename
+              to a name already there is to be refused the same way once
+              a rename is served; moving a thread is not settled here.
+
+================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
 
@@ -1637,7 +1688,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
   [OPEN→CHIEF]: §AI's two (the new command's first version; signing its
   macOS builds); §AJ's two (the name a terminal shows by default; what
   its machine line holds by default); §AK's one (unique names among
-  siblings; removing a place that still holds things is settled in §AP).
+  siblings, settled for threads and projects in §AQ; removing a place that
+  still holds things is settled in §AP).
 
 ================================================================================
 END OF v0.7 AMENDMENT SET
