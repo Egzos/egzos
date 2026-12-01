@@ -133,6 +133,75 @@ def test_ls_answers_a_token_without_fetch_as_one_that_covers_nothing(home, capsy
     assert _ls_answers(c, capsys, monkeypatch, blind) == uncovered
 
 
+def test_ls_and_find_rows_keep_the_places_id_and_add_its_path(home, capsys):
+    """#524: a row's `scope` is the id of the place the item is in, as the item itself says, and
+    `path` is that place's path, as `cd` and `pwd` answer both; the text shows the path."""
+    c = Container(home)
+    owner = c.auth.interactive_token()
+    a = c.nodes.create("project", "alpha", c.nodes.user_root(), token=owner, **KW)
+    t = c.nodes.create("thread", "inner", a, token=owner, **KW)
+    in_a = c.store.add(body="river one", scope=a, promote=True, token=owner, **KW)
+    in_t = [c.store.add(body=f"river {n}", scope=t, promote=True, token=owner, **KW)
+            for n in (2, 3)]
+    captured = c.store.add(body="river four", token=owner, **KW)
+    queue = c.backend.get_node(c.backend.get(captured.id).scope)
+    at = {a.id: c.nodes.path(a), t.id: c.nodes.path(t), queue.id: c.nodes.path(queue)}
+    c.close()
+    assert at[t.id] == at[a.id] + "/thread:inner" and len(set(at.values())) == 3
+
+    def rows(argv):
+        code, out = _json(capsys, argv)
+        assert code == 0
+        return {(r["id"], r["scope"], r["path"]) for r in out}, out
+
+    listed, raw = rows(["ls", "--scope", at[t.id]])
+    assert listed == {(i.id, t.id, at[t.id]) for i in in_t}
+    assert raw[0]["kind"] == "memory" and raw[0]["content"]["body"].startswith("river")
+    assert rows(["ls", "--inbox"])[0] == {(captured.id, queue.id, at[queue.id])}
+    found, raw = rows(["find", "river"])
+    assert found == {(in_a.id, a.id, at[a.id]), *((i.id, t.id, at[t.id]) for i in in_t),
+                     (captured.id, queue.id, at[queue.id])}
+    assert sorted(r["n"] for r in raw) == [1, 2, 3, 4]
+    capsys.readouterr()
+    assert main(["ls", "--scope", at[t.id]]) == 0
+    assert capsys.readouterr().out.count(f" {at[t.id]}  ") == 2
+
+
+def test_ls_works_a_places_path_out_once_however_many_items_it_lists(home, capsys,
+                                                                      monkeypatch):
+    """#524: one place's path is read once for a listing, not twice for every item in it."""
+    from egzos.backends.sqlite import SqliteBackend
+
+    c = Container(home)
+    owner = c.auth.interactive_token()
+    a = c.nodes.create("project", "alpha", c.nodes.user_root(), token=owner, **KW)
+    few = c.nodes.create("thread", "few", a, token=owner, **KW)
+    many = c.nodes.create("thread", "many", a, token=owner, **KW)
+    c.store.add(body="one", scope=few, token=owner, **KW)
+    for n in range(5):
+        c.store.add(body=f"note {n}", scope=many, token=owner, **KW)
+    paths = {name: c.nodes.path(node) for name, node in (("few", few), ("many", many))}
+    c.close()
+    read: list[str] = []
+    real = SqliteBackend.get_node
+
+    def counting(self, node_id):
+        read.append(node_id)
+        return real(self, node_id)
+
+    monkeypatch.setattr(SqliteBackend, "get_node", counting)
+    counts = {}
+    for name, held in (("few", 1), ("many", 5)):
+        for argv in (["--json", "ls", "--scope", paths[name]], ["ls", "--scope", paths[name]]):
+            read.clear()
+            capsys.readouterr()
+            assert main(argv) == 0
+            said = capsys.readouterr().out
+            assert said.count(paths[name]) == held
+            counts[name, argv[0]] = len(read)
+    assert len(set(counts.values())) == 1, counts  # the same reads for one item and for five
+
+
 def test_credential_rm_reads_again_under_the_lock(home, capsys, monkeypatch):
     c = Container(home)
     c.backend.put_credential({
