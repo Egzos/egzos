@@ -97,15 +97,37 @@ def test_a_person_enrols_a_first_credential_with_the_button_and_a_fresh_sign_in(
     r = _enrol(door, sign(), SoftAuthenticator(EGZOS))
     assert len(_events(c, "context.fetch")) == reads  # nothing listed, nothing read
     assert r.status_code == 200 and set(r.json()["credential"]) == {
-        "id", "name", "created_at", "last_used"}
+        "id", "name", "rp_id", "created_at", "last_used"}
+    assert r.json()["credential"]["rp_id"] == "egzos.io"  # the host it was made at (#376)
     step_up, added = _events(c, "step_up")[-1], _events(c, "identity.credential")[-1]
     assert (step_up["details"]["proof"], step_up["details"]["outcome"]) == ("button", "confirmed")
     assert step_up["details"]["act"] == "credential.add" and step_up["seq"] < added["seq"]
     assert (added["details"]["op"], added["details"]["outcome"]) == ("add", "added")
     listed = door.get("/v1/credentials", headers=sign()).json()["credentials"]
     assert [x["name"] for x in listed] == ["phone"] and "public_key" not in listed[0]
+    assert listed[0]["rp_id"] == "egzos.io"
     assert _events(c, "context.fetch")[-1]["details"]["read"] == "credentials"
     assert c.backend.list_credentials(ALICE)[0]["rp_id"] == "egzos.io"
+
+
+def test_the_list_names_the_host_each_key_was_made_at(c, door, sign):
+    """rest.md §4.3 (#376): a person's keys of every origin are listed, each with the host of the
+    origin it was made at, which is the one a first leg offers it at."""
+    _enrol(door, sign(), SoftAuthenticator(EGZOS))
+    c.backend.put_credential({
+        "id": "01J00000000000000000000000", "person": ALICE, "credential_id": "Y3JlZA",
+        "public_key": "a2V5", "sign_count": 0, "rp_id": "box.localhost", "name": "at home",
+        "created_at": "2026-11-14T00:00:00Z", "last_used": None, "removed": False})
+    listed = door.get("/v1/credentials", headers=sign()).json()["credentials"]
+    assert sorted((x["name"], x["rp_id"]) for x in listed) == [
+        ("at home", "box.localhost"), ("phone", "egzos.io")]
+    assert all(set(x) == {"id", "name", "rp_id", "created_at", "last_used"} for x in listed)
+    # A first leg at this origin offers the key made at its host and not the other, as the list
+    # lets a client foresee.
+    here = {x["rp_id"]: x["id"] for x in listed}["egzos.io"]
+    made = {r["rp_id"]: r["credential_id"] for r in c.backend.list_credentials(ALICE)}
+    first = door.delete(f"/v1/credentials/{here}", headers=sign()).json()
+    assert [k["id"] for k in first["webauthn"]["allowCredentials"]] == [made["egzos.io"]]
 
 
 @pytest.mark.parametrize("buttons", ["true", "false"])

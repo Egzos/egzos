@@ -720,8 +720,10 @@ the CLI or the lifeboat (`identity.md` §4).
   `last_seen` read the same way, null for a terminal not used yet; one that said what kind of
   machine it is also carries `"machine"` (below), and an ended one `"ended_at"`, read from its
   `identity.revoke`. `<credential>` is
-  `{"id", "name", "created_at", "last_used"}` — never the public key
-  or the credential id's bytes. `<entry-line>` is `{"ts", "event", "subject", "scope"}`, with no
+  `{"id", "name", "rp_id", "created_at", "last_used"}` — never the public key
+  or the credential id's bytes. `rp_id` is the host of the origin the key was made at; a key is
+  asserted only at an origin of that host (`identity.md` §5), so a client can tell the keys a
+  first leg here will offer from those it will not (**a1p**, #376). `<entry-line>` is `{"ts", "event", "subject", "scope"}`, with no
   chain position, which would count the lines the reader cannot see (the log's omission rule
   below). The log's `limit` is 1 to 200, 50 when absent; any other value is §3's `400`. **a1p.**
 - **`sub` in a query** names the person a registration or credential belongs to. Absent, it is the

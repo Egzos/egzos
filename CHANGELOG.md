@@ -79,6 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A listed credential names the host it was made at** (`rest.md` §4.3, #376): `<credential>`
+  gains `rp_id`, the host of the origin the key was made at, on `GET /v1/credentials` and on the
+  answer that registers one. A key is asserted only at an origin of the host it was made at,
+  and the list holds a person's keys of every origin, so a client could not tell which of them a
+  first leg would offer. Additive: a client that does not know the key ignores it.
 - **Two threads, or two projects, beside each other may not have the same name** (`rest.md` §4,
   §4.5; v0.7 §AQ; #532): `POST /v1/scopes` for a project or a thread whose name a live place of the
   same type with the same parent already has answers `409` `{"error":"name_taken"}` to a caller that
