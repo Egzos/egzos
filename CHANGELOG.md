@@ -202,6 +202,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`egzoscore web` opens in Safari** (#205): the hand-off that gives the browser its session on
+  the launch's private `<random>.localhost` address now answers with a small page that moves on
+  to `/` by itself, where it answered with a redirect. WebKit leaves a `SameSite=Strict` cookie
+  out of the request a redirect makes when the browser came by a redirect from another site, so
+  Safari was handed the session and then shown "Nothing here". The cookie, the single-use launch
+  key and the single-use hand-off are unchanged. A browser that goes back to the hand-off's
+  address with its session is sent on to `/`.
 - **A quarantine reaches every generation derived from the item** (`container.md` §5, #486):
   quarantining an item quarantines each item derived from it, each item derived from one of those,
   and so on, with reason `derived from <id>`, the id of the item the quarantine was made on. An

@@ -7,7 +7,9 @@ the container, FastAPI + Jinja + htmx, no JS toolchain, tokens as CSS variables 
 
 The URL opened at launch carries a per-launch key, and the key works ONCE: the first browser to
 open it is handed to this launch's own host, `<random>.localhost`, and gets the session there (an
-HttpOnly, host-only cookie, a different value); the key is dead, so a copy read later from the
+HttpOnly, host-only cookie, a different value) with a page that moves on to `/` by itself, never
+a redirect, which would leave the cookie out in a browser that counts the hand-off's change of
+site against it (WebKit); the key is dead, so a copy read later from the
 launcher's argv or a terminal opens nothing. The session lives on the random host because a
 browser does not isolate cookies by port: a cookie for 127.0.0.1 would reach every other server
 on 127.0.0.1 the owner's browser visits. The label is minted in this process and never printed.
