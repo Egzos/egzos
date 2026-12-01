@@ -484,18 +484,36 @@ class TrustEngine:
             item.trust = {"status": "quarantined", "reason": reason, "at": now_iso()}
             item.lifecycle = mutated(item.lifecycle, now_iso())  # context-item.md §6
             self.backend.put(item)
-            # propagates immediately to descendants via derived_from (v0.3 §5)
-            for other in self._all_items():
-                if (other.provenance.get("derived_from") == item.id
-                        and other.status != "quarantined"):
-                    other.trust = {
-                        "status": "quarantined",
-                        "reason": f"derived from {item.id}",
-                        "at": now_iso(),
-                    }
-                    other.lifecycle = mutated(other.lifecycle, now_iso())
-                    self.backend.put(other)
-                    affected.append(other.id)
+            # propagates immediately to descendants via derived_from (v0.3 §5): every generation,
+            # a generation at a time. One already quarantined keeps its own reason, a deleted one
+            # is not written again, and both are walked through; a chain of sources that comes
+            # back on itself is walked once.
+            made_from: dict[str, list[ContextItem]] = {}
+            places = [n.id for n in self.backend.list_nodes()]
+            for other in self.backend.query(places, include_tombstoned=True):
+                source = other.provenance.get("derived_from")
+                if isinstance(source, str):
+                    made_from.setdefault(source, []).append(other)
+            reached, generation = {item.id}, [item.id]
+            while generation:
+                following: list[str] = []
+                for source in generation:
+                    for other in made_from.get(source, ()):
+                        if other.id in reached:
+                            continue
+                        reached.add(other.id)
+                        following.append(other.id)
+                        if other.status == "quarantined" or other.lifecycle.get("tombstoned"):
+                            continue
+                        other.trust = {
+                            "status": "quarantined",
+                            "reason": f"derived from {item.id}",
+                            "at": now_iso(),
+                        }
+                        other.lifecycle = mutated(other.lifecycle, now_iso())
+                        self.backend.put(other)
+                        affected.append(other.id)
+                generation = following
             self.ledger.append(
                 "trust.quarantine",
                 actor=actor,

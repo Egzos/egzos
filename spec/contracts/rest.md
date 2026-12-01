@@ -1544,7 +1544,8 @@ already share a name is still refused as ambiguous (§3).
   body's `name` and, as on every act on an item, to the item's version, `scope` and
   `trust.status` (§4.2 item 3), so a second leg that names another, or finds the item changed, is
   §4.2's `mismatch`. What a challenge on an item is bound to moves only by an act its own rule
-  admits and the chain records, on the item or, for a quarantine, on the item it was copied from:
+  admits and the chain records, on the item or, for a quarantine, on any item it was derived from
+  (`container.md` §5):
   a rename, a promote, a move, a quarantine. A title pass, where one runs, moves the version with
   the title it writes (§4.2 item 3). So any principal whose rule admits such an act, an
   agent holding `organize` among them and a terminal as its person, can keep a person's confirm
