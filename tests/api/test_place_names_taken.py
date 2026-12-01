@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 """Two projects or two threads beside each other never bear the same name (rest.md §4,
 `POST /v1/scopes`; v0.7 §AQ): a person's new one whose name a live place of its kind beside it
-has is answered `409` `name_taken` and nothing is made. Names compare with the ends' white space
-dropped, without regard to case, in composed form. Places that already share a name stay."""
+has is answered `409` `name_taken` if the caller holds `fetch`, else §3's refusal; each appends
+§4's probe and nothing is made. Names compare with the ends' white space dropped, without regard
+to case, in composed form. Places that already share a name stay."""
 
 from __future__ import annotations
 
@@ -47,13 +48,14 @@ def _make(door, token, kind, name, parent=None):
 
 def test_a_name_already_beside_it_is_refused_and_nothing_is_made(c, door):
     assert _make(door, c.owner, "project", "Health").status_code == 200
-    before, entries = c.backend.list_nodes(), c.ledger.tail(1)[-1]["seq"]
+    before = c.backend.list_nodes()
     for given in ("Health", "health", "HEALTH", "  health ", "health\u3000"):
-        r = _make(door, c.owner, "project", given)
+        entries = c.ledger.tail(1)[-1]["seq"]
+        r = _make(door, c.owner, "project", given)  # the owner holds `fetch`
         assert (r.status_code, r.content) == (409, NAME_TAKEN)
         assert r.headers["cache-control"] == "no-store"
+        assert [e["event"] for e in c.ledger.tail(2) if e["seq"] > entries] == ["context.fetch"]
     assert c.backend.list_nodes() == before
-    assert c.ledger.tail(1)[-1]["seq"] == entries  # the answer appends nothing
 
 
 def test_a_composed_and_a_decomposed_spelling_are_one_name(c, door):
@@ -122,6 +124,23 @@ def test_the_refusals_of_today_come_before_it(c, door):
     plain = c.auth.mint(principal="client", owner=OWNER, client="probe", role="contributor",
                         scopes=["*"], actor=OWNER, by_principal="interactive")
     assert _make(door, plain, "org", "o").content == NOT_FOUND  # above the floor, no `admin`
+
+
+def test_a_caller_without_fetch_is_answered_as_a_refusal(c, door):
+    mine = _make(door, c.owner, "project", "mine").json()["node"]["id"]
+    blind = c.auth.mint(principal="client", owner=OWNER, client="b", role="contributor",
+                        scopes=[mine], actor=OWNER, by_principal="interactive")
+    blind.capabilities = ["remember"]  # may write, may not list places
+    c.backend.put_token(blind)
+    assert _make(door, blind, "thread", "t", mine).status_code == 200
+    answers = []
+    for parent in (mine, "nosuch"):  # a taken name, then a parent it does not cover
+        before, entries = c.backend.list_nodes(), c.ledger.tail(1)[-1]["seq"]
+        r = _make(door, blind, "thread", "T", parent)
+        answers.append((r.status_code, r.content, sorted(r.headers.items())))
+        assert c.backend.list_nodes() == before
+        assert [e["event"] for e in c.ledger.tail(2) if e["seq"] > entries] == ["context.fetch"]
+    assert answers[0] == answers[1] and answers[0][:2] == (404, NOT_FOUND)
 
 
 def test_mk_prints_a_plain_line_on_the_refusal(tmp_path, monkeypatch, capsys):

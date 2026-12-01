@@ -352,10 +352,10 @@ drops), then decomposed (NFD), case folded and composed again (NFC), which is Un
 caseless match; a name is still kept as given (§4.5). The check is made in the write lock in which
 the place is written, so two requests at once never both make it, and only after every refusal this
 route gives today: a caller that does not cover the parent, or may not make that type there, gets
-§3's refusal and §4's probe whatever is there. The answer appends nothing, as `409`
-`{"error":"not_empty"}` without `"removes"` appends nothing (§4.8). It carries no id and no path:
-whoever covers the parent and holds `fetch` there can list its places (§4.1 item 5), so it names
-nothing such a caller could not list, and a caller without `fetch` is told no name it did not give.
+§3's refusal and §4's probe whatever is there. The `409` is answered only to a caller that holds
+`fetch`, the one that can list the parent's places (§4.1 item 5); it carries no id and no path. Any
+other caller whose make meets a taken name gets §3's refusal, the same status, bytes and headers as
+this route's other refusals. Either answer appends §4's probe, as this route's other refusals do.
 A removed place's name is free again. Places that already share a name stay as they are, listed and
 removable; a place the door makes by itself, the inbox or a thread a capture opens (`container.md`
 §2), is made without this check and, once made, bears its name as any other place does. For an

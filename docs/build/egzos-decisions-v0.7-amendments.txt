@@ -1647,9 +1647,13 @@ AQ. AMENDMENT — TWO THREADS, OR TWO PROJECTS, MAY NOT HAVE THE SAME NAME
               place bears its name as any other does.
           (e) The answer is 409 with {"error": "name_taken"} at the place
               a person makes it (POST /v1/scopes), after every refusal
-              that route gives today, and it appends nothing. A rename
-              to a name already there is to be refused the same way once
-              a rename is served; moving a thread is not settled here.
+              that route gives today, to a caller that holds fetch (the
+              one that can list the parent's places). Any other caller
+              gets that route's refusal, the same status, bytes and
+              headers as its other refusals. Either answer appends the
+              probe that route's other refusals append. A rename to a
+              name already there is to be refused the same way once a
+              rename is served; moving a thread is not settled here.
 
 ================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)

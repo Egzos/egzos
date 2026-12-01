@@ -81,8 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Two threads, or two projects, beside each other may not have the same name** (`rest.md` §4,
   §4.5; v0.7 §AQ; #532): `POST /v1/scopes` for a project or a thread whose name a live place of the
-  same type with the same parent already has answers `409` `{"error":"name_taken"}`; nothing is made
-  and nothing is appended. Two names are the same once the white space at both ends is dropped and
+  same type with the same parent already has answers `409` `{"error":"name_taken"}` to a caller that
+  holds `fetch`, and to any other caller the route's `404` refusal; either appends the route's probe
+  and nothing is made. Two names are the same once the white space at both ends is dropped and
   they are compared by Unicode's canonical caseless match. The check is made in the write lock in
   which the place is written, after every refusal the route gives today. `egzoscore mk` prints one
   plain line. A removed place's name is free again; places that already share a name stay as they

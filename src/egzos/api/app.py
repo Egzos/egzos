@@ -945,10 +945,10 @@ def create_app(
         try:
             node = c.nodes.create(kind, name, parent, token=token, actor=token.owner,
                                   principal=token.principal)
-        except NameTaken:  # every refusal above is decided first; this one appends nothing
-            return _json(409, {"error": "name_taken"})
-        except StructureError:
+        except StructureError as e:  # a taken name only after every refusal above
             d.probe(token, ref)
+            if isinstance(e, NameTaken) and token.has("fetch"):  # one that could list them
+                return _json(409, {"error": "name_taken"})
             return refusal()
         made = d.node(node)
         if not token.has("fetch"):
