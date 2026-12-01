@@ -1653,7 +1653,8 @@ AQ. AMENDMENT — TWO THREADS, OR TWO PROJECTS, MAY NOT HAVE THE SAME NAME
               headers as its other refusals. Either answer appends the
               probe that route's other refusals append. A rename to a
               name already there is to be refused the same way once a
-              rename is served; moving a thread is not settled here.
+              rename is served; a thread moved into a project that has
+              a thread of its name is refused as §AS (h) reads it.
 
 ================================================================================
 AR. THE CHIEF'S YES UNDER §R — THE OPEN-TIME SWEEP'S TWO OBJECT-STORE
@@ -1711,6 +1712,86 @@ AR. THE CHIEF'S YES UNDER §R — THE OPEN-TIME SWEEP'S TWO OBJECT-STORE
           it reads.
 
 ================================================================================
+AS. AMENDMENT — MOVING A THREAD TO ANOTHER PROJECT (the Chief,
+    2026-11-29; rest.md §4, §4.1, §4.2, §4.3, §4.6, §4.8;
+    capabilities.md §1; container.md §2; events.md §1)
+================================================================================
+
+[DECIDED] The Chief's words, 2026-11-29, quoted as he gave them and
+          nothing more; recorded by the operator. Each rule the
+          contracts take from them is carried marked not running until
+          its code lands.
+
+          (1) 2026-11-29: "I would like the dynamic button to also have
+              the capability to move a thread from one project to
+              another project, or move a project from one team to
+              another team. So moving sublayers from one environment to
+              another environment."
+
+          (2) 2026-11-29, asked who may move a place: "who may move a
+              place? I might only move the place, but an agent can be
+              able to move a copy of a project, of an entire project or
+              thread or team or whatever. And yeah, a move that shows it
+              to new people, asks for confirming."
+
+          (3) 2026-11-29: "teams are not drawn, but we have other layers
+              that should be drawn, but at the moment I'm not too worried
+              about that, so don't worry about drawing the teams at the
+              moment."
+
+          What the contracts carry as his: a thread moves from one
+          project to another project (1); a move that shows it to new
+          people asks for confirming (2). Nothing else in this section
+          is his decision.
+
+[NOTE]    2026-11-30, the operator: bindings on those words, settled
+          before their code is built; the Chief decided nothing here,
+          and each is a1p, his to veto. Each was put to the Chief on
+          2026-11-30 and is not yet answered. rest.md §4, §4.1, §4.2 and
+          §4.8 carry them.
+
+          (a) The person who made the thread moves it, as rest.md §4.8
+              reads who made a place for its removal (put to the Chief
+              on 2026-11-30; not yet answered).
+          (b) A thread that holds an item that is another person's, or
+              an item its mover cannot read, does not move (put to the
+              Chief on 2026-11-30; not yet answered).
+          (c) A move that only takes the thread out of someone's sight
+              is not asked first; its answer says how many no longer see
+              it (put to the Chief on 2026-11-30; not yet answered).
+          (d) A thread moves out of the inbox into a project, and never
+              into the inbox (put to the Chief on 2026-11-30; not yet
+              answered).
+          (e) This change moves a thread that has no place under it, into
+              a project. A project does not move in this change, and
+              nothing moves into a team (put to the Chief on 2026-11-30;
+              not yet answered).
+          (f) No agent and no tool moves a place. An agent moving a copy
+              of a place (his words in (2)) is a later change of its
+              own; this section does not provide it (put to the Chief on
+              2026-11-30; not yet answered).
+          (g) Further bindings of the operator's, not put as questions:
+              the route and its answers; that the confirm is rest.md
+              §4.2's, with who newly sees the thread computed as
+              container.md §6's audience delta; that a move which widens
+              needs publish, as an item's move does; one answer for every
+              refusal of a thread the caller covers; the removal's bound
+              on what one move reads; that a save checks again, where it
+              lands, that its writer still covers the place; that the
+              answer's count of who no longer sees the thread counts only
+              the grants and registrations the mover may see (rest.md
+              §4.3); and the feature word scopes.move.
+          (h) A thread is not moved into a project that has a live
+              thread of the same name, "the same" as §AQ (a) reads it.
+              That rule is the Chief's (§AQ, 2026-11-30: "2 threads
+              should not be able to have the same name"). The operator's
+              reading of it for the move: nothing moves, and the answer
+              is 409 with {"error": "name_taken"}, carrying no id and no
+              path, after every check that answers cannot_move and
+              before the one that needs publish; every caller that can
+              move holds fetch, so it can list that project already.
+
+================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
 
@@ -1729,7 +1810,9 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
      and an approved agent's file kept at once,
      an agent's terms as its person's choice on the consent screen,
      the place for an agent's removed file's bytes,
-     an approved agent sorting what it saves
+     an approved agent sorting what it saves,
+     removing a place that holds things, a person moving a thread to
+     another project
   5. egzos-handoff.txt
   6. egzos-build-plan-v1.2.txt
 
@@ -1747,8 +1830,10 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
   [OPEN→CHIEF]: §AI's two (the new command's first version; signing its
   macOS builds); §AJ's two (the name a terminal shows by default; what
   its machine line holds by default); §AK's one (unique names among
-  siblings, settled for threads and projects in §AQ; removing a place that
-  still holds things is settled in §AP).
+  siblings, settled for threads and projects in §AQ, a move included,
+  §AS; removing a place that still holds things is settled in §AP);
+  §AS's six (the operator's bindings (a) to (f), put to the Chief on
+  2026-11-30; not yet answered).
 
 ================================================================================
 END OF v0.7 AMENDMENT SET

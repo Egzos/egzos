@@ -100,13 +100,14 @@ name is:
 A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
 them.
 
-**Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**). This joins the
-table above, its count and `_types.py`'s `Event` together, on the day code appends it (`node.remove`
+**Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**; `node.move`,
+`rest.md` §4.8, v0.7 §AS, is **a1p**, **not running**). Each joins the table above, its count and `_types.py`'s `Event` together, on the day code appends it (`node.remove`
 joined it with the removal of an empty place):
 
 | name | appended when | `subject` · `scope` · `details` |
 |---|---|---|
 | `node.keep` | a person keeps a place an agent made | the node · its parent · `made_by`, the agent that made the place |
+| `node.move` | a person moves a thread into another project | the node · its new parent · `type`, `name`, `from`, the parent it left, and `to`, the parent it now has |
 
 A `name` is untrusted display data, as `node.create`'s is; every reader escapes it.
 

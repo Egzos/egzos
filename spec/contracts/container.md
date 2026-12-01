@@ -67,7 +67,10 @@ where an agent made or named it (`rest.md` §4.8; **decided, not running**, v0.7
 `removed_at` once a person removed it (**a1p**, **running**): **the parent pointer is the only
 location state**, and the path is derived by walking it (`NodeService.path`). Moving a node is a
 metadata update — zero bytes move (v0.4 §16). Each ancestor renders root-first as `type:name`,
-except `global`, which renders bare: `user:self/org:acme/project:p`. **running.** `resolve_ref` accepts **either a node id or a path tail** — `project:health`,
+except `global`, which renders bare: `user:self/org:acme/project:p`. **running.** A person moves a
+thread into another project only as `rest.md` §4.8 has it, and no other node moves; the move
+changes the thread's parent alone, so its path, and every path beneath it, names its new project
+at once, to whoever reads it (v0.7 §AS; **a1p**, **not running**). `resolve_ref` accepts **either a node id or a path tail** — `project:health`,
 `user:self/project:health`, or the bare `health`. A tail matches when each segment equals the full
 `type:name` label or the name alone, against the same number of trailing path segments. **running.**
 
