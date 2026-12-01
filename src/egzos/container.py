@@ -171,13 +171,26 @@ class Container:
         return self.backend.get_token(token.id)
 
     # -- the container-config object (container.md §8) ------------------------------------------
-    def config_value(self, key: str) -> Any:
+    def config_value(self, key: str, stored: dict[str, Any] | None = None) -> Any:
         """The value of a wire key as set, or its default. Absence is tested by absence, never by
-        truthiness (`CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY`): an empty string set is a value."""
-        stored = self.backend.get_config()
+        truthiness (`CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY`): an empty string set is a value.
+        `stored` is a read of the config already made (`settings`); without it the store is read."""
+        stored = self.backend.get_config() if stored is None else stored
         if key in stored:
             return stored[key]
         return CONTAINER_CONFIG_DEFAULTS[CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY[key]]  # type: ignore[literal-required]
+
+    def settings(self) -> Callable[[str], Any]:
+        """`config_value` over one read of the config, made at the first key asked: what one
+        request's door reads (rest.md §2), held by it alone and never past that request, so a
+        setting changed since is read by the next request."""
+        held: list[dict[str, Any]] = []
+
+        def value(key: str) -> Any:
+            if not held:
+                held.append(self.backend.get_config())
+            return self.config_value(key, held[0])
+        return value
 
     def set_config(self, key: str, value: Any, *, token: Token) -> Any:
         """Set a key: an `admin` act over the whole container, from a person (§8), recorded by

@@ -21,6 +21,7 @@ that person, with the grant as it stands, under the terminal's own id and marked
 
 from __future__ import annotations
 
+import copy
 import ipaddress
 import json
 import re
@@ -458,6 +459,14 @@ class Identity:
         self.ancestors = ancestors
         self._jwks_for = jwks or self._jwks
         self._jwks_cache: dict[str, Jwks] = {}
+
+    def reading(self, config: Callable[[str], Any]) -> Identity:
+        """This service with its settings read from `config`, one request's read of them, for
+        that request's credential check alone: the copy is its caller's and goes with it. The
+        store, the ledger and the provider's keys are the same objects."""
+        view = copy.copy(self)
+        view.config = config
+        return view
 
     def _jwks(self, url: str) -> Jwks:
         cached = self._jwks_cache.get(url)
