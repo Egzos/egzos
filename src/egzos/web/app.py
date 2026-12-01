@@ -62,6 +62,7 @@ from egzos.authz.presence import (
 from egzos.authz.values import same as _same
 from egzos.backends.base import malformed
 from egzos.container import OWNER, Container, passing
+from egzos.model import Node
 from egzos.serving import exact_inline
 from egzos.store.find import QueryError, find, shown
 from egzos.trust import TrustError, said
@@ -558,8 +559,9 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
     async def home(request: Request, q: str = "", cursor: str | None = None):
         token = boat.token()
         invalid = False
+        known: dict[str, Node] = {}  # the places the search read: each row's path is from them
         try:
-            hits = find(boat.c, token, q)
+            hits = find(boat.c, token, q, known)
         except QueryError:
             hits, invalid = [], True
         start = boat.offset(q, cursor)
@@ -569,7 +571,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         boat.read("search", query=q or None, items=[i.id for _, i in page])
         rows = []
         for node, item in page:
-            path = boat.c.nodes.path(node)
+            path = boat.c.nodes.path(node, known)
             rows.append({
                 "id": item.id,
                 "kind": item.kind,

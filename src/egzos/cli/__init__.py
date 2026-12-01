@@ -355,8 +355,9 @@ def find(
     c = _container()
     token = c.require_token()
     query = " ".join([description, *(f"kind:{k}" for k in kind)])
+    known: dict[str, Node] = {}  # the places the search read: each result's path is from them
     try:
-        hits = run_find(c, token, query)
+        hits = run_find(c, token, query, known)
     except QueryError:
         _fail("That query isn't valid. Check the prefixes: kind: scope: trust: tag: key: ring:")
     mapping = {str(i + 1): item.id for i, (_, item) in enumerate(hits)}
@@ -375,11 +376,11 @@ def find(
     )
     _out(
         [
-            {"n": i + 1, "scope": c.nodes.path(n), **without_lossy_inline(item.to_dict())}
+            {"n": i + 1, "scope": c.nodes.path(n, known), **without_lossy_inline(item.to_dict())}
             for i, (n, item) in enumerate(hits)
         ],
         "\n".join(
-            f"%{i + 1:<3} {item.kind:<10} {item.status:<10} {c.nodes.path(n)}  "
+            f"%{i + 1:<3} {item.kind:<10} {item.status:<10} {c.nodes.path(n, known)}  "
             f"“{item.content.get('auto_title', '')}”"
             for i, (n, item) in enumerate(hits)
         )

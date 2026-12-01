@@ -430,8 +430,11 @@ class Door:
     def node(self, node: Node) -> dict[str, Any]:
         return place(self.c, node)
 
-    def entry(self, item: dict[str, Any], node: Node, shadowed_by: str | None = None) -> dict:
-        return {"item": without_lossy_inline(item), "layer": self.c.nodes.path(node),
+    def entry(self, item: dict[str, Any], node: Node, shadowed_by: str | None = None,
+              known: dict[str, Node] | None = None) -> dict:
+        """One item as the door answers it. `known` is the places a caller already read: the
+        path is named from them, and only a parent not among them is read."""
+        return {"item": without_lossy_inline(item), "layer": self.c.nodes.path(node, known),
                 "layer_type": node.type, "shadowed_by": shadowed_by}
 
     def readable(self, token: Token, item, node: Node) -> bool:
@@ -652,11 +655,12 @@ def create_app(
         if not token.has("fetch"):
             d.probe(token, None)
             return refusal()
-        hits = find(c, token, query)
+        known: dict[str, Node] = {}  # the places the search read: each result's path is from them
+        hits = find(c, token, query, known)
         c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
                         subject=None, scope=None, client=token.client, query=q,
                         items=[i.id for _, i in hits], layers=[], withheld=0)
-        return _json(200, {"items": [d.entry(i.to_dict(), n) for n, i in hits]})
+        return _json(200, {"items": [d.entry(i.to_dict(), n, known=known) for n, i in hits]})
 
     @app.get("/v1/items/{item_id}")
     async def item(request: Request, item_id: str):

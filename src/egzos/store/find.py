@@ -24,6 +24,11 @@ from egzos.store.nodes import AmbiguousRef
 
 PREFIXES = ("kind", "scope", "trust", "tag", "key", "ring")
 _WORD = re.compile(r"^([a-z]+):(.*)$")
+#: How many places one `query` is asked about. sqlite binds a parameter for each of them, and its
+#: older builds take at most 999 in one statement (Postgres takes them as one array), so a search
+#: asks in pieces of this many, which leaves the rest of that bound to the statement's other
+#: parameters, and works on a cloud of any size.
+PLACES_A_QUERY = 500
 
 
 class QueryError(ValueError):
@@ -84,13 +89,25 @@ def shown(container, token: Token, item: ContextItem, node: Node) -> bool:
     return curator or bool(container.resolver.serve(item, node))
 
 
-def find(container, token: Token, q: str | Query) -> list[tuple[Node, ContextItem]]:
+def find(
+    container, token: Token, q: str | Query, known: dict[str, Node] | None = None
+) -> list[tuple[Node, ContextItem]]:
     """Every item the token covers that matches, newest first. Quarantined items are never served
     in any query. A client principal is served under the serving policy; the interactive owner sees
-    every covered item with its trust label (the labels and the promotion queue are the control)."""
+    every covered item with its trust label (the labels and the promotion queue are the control).
+
+    The places are read once and the store is asked for all of them together, `PLACES_A_QUERY`
+    at a time: what the token covers and what lies under a `scope:` are worked out from that one
+    read, the places as they stood at the search's start, and no longer from a read of each
+    place's parents on its own. Where `known` is given, every place read is put into it, so that
+    a caller names each result's place (`NodeService.path`) from the same read."""
     query = parse(q) if isinstance(q, str) else q
     c = container
-    nodes = [n for n in c.backend.list_nodes() if c.trust.covers(token, n)]
+    every = c.backend.list_nodes()
+    if known is not None:
+        known.update((n.id, n) for n in every)
+    covered = c.trust.covered(token, every)
+    nodes = [n for n in every if n.id in covered]
     if query.scope is not None:
         try:
             roots = [c.nodes.resolve_ref(query.scope, token)]
@@ -101,20 +118,26 @@ def find(container, token: Token, q: str | Query) -> list[tuple[Node, ContextIte
         root_ids = {r.id for r in roots if r is not None}
         if not root_ids:
             return []  # absent and uncovered answer alike
-        nodes = [n for n in nodes if root_ids & {a.id for a in c.nodes.ancestors(n)}]
+        inside = c.nodes.within(root_ids, every)
+        nodes = [n for n in nodes if n.id in inside]
     if query.ring is not None:
         nodes = [n for n in nodes if n.type == query.ring]
     text = " ".join(query.text) or None
+    at = {n.id: n for n in nodes}
+    ids = list(at)
     hits: list[tuple[Node, ContextItem]] = []
-    for n in nodes:
-        for item in c.backend.query([n.id], kinds=query.kinds or None, key=query.key, text=text):
+    for first in range(0, len(ids), PLACES_A_QUERY):
+        asked = ids[first : first + PLACES_A_QUERY]
+        for item in c.backend.query(asked, kinds=query.kinds or None, key=query.key, text=text):
             if item.status == "quarantined":
                 continue
             if query.trust and item.status != query.trust:
                 continue
             if query.tags and not set(query.tags) <= set(item.tags or []):
                 continue
-            if shown(c, token, item, n):
-                hits.append((n, item))
+            if shown(c, token, item, at[item.scope]):
+                hits.append((at[item.scope], item))
+    # The order is the sort's alone: no two items share an id, so neither the order the places
+    # were read in nor the pieces they were asked in can show.
     hits.sort(key=lambda t: (t[1].lifecycle.get("updated_at", ""), t[1].id), reverse=True)
     return hits

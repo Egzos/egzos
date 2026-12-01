@@ -69,6 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A search reads the places once and asks the store for all of them together** (`rest.md`
+  §4.1, `GET /v1/find`, the command line's `find`, the lifeboat's search; #514): `find` asked the
+  store for items once for every place it searched, and each of its callers then named every
+  result's place by reading that place's parents again, the command line twice, so the calls one
+  search made grew with the places and with the results. It now works out what the token covers
+  and what lies under a `scope:` from its one read of the places, asks the store for all the
+  places it searches together, 500 at a time, and hands the places it read to its caller, which
+  names each result's place from them. Beside looking a `scope:` up, a search makes one
+  `list_nodes` and one `query` for each 500 places, however many results there are: on a cloud
+  of 9 places with 4 results, 2 calls, where `find` made 10 and the door 8 more. What a search
+  answers and its order are as before; what the token covers, what lies under a `scope:` and
+  each result's path now come from the one read of the places at the search's start, where each
+  was read on its own, so they can differ only where a place is written while the search runs.
 - **The door logs an `internal` answer, and a `busy` for want of a connection** (`rest.md` §3;
   #509): for `internal`, one error line naming the failure's class, and its frames at debug, never
   its message, as the MCP tools and the command line log theirs (#338); until now the door
