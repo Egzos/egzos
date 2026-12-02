@@ -244,6 +244,55 @@ def test_the_open_time_sweep_ends_an_unfinished_upload_by_its_names_rule(home, c
     assert uploads.sweep() == 2 and sorted(ended) == ["lapsed", "old"]
 
 
+@pytest.mark.parametrize("meanwhile", ["renewed", "still lapsed", "busy", "live all along"])
+def test_the_sweep_ends_nothing_on_marks_read_with_no_lock(home, clock, monkeypatch, meanwhile):
+    """With nothing staged, the sweep's first look at the marks takes no lock. What that look
+    calls stale is ended only on a second read under the lock, which waits for a renewal still
+    being written: a mark renewed in between spares its upload, a lock not taken in time ends
+    nothing, and where nothing looks stale the lock is never taken."""
+    uploads = home().uploads
+    name = ulid(int(clock.now * 1000))
+    record = uploads.open(TERMINAL, scope=PLACE, **SHAPE)
+
+    def mark(until: float) -> None:
+        uploads.backend.put_upload({**uploads.backend.get_upload(record["id"]), "receiving": {
+            "by": name, "until": until, "admitted": True}})
+
+    mark(clock.now + 60 if meanwhile == "live all along" else clock.now - SWEEP_GRACE_SECONDS - 1)
+    ended: list[str] = []
+    looks: list[bool] = []  # each look at the marks: whether the lock was held for it
+    atomic, marks, held = uploads.backend.atomic, uploads._marks, [0]
+
+    @contextlib.contextmanager
+    def counted():
+        if meanwhile == "busy" and looks:
+            raise StorageBusy("a writer holds the lock past its bound")
+        with atomic():
+            held[0] += 1
+            try:
+                yield
+            finally:
+                held[0] -= 1
+
+    def look():
+        looks.append(held[0] > 0)
+        found = marks()
+        if len(looks) == 1 and meanwhile == "renewed":
+            mark(clock.now + 60)  # the renewal that was being written lands before the lock is had
+        return found
+
+    monkeypatch.setattr(uploads.backend, "atomic", counted)
+    monkeypatch.setattr(uploads, "_marks", look)
+    monkeypatch.setattr(uploads.blobs, "_own_uploads", lambda until: [(name, "u")], raising=False)
+    monkeypatch.setattr(uploads.blobs, "_end_upload",
+                        lambda name, upload_id, until: ended.append(upload_id) or True,
+                        raising=False)
+    assert uploads.sweep() == (1 if meanwhile == "still lapsed" else 0)
+    assert ended == (["u"] if meanwhile == "still lapsed" else [])
+    assert looks == {"renewed": [False, True], "still lapsed": [False, True], "busy": [False],
+                     "live all along": [False]}[meanwhile]
+
+
 def test_one_open_time_sweep_ends_a_bounded_number_of_unfinished_uploads_past_its_block(
         home, clock, monkeypatch):
     """The store's own calls are made past the sweep's block, and one open ends at most

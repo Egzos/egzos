@@ -115,6 +115,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cause (a missing key, a key the body may not carry, text no request may hold, a malformed
   `confirm`), and every other route's, is unchanged. Additive: a client that does not know the
   key ignores it.
+- **The sweep at open reads once, and waits for no writer where nothing is staged**
+  (`storage.md` §3.6; #351): the sweep asked what holds each staged address one address at a
+  time, each time reading every upload record and the items naming that address; it now reads
+  both once for all of them. An open whose store lists no staged address and no transfer's own
+  copy no longer takes the write lock for the sweep, so it waits for no writer; where the store
+  lists one, the sweep deletes under the lock as before. An unfinished upload is never ended on
+  marks read with no lock: where one looks stale they are read again under it, which waits for a
+  renewal still being written. The line an open logs for it counts what it counts: staged
+  addresses, transfers' own copies and the unfinished uploads it ended.
 - **A listed credential names the host it was made at** (`rest.md` §4.3, #376): `<credential>`
   gains `rp_id`, the host of the origin the key was made at, on `GET /v1/credentials` and on the
   answer that registers one. A key is asserted only at an origin of the host it was made at,

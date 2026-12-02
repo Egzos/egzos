@@ -227,6 +227,72 @@ def test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds(box, blobs,
     assert again.backend.audit_last() == head and again.backend.get(item.id) is not None
 
 
+def test_the_sweep_reads_the_uploads_and_what_names_its_addresses_once(
+        box, blobs, staged, older_agent_file, monkeypatch):
+    """One read of the upload records and one of the items naming the staged addresses serve the
+    whole sweep, however many addresses are staged (#351), and it decides as it did."""
+    left = [blobs.stage(f"left {n}".encode()) for n in range(6)]
+    item = _item(box, older_agent_file)
+    _staged(box, b"an open upload's")
+    asked: dict[str, int] = {"uploads": 0, "one": 0, "any": 0}
+    uploads, one, some = (box.backend.list_uploads, box.backend.items_naming,
+                          box.backend.items_naming_any)
+
+    def list_uploads(*a, **k):
+        asked["uploads"] += not k.get("receiving")  # the read of the marks is another
+        return uploads(*a, **k)
+
+    def naming(sha):
+        asked["one"] += 1
+        return one(sha)
+
+    def naming_any(shas):
+        asked["any"] += 1
+        return some(shas)
+
+    monkeypatch.setattr(box.backend, "list_uploads", list_uploads)
+    monkeypatch.setattr(box.backend, "items_naming", naming)
+    monkeypatch.setattr(box.backend, "items_naming_any", naming_any)
+    assert box.uploads.sweep() == len(left)
+    assert asked == {"uploads": 1, "one": 0, "any": 1}
+    assert all(staged(blobs, sha) is None for sha in left)
+    for data in (DATA, b"an open upload's"):  # a staged item's and an open upload's stay
+        assert staged(blobs, hashlib.sha256(data).hexdigest()) == data
+    assert box.backend.get(item.id) is not None
+
+
+def test_a_sweep_whose_one_read_fails_asks_about_each_address_on_its_own(
+        box, blobs, staged, older_agent_file, monkeypatch):
+    """Where the items naming the staged addresses cannot be read at once, each address reads its
+    own, as before the one read: the sweep deletes and keeps what it would have."""
+    left = blobs.stage(b"left between a COMMIT and its delete")
+    item = _item(box, older_agent_file)
+    asked: list[str] = []
+    one = box.backend.items_naming
+    monkeypatch.setattr(box.backend, "items_naming_any",
+                        lambda shas: (_ for _ in ()).throw(ValueError("not read at once")))
+    monkeypatch.setattr(box.backend, "items_naming", lambda sha: asked.append(sha) or one(sha))
+    assert box.uploads.sweep() == 1 and staged(blobs, left) is None
+    assert staged(blobs, hashlib.sha256(DATA).hexdigest()) == DATA  # the staged item's stays
+    assert sorted(set(asked)) == sorted({left, hashlib.sha256(DATA).hexdigest()})
+    assert box.backend.get(item.id) is not None
+
+
+def test_a_sweep_that_finds_nothing_staged_takes_no_lock(box, blobs, staged, monkeypatch):
+    """An open waits for no writer where the store lists nothing to delete under the lock (#351);
+    where it lists a staged address, the lock is taken as before."""
+    assert not blobs._staged_names() and not blobs._own_names()
+    atomic = box.backend.atomic
+    monkeypatch.setattr(box.backend, "atomic", lambda: pytest.fail("the lock was taken"))
+    assert box.uploads.sweep() == 0
+    left = blobs.stage(b"left between a COMMIT and its delete")
+    with pytest.raises(pytest.fail.Exception, match="the lock was taken"):
+        box.uploads.sweep()
+    assert staged(blobs, left) is not None  # nothing was deleted outside it
+    monkeypatch.setattr(box.backend, "atomic", atomic)
+    assert box.uploads.sweep() == 1 and staged(blobs, left) is None
+
+
 @pytest.mark.parametrize("rival", ["promote", "tombstone"])
 @pytest.mark.parametrize("first", ["the rival", "the locked step"])
 def test_a_put_racing_a_promote_or_a_tombstone_of_the_same_address_loses_or_wins_whole(
