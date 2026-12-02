@@ -200,6 +200,47 @@ def test_bytes_whose_holders_cannot_be_read_without_the_index_count_as_held(make
     assert uploads._staged_at(SHA) is None and uploads._shared(SHA)
 
 
+def _copies(uploads: Uploads, of: ContextItem, n: int) -> list[ContextItem]:
+    """`n` copies in a chain, each of the one before: a copy names its source's address."""
+    made, items = of, []
+    for _ in range(n):
+        made = ContextItem(id=ulid(), kind="artifact", scope=PLACE.id, content=dict(of.content),
+                           provenance={"derived_from": made.id})
+        items.append(made)
+    uploads.backend.put_items(items)
+    return items
+
+
+def test_a_long_chain_of_copies_is_walked_once(make_backend, blobs, monkeypatch):
+    """Each item's walk remembers how it ended, so a chain of copies costs its length, not the
+    square of it, under the lock that holds every other write."""
+    uploads = _uploads(make_backend, blobs)
+    written = _add(uploads, AGENT)
+    chain = _copies(uploads, written, 300)
+    asked, promoted = [0], Uploads.promoted
+
+    def counted(item):
+        asked[0] += 1
+        return promoted(item)
+
+    monkeypatch.setattr(uploads, "promoted", counted)
+    held = uploads._staged_at(SHA)
+    staged = not uploads.backend.upload_of(written.id)["promoted"]
+    assert held == ({written.id, *(i.id for i in chain)} if staged else set())
+    assert asked[0] <= 2 * (len(chain) + 1)  # walked afresh, it is some 45,000
+
+
+@pytest.mark.parametrize("start", ["in the loop", "leads into it"])
+def test_a_chain_that_comes_back_on_itself_is_not_read(make_backend, blobs, start):
+    uploads = _uploads(make_backend, blobs)
+    first, a, b = (ContextItem(id=ulid(), kind="artifact", scope=PLACE.id,
+                               content={"sha256": SHA, "filename": "f"}) for _ in range(3))
+    a.provenance, b.provenance = {"derived_from": b.id}, {"derived_from": a.id}
+    first.provenance = {"derived_from": a.id}  # the oldest item, so the one walked first
+    uploads.backend.put_items([a, b] if start == "in the loop" else [first, a, b])
+    assert uploads._staged_at(SHA) is None and uploads._shared(SHA)  # the bytes are kept
+
+
 @pytest.mark.parametrize("who", [*sorted(WHO), "an agent, no place"])
 def test_one_call_writes_the_upload_staged_and_spent_its_item_and_their_entries(
         make_backend, blobs, staged, monkeypatch, who):
