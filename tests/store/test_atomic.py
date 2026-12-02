@@ -270,6 +270,27 @@ def test_any_other_refusal_of_a_commit_is_the_backends_own_failure(make_backend,
     assert other.get_config() == {"theirs": 1, "j": 2}
 
 
+def test_a_rollback_that_fails_behind_a_failed_commit_does_not_replace_its_failure(
+        make_backend, refuse_commit, backend_name):
+    """storage.md §3.6: the COMMIT's own failure is the one raised. On sqlite, whose block could
+    not be let go, it is the driver's error as it is, never `StorageBusy`, and the next block lets
+    the open one go at its start. On postgres the server had ended the block, so it is
+    `StorageBusy` still. Nothing was written either way."""
+    backend, other = make_backend(), make_backend()
+    refuse_commit(backend, "busy", rollback_fails=True)
+    with pytest.raises(Exception) as raised, backend.atomic():
+        backend.put_config("k", 1)
+    if backend_name == "sqlite":
+        assert type(raised.value).__name__ == "OperationalError"
+        assert "locked" in str(raised.value)  # the COMMIT's, not the rollback's
+    else:
+        assert isinstance(raised.value, StorageBusy)
+    assert other.get_config() == {}
+    with backend.atomic():
+        backend.put_config("j", 2)
+    assert other.get_config() == {"j": 2}
+
+
 @pytest.mark.parametrize("how", ["rollback", "commit-fails"])
 def test_work_queued_for_after_the_commit_never_runs_without_it(make_backend, fail_commit, how):
     backend, other = make_backend(), make_backend()
