@@ -66,6 +66,9 @@ class Store:
         # coverage predicates (one place, many places), wired once the trust engine exists
         self.covers: Callable[[Token, Node], bool] | None = None
         self.covered: Callable[[Token, Iterable[Node]], set[str]] | None = None
+        # the same check with the writer's grant read again as it stands now, which a write makes
+        # under its lock (rest.md §4.8); wired by the container likewise, `covers` when unwired
+        self.covers_now: Callable[[Token, Node], bool] | None = None
         # the serving predicate search uses (`find.shown`), wired by the container likewise
         self.shown: Callable[[Token, ContextItem, Node], bool] | None = None
         # whether an artifact's bytes are staged by its upload's record (rest.md §6 item 2), asked
@@ -169,9 +172,13 @@ class Store:
         # busy lock refuses before anything is written (storage.md §3.6; GHSA-2478-6jv5-83ff).
         with self.backend.atomic():
             # The place, or the inbox a capture opens its thread in, read again under the lock:
-            # nothing lands in a place that is gone (rest.md §4.8, "Where a write lands").
+            # nothing lands in a place that is gone, nor where its writer, its grant read again
+            # here, does not cover the place as it stands now, its parents read there too
+            # (rest.md §4.8, "Where a write lands").
             landing = opened_thread.parent if opened_thread is not None else scope.id
-            if landing is None or self.backend.get_node(landing) is None:
+            current = None if landing is None else self.backend.get_node(landing)
+            covers_now = self.covers_now or covers
+            if current is None or (covers_now is not None and not covers_now(token, current)):
                 raise StoreError("scope not found")
             if file is not None:  # the bytes first, so the entries keep their order
                 self.blobs.put(data)
