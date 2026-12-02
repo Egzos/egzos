@@ -606,7 +606,7 @@ class TrustEngine:
             with self.backend.atomic():  # the move and its gate entry, together
                 item = self._fresh(item)
                 reset = self._reset_if_agent_run(item, token.principal)
-                self._do_move(item, to, actor, token.principal)
+                self._do_move(item, to, actor, token)
                 self.ledger.append(
                     "gate.pass.silent",
                     actor=actor,
@@ -631,7 +631,7 @@ class TrustEngine:
         frm, delta = self.gate(item, to, token=token, act="copy")
         if not delta:
             with self.backend.atomic():
-                new = self._do_copy(self._fresh(item), to, actor, token.principal)
+                new = self._do_copy(self._fresh(item), to, actor, token)
                 self.ledger.append(
                     "gate.pass.silent",
                     actor=actor,
@@ -672,8 +672,8 @@ class TrustEngine:
             act=act,
         )
         if act == "copy":
-            return self._do_copy(item, to, actor, token.principal)
-        self._do_move(item, to, actor, token.principal)
+            return self._do_copy(item, to, actor, token)
+        self._do_move(item, to, actor, token)
         return item
 
     def _fresh(self, item: ContextItem, *, refusal: str = "") -> ContextItem:
@@ -785,11 +785,11 @@ class TrustEngine:
                         continue
                     if p.get("kind") == "copy":
                         # A copy is a new write: it lands unverified whoever proposed it.
-                        copies.append(self._do_copy(item, to, actor, token.principal).id)
+                        copies.append(self._do_copy(item, to, actor, token).id)
                         continue
                     if self._reset_if_agent_run(item, proposer):
                         reset.append(item.id)
-                    self._do_move(item, to, actor, token.principal)
+                    self._do_move(item, to, actor, token)
                 p["status"] = "executed"
                 p["executed_at"] = now_iso()
                 p["approved_by"] = actor
@@ -867,17 +867,30 @@ class TrustEngine:
         item.trust = {"status": "unverified"}
         return True
 
-    def _landing(self, to: Node) -> Node:
+    def _landing(self, to: Node, token: Token) -> Node:
         """The destination as it stands under the caller's write lock (rest.md §4.8, "Where a write
         lands"): a place that is gone, removed included, takes nothing, the same answer as one
-        that never was."""
+        that never was; and one that `token`'s grant, read again there, does not cover as it
+        stands there, its parents read under the lock too, takes nothing either, the answer an
+        uncovered place gets."""
         current = self.backend.get_node(to.id)
-        if current is None:
+        if current is None or not self.covers_now(token, current):
             raise TrustError("not found")
         return current
 
-    def _do_move(self, item: ContextItem, to: Node, actor: str, principal: str) -> None:
-        to = self._landing(to)
+    def covers_now(self, token: Token, node: Node) -> bool:
+        """Whether `token`'s grant, read again as it stands now (`refresh`: a minted token re-read,
+        a grant re-derived), covers `node`: the check a write makes under its lock, so a revoke or
+        a narrowing stored since the request's first check counts (rest.md §4.8). The request's
+        own token must cover `node` too, and a grant that is gone covers nothing."""
+        if not self.covers(token, node):
+            return False
+        fresh = self.refresh(token)
+        return fresh is not None and self.covers(fresh, node)
+
+    def _do_move(self, item: ContextItem, to: Node, actor: str, token: Token) -> None:
+        principal = token.principal
+        to = self._landing(to, token)
         frm = item.scope
         item.scope = to.id
         item.visibility["ring"] = to.type
@@ -887,13 +900,14 @@ class TrustEngine:
             "item.move", actor=actor, principal=principal, subject=item.id, scope=to.id, from_=frm
         )
 
-    def _do_copy(self, item: ContextItem, to: Node, actor: str, principal: str) -> ContextItem:
+    def _do_copy(self, item: ContextItem, to: Node, actor: str, token: Token) -> ContextItem:
         """A new item at `to`: a fresh id, unverified (a copy is a new write), derived from the
         source, so quarantining the source reaches the copy too. An artifact's bytes are not
         duplicated: the copy names the same `content.sha256` ([0.3 · 41]'s dedup)."""
         from egzos.serving import without_lossy_inline  # a copy stores no lossy `inline` (#407)
 
-        to = self._landing(to)
+        principal = token.principal
+        to = self._landing(to, token)
         now = now_iso()
         new = ContextItem.from_dict(without_lossy_inline(item.to_dict()))
         new.id = ulid()

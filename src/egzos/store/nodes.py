@@ -120,6 +120,9 @@ class NodeService:
         # Unwired, each place is checked by `covers` as above.
         self.covered: Callable[[Token, Iterable[Node], dict[str, Node] | None], set[str]] | None
         self.covered = None
+        # The same check with the writer's grant read again as it stands now, which a write makes
+        # under its lock (rest.md §4.8); wired by the container likewise, `covers` when unwired.
+        self.covers_now: Callable[[Token, Node], bool] | None = None
 
     def visible(self, token: Token | None, node: Node) -> bool:
         """Whether `token` may see `node`; `None` is the container itself (no principal)."""
@@ -194,7 +197,13 @@ class NodeService:
             raise StructureError("scope not found")
         node = Node(id=ulid(), type=type, name=name, parent=parent.id)
         with self.backend.atomic():  # the node and its entry, together (GHSA-2478-6jv5-83ff)
-            if self.backend.get_node(parent.id) is None:  # read again under the lock (rest.md §4.8)
+            # The parent read again under the lock, and covered as it stands there by the writer's
+            # grant as it stands there too (rest.md §4.8).
+            current = self.backend.get_node(parent.id)
+            covers_now = self.covers_now or self.covers
+            if current is None or (
+                token is not None and (covers_now is None or not covers_now(token, current))
+            ):
                 raise StructureError("scope not found")
             if type in UNIQUE_NAMED:  # under the same lock, so two at once cannot both pass
                 key = name_key(name)

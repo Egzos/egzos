@@ -2044,8 +2044,7 @@ again, by its id, under the write lock in which it lands, and lands nothing wher
 gone. **a1p**, **running**. Such a write also checks again, in that step, that its writer still
 covers the place where it then stands, and lands nothing where it does not: a save or an upload's
 finish into a thread that moved meanwhile lands only where its writer covers the thread under its
-new parent, and is otherwise §3's refusal (v0.7 §AS). **a1p**, and **not running** until its code
-lands.
+new parent, and is otherwise §3's refusal (v0.7 §AS). **a1p**, **running**.
 
 **Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}`: an
 empty one at once, as v0.7 §AO has it; and one that holds things with what it holds, after a

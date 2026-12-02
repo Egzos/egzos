@@ -103,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A write lands in a place only where its writer still covers it** (`rest.md` §4.8, "Where a write
+  lands"; v0.7 §AS): a save, a capture, a place made under a parent and an item's move or copy read
+  the place again under the write lock and check there that the writer's grant, read again as it
+  stands, covers the place as it stands. Where it does not, nothing is written and the answer is the
+  one an uncovered place gets.
 - **A refused `POST /v1/grants` names the field at fault** (`rest.md` §3, §4.3; #372): where the
   body is well formed but for the value of `sub`, `name`, `role`, `capabilities` or `scopes`, the
   `400` carries `"field"` beside `"error":"invalid_request"`: the first at fault in that order.

@@ -161,7 +161,7 @@ def test_an_item_moved_after_the_proposal_makes_it_stale(box: Container):
     _client(box, "watcher", "reader", [other.id])
     item = box.store.add(body="draft", scope=proj, token=t, actor=OWNER, principal=t.principal)
     pid = box.trust.move(item, other, token=t, actor=OWNER)["proposal"]["id"]
-    box.trust._do_move(item, org, OWNER, "interactive")  # moved under the proposal's feet
+    box.trust._do_move(item, org, OWNER, t)  # moved under the proposal's feet
     with pytest.raises(TrustError, match="re-propose"):
         box.trust.execute(pid, token=t, actor=OWNER)
     assert box.ledger.tail(1)[0]["event"] == "approval.stale"
@@ -273,11 +273,11 @@ def test_a_failure_mid_execute_moves_nothing(box: Container, monkeypatch):
     before = len(box.ledger.tail(1000))
     real, calls = box.trust._do_move, []
 
-    def fail_on_second(item, to, actor, principal):
+    def fail_on_second(item, to, actor, token):
         calls.append(item.id)
         if len(calls) == 2:
             raise OSError("disk went away")
-        real(item, to, actor, principal)
+        real(item, to, actor, token)
 
     monkeypatch.setattr(box.trust, "_do_move", fail_on_second)
     with pytest.raises(OSError):
