@@ -230,10 +230,10 @@ def _holds_chain(db: Path) -> bool:
 
 
 def _hash_at(backend: Any, seq: int) -> str | None:
-    """The hash of the entry at `seq`, read by its key: a binding is postgres's alone, and the
-    backend Protocol reads no single entry. The chain's first entry is `seq` 1."""
-    row = backend.db.execute("SELECT hash FROM audit WHERE seq = %s", (seq,)).fetchone()
-    return row[0] if row else None
+    """The hash of the entry at `seq`, read by its key (`audit_at`, storage.md §3). The chain's
+    first entry is `seq` 1."""
+    entry = backend.audit_at(seq)
+    return entry["hash"] if entry else None
 
 
 class HomeBinding:
@@ -280,11 +280,15 @@ class HomeBinding:
         try:
             backend = PostgresBackend(os.environ[DATABASE_URL], SCHEMA)
             case = self._check(backend, bound)
-        except psycopg.Error as error:  # its message can echo the connection string: read for a
-            why = _why(error, backend is not None)  # fixed clause, and raised below, unchained
+        except (psycopg.Error, DatabaseStopped) as error:
+            # The driver's message can echo the connection string: read for a fixed clause, and
+            # raised below, unchained. `DatabaseStopped` here is a connection that ended during
+            # the check and was replaced before the backend was bound, so it could not be vetted:
+            # the database was not reached, whatever words the backend had for it.
+            why = _why(error, backend is not None)
         finally:
             if case and backend is not None:
-                backend.db.close()
+                backend.close()
         if case:
             raise HomeBindingError(case, why=why)
         return backend

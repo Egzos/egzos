@@ -175,14 +175,15 @@ list_proposals(status=None)          -> list[Proposal]
 audit_append(entry)                  -> AuditEntry
 audit_append_all(entries)            -> list[AuditEntry]
 audit_last()                         -> AuditEntry | None
+audit_at(seq)                        -> AuditEntry | None
 audit_iter()                         -> Iterator[AuditEntry]
 audit_tail(n)                        -> list[AuditEntry]
 audit_newest_each(wanted)            -> list[AuditEntry | None]
 ```
 
-**running** (all seventeen, as methods of the skeleton's `Backend`; `put_nodes`,
-`audit_append_all` and `audit_newest_each` are described below). sqlite by default, postgres at Phase 5. **Never delegated to a
-third-party store.**
+**running** (all eighteen, as methods of the skeleton's `Backend`; `put_nodes`,
+`audit_append_all`, `audit_at` and `audit_newest_each` are described below). sqlite by default,
+postgres at Phase 5. **Never delegated to a third-party store.**
 
 `audit_append` receives an entry **without** `seq`: the ledger computes `hash` over the entry minus
 `hash` and minus `seq`, and the store assigns `seq` and returns the stored entry
@@ -206,6 +207,13 @@ appends the whole run with `audit_append_all` as the run ends without an error; 
 the one returned, or `ChainConflict`, raises, and the block rolls back. A run ended by an error
 appends nothing. **a1p** (#482); running on both stores. Each is used today by a place's removal
 (`rest.md` §4.8): `put_nodes` marks its places removed, and its entries are one run.
+
+**One entry by its `seq`** (#337). `audit_at` answers the entry the store gave that `seq`, read
+by its key and never by a walk, or None where the chain holds none there. Its `hash` is the one
+the store keeps beside the entry, which every append writes from the entry's own. A home's
+binding reads the chain's first entry and the one it last saw this way (§3.7), the value a later
+connection is checked against, so no caller sends the store a statement of its own. **a1p**
+(#337); running on both stores.
 
 **The newest entry that has given values** (#522). `audit_newest_each` takes several descriptions
 and answers each, in their order, with the entry of the highest `seq` that it describes, or None
@@ -407,12 +415,13 @@ forget_grants(expired_before)                    -> None    # drops the records 
 **Status of this section: contract v1.1, a1p** (enacted with v0.7 §AF). One Protocol beside
 `ContainerState`, in `src/egzos/_types.py`, implemented by the backend that implements it, on its
 substrate and never delegated (F3). It is not one of §1's three contracts, so `STORAGE_CONTRACTS`
-and §3's count stand. Its method and `ChainConflict` are **running** (the skeleton's `Backend`);
+and §3's count stand. Its methods and `ChainConflict` are **running** (the skeleton's `Backend`);
 what follows is **a1p**.
 
 ```
 # Transactional — the container's one write lock
 atomic()                                         -> context manager   # every write to this substrate inside lands together or not at all
+close()                                          -> None              # the substrate's connection is let go, on purpose
 ```
 
 - **One writer per container.** `atomic()` holds a write lock over the whole container from entry
@@ -463,6 +472,11 @@ atomic()                                         -> context manager   # every wr
   when another writer appended after the same head: the ledger re-reads the head and re-chains, so
   the chain never forks. The store keeps one successor per entry whatever the lock, because an
   append outside a block reads the head before it holds the lock.
+- **A close is the caller's own.** `close()` lets the substrate's connection go: a block still
+  open is rolled back, never committed, and a second call does nothing. A connection closed this
+  way is not one that ended, so the backend opens no other for a later use. A container closes
+  its backend through it, after its binding has recorded the newest entry it saw (§3.7), and no
+  caller reaches the connection itself. **a1p** (#337); running on both stores.
 
 **A block's `BlobStore` calls run inside it, and its deletes after its COMMIT.** `put`, `stage`,
 `settle` and `promote`'s copy run inside the block; a transfer's own copy is written before it, a piece at a time (or whole, by `stage_as`; `rest.md` §4.4 item 2a). The staged copy a `promote` leaves behind, and the bytes a

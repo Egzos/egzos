@@ -49,6 +49,18 @@ def _walks(backend, monkeypatch) -> list[int]:
     return walks
 
 
+def test_audit_at_answers_the_entry_at_a_seq_by_its_key(backend, monkeypatch):
+    """storage.md §3 (#337): the entry the store gave that `seq`, None where the chain holds none
+    there, and never by a walk."""
+    assert backend.audit_at(1) is None  # an empty chain
+    made = [_append(backend, details={"n": n}) for n in range(5)]
+    walks = _walks(backend, monkeypatch)
+    assert [backend.audit_at(entry["seq"]) for entry in made] == made
+    assert backend.audit_at(made[-1]["seq"]) == backend.audit_last()
+    assert backend.audit_at(made[-1]["seq"] + 1) is None and backend.audit_at(0) is None
+    assert walks == []
+
+
 def test_each_description_is_answered_by_the_entry_a_walk_ends_on(backend, monkeypatch):
     first = _append(backend, actor="agent:cl-1", details={"for": "user:ann", "query": "a"})
     _append(backend, details={"terminal": "term-1"})

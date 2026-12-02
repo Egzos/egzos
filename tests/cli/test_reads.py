@@ -26,6 +26,15 @@ def home(tmp_path, monkeypatch):
     return tmp_path / ".egzos"
 
 
+def test_an_invocations_context_does_not_outlive_it(home):
+    """#337: `_container` registers its close on the running invocation's context alone, so none
+    is kept once the invocation has ended."""
+    from egzos import cli
+
+    assert main(["ls"]) == 0
+    assert "ctx" not in cli._state
+
+
 def _json(capsys, argv):
     capsys.readouterr()
     code = main(["--json", *argv])

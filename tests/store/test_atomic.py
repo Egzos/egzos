@@ -307,3 +307,25 @@ def test_work_queued_for_after_the_commit_never_runs_without_it(make_backend, fa
     with backend.atomic():  # dropped with its block, never carried into the next one
         backend.put_config("j", 2)
     assert ran == [] and other.get_config() == {"j": 2}
+
+
+def test_close_lets_the_connection_go_on_purpose(make_backend, brief_lock):
+    """storage.md §3.6 (#337): a block still open at the close is rolled back, never committed,
+    and its lock goes with its connection; a second close does nothing; and the backend opens no
+    other connection for a later use."""
+    backend, other = make_backend(), make_backend()
+    with backend.atomic():
+        backend.put_config("kept", 1)
+    closed = ("ProgrammingError", "OperationalError")  # sqlite's and psycopg's, of a closed one
+    with pytest.raises(Exception) as at_its_end, backend.atomic():
+        backend.put_config("lost", 2)
+        backend.close()
+    assert type(at_its_end.value).__name__ in closed
+    backend.close()
+    assert other.get_config() == {"kept": 1}
+    with other.atomic():  # at once
+        other.put_config("theirs", 3)
+    with pytest.raises(Exception) as later:
+        backend.get_config()
+    assert type(later.value).__name__ in closed
+    assert other.get_config() == {"kept": 1, "theirs": 3}

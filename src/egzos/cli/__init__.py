@@ -176,6 +176,9 @@ def _root(
 ):
     _state["json"] = json_
     _state["ctx"] = ctx  # what `_container` opens is closed when this invocation ends
+    # Registered first, so it runs last, after those closes: the context does not outlive its
+    # invocation, and a later `_container()` never registers a close on one that has ended.
+    ctx.call_on_close(lambda: _state.pop("ctx", None))
 
 
 # -- init / whoami ------------------------------------------------------------------------

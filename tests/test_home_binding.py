@@ -505,6 +505,27 @@ def test_a_later_connection_to_a_database_put_back_stops_and_the_close_records_n
     _stops(case, tmp_path, place.password, place.url)
 
 
+def test_a_connection_that_ends_during_the_opens_check_stops_as_unreachable(
+        db, tmp_path, monkeypatch):
+    """The open's check reads the chain three times before the backend is bound. A connection the
+    server ends in between is replaced by the backend, which cannot vet the new one yet: the open
+    stops as unreachable, to be tried again, never under another case's words."""
+    from egzos.backends.postgres import PostgresBackend
+    db.use(place := db.place())
+    db.open(tmp_path).init()
+    real = PostgresBackend.audit_last
+
+    def and_then_the_server_ends_it(self):
+        last, pid = real(self), self.db.info.backend_pid
+        db.owner.execute("SELECT pg_terminate_backend(%s)", (pid,))
+        assert any(not db.owner.execute("SELECT 1 FROM pg_stat_activity WHERE pid = %s",
+                                        (pid,)).fetchone() for _ in range(5000))
+        return last
+
+    monkeypatch.setattr(PostgresBackend, "audit_last", and_then_the_server_ends_it)
+    assert _stops("unreachable", tmp_path, place.password, place.url).why == "connect"
+
+
 def test_a_close_after_the_database_is_lost_keeps_the_newest_seen_it_recorded(db, tmp_path):
     db.use(db.place())
     c = db.open(tmp_path)

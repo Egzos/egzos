@@ -123,6 +123,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **No caller reaches into a backend's connection** (`storage.md` §3, §3.6; #337): the storage
+  Protocol gains `audit_at(seq)`, one entry of the chain by its key, and `close()`. A home's
+  binding reads the chain's first entry and the one it last saw through the first, and a
+  container closes its backend through the second, where each ran a statement or a close on the
+  backend's own connection. The command line no longer keeps an invocation's context once it has
+  ended. Nothing changes in what is stored or answered.
 - **Where the content address is checked** (`storage.md` §4; #340): the contract says what both
   blob stores run. Bytes are re-hashed at `get`, through which every reader of promoted bytes
   reads, and `promote` moves what is staged without re-hashing it. It said `promote` would treat
