@@ -116,6 +116,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Where the content address is checked** (`storage.md` §4; #340): the contract says what both
+  blob stores run. Bytes are re-hashed at `get`, through which every reader of promoted bytes
+  reads, and `promote` moves what is staged without re-hashing it. It said `promote` would treat
+  staged bytes that do not hash to their address as nothing staged, which neither store ran. §6's
+  table of what moves to Vault lists `store/objects.py` and its `_multipart.py`. Nothing changes
+  in what runs.
 - **A write lands in a place only where its writer still covers it** (`rest.md` §4.8, "Where a write
   lands"; v0.7 §AS): a save, a capture, a place made under a parent and an item's move or copy read
   the place again under the write lock and check there that the writer's grant, read again as it

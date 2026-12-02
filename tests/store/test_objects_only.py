@@ -8,7 +8,6 @@ contract itself on it. An `fs` operator with rename turned off stands in for s3,
 from __future__ import annotations
 
 import hashlib
-import signal
 import subprocess
 import sys
 from functools import reduce
@@ -133,21 +132,37 @@ def test_put_dedups_with_or_without_a_create_only_write(root, off, create_only):
     assert blobs.get(other) == b"other bytes"
 
 
+#: A write of 2 MiB under a 1 MiB file-size limit, in a process of its own: the limit is the
+#: process's, so set here it would hold for every test running beside this one. Exits 0 where the
+#: write failed as too large, 3 where it failed otherwise, 4 where it went through.
+_FAILS_PART_WAY = """
+import resource, signal, sys
+import opendal
+from egzos.store.objects import ObjectBlobStore, fs_operator
+
+assert signal.getsignal(signal.SIGXFSZ) is signal.SIG_IGN  # EFBIG, not a killed process
+blobs = ObjectBlobStore(fs_operator(sys.argv[1]))
+_, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, hard))
+try:
+    getattr(blobs, sys.argv[2])(b"z" * (2 << 20))
+except opendal.exceptions.Unexpected as e:
+    sys.exit(0 if "too large" in str(e) else 3)
+sys.exit(4)
+"""
+
+
 @pytest.mark.parametrize("write", ["put", "stage"])
 def test_a_write_that_fails_part_way_leaves_no_object(root, write):
     """Past a 1 MiB file-size limit a write of 2 MiB fails half-done, and nothing is left at its
-    key; a plain `fs` operator, without `fs_operator`'s temporary names, leaves the first 1 MiB."""
+    key; a plain `fs` operator, without `fs_operator`'s temporary names, leaves the first 1 MiB.
+    The limit is set in a child process, so no other test runs under it (#340)."""
     resource = pytest.importorskip("resource")
-    assert signal.getsignal(signal.SIGXFSZ) is signal.SIG_IGN  # EFBIG, not a killed process
-    blobs, data = ObjectBlobStore(fs_operator(root)), b"z" * (2 << 20)
-    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, hard))
-    try:
-        with pytest.raises(opendal.exceptions.Unexpected, match="too large"):
-            getattr(blobs, write)(data)
-    finally:
-        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
-    sha = hashlib.sha256(data).hexdigest()
+    limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+    done = subprocess.run([sys.executable, "-c", _FAILS_PART_WAY, str(root), write], check=False)
+    assert done.returncode == 0
+    assert resource.getrlimit(resource.RLIMIT_FSIZE) == limit  # the child's limit was its own
+    blobs, sha = ObjectBlobStore(fs_operator(root)), hashlib.sha256(b"z" * (2 << 20)).hexdigest()
     assert not blobs.op.exists(f"sha256/{sha}") and not blobs.op.exists(f"staging/{sha}")
 
 
