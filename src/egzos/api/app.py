@@ -63,6 +63,7 @@ from egzos.identity import (
     LastAdmin,
     TooManyAgents,
     TooManyTerminals,
+    admin_over_all,
     display_name,
     principal_id,
     provider_id,
@@ -1355,8 +1356,7 @@ def create_app(
     def grantor(token: Token | None) -> bool:
         """A person signed in at the provider, with `admin` over the whole container. A container
         `Token` names no `sub`; an agent is never served who else holds access."""
-        return (isinstance(token, GrantToken) and token.principal == "interactive"
-                and token.has("admin") and "*" in token.scopes)
+        return admin_over_all(token)
 
     def granted(g: dict[str, Any]) -> dict[str, Any]:
         """§4.3's `<grant>`."""

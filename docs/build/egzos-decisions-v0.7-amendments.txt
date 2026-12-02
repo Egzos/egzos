@@ -909,9 +909,15 @@ AK. AMENDMENT — A PERSON RENAMES AN ITEM OR A PLACE; THE DOOR SAYS WHAT IT
           notice of the counts and the person's yes; a place that holds
           another person's things is not removed (§AP).
 
-[OPEN→CHIEF] Whether two places side by side may share a name. The draft
-          lets them, as today; a path that names both is refused as
-          ambiguous, and the person gives a longer path or the id.
+[DECIDED, §AQ] Whether two places side by side may share a name: two
+          threads, or two projects, may not (the Chief, 2026-11-30;
+          §AQ).
+
+[NOTE]    The operator's readings beside that decision, not the
+          Chief's: threads a capture opens are made without the check
+          (§AQ (d)); other places may still share a name, as today; a
+          path that names two is refused as ambiguous, and the person
+          gives a longer path or the id.
 
 
 ================================================================================

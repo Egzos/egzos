@@ -236,7 +236,7 @@ fixes only how those shapes are **persisted**.
 
 **A rename of a place** (`rest.md` §4.5; v0.7 §AK) is a `put_node` of the same id with its new
 name, as moving a node is a metadata update (`container.md` §2), and adds no method or field.
-**a1p**, **not running.**
+**a1p**; the store's rename runs (`egzos.places.rename`); no door serves it yet.
 
 **A removal of a place** (`rest.md` §4.8; v0.7 §AO) is a `put_node` of the same id with
 `removed_at` set, and adds no method: `get_node`, `list_nodes` and `find_root` never return a
@@ -337,9 +337,10 @@ list_credentials(person=None)                    -> list[ConfirmCredential]   # 
   it: the principal, the act, its subject and destination, and the audience delta; and, **a1p**
   (v0.7 §AK, not running), on an act on an item, and on an approve for each item its proposal names,
   the item's `lifecycle.version`, `scope` and `trust.status` as the first leg read them; on a
-  rename, its new name; and on a place's rename, the node's name as the first leg read it. A confirm
-  credential is a WebAuthn public key, which verifies an assertion and proves nothing alone; it is
-  never served (`rest.md` §4.3's shape omits it). A removed credential is kept, marked `removed`.
+  rename, its new name; and on a place's rename, the node's id and name as the first leg read them,
+  hashed with the new name as given (`rest.md` §4.5). A confirm credential is a WebAuthn public key,
+  which verifies an assertion and proves nothing alone; it is never served (`rest.md` §4.3's shape
+  omits it). A removed credential is kept, marked `removed`.
 
 ## 3.4 · Uploads — `UploadState`
 

@@ -645,8 +645,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      with the title it writes. The running code moves the version on a promote, a move, a
      quarantine and a tombstone (**a1p**, #305, running). A rename is served only where it moves
      the version too and every confirm on an item is bound to the three (§4.6). A place's rename
-     is bound to the node's name as the first leg read it and to the body's new `name` (§4.5)
-     (**a1p**). A place's removal is bound to the
+     is bound to the node's id, its name as the first leg read it and the body's new `name`, as
+     given (§4.5) (**a1p**). A place's removal is bound to the
      node's id, to the ids of every place and item the first leg found, each item's
      `lifecycle.version`, `scope` and `trust.status` as it read them, and the ids of every held or
      orphaned upload of the caller's that names them, and to the set of grants, registrations and
@@ -1537,12 +1537,11 @@ names a thread from a title, does three steps in order: it writes each `/` and `
 every character of Cc, Zl, Zp or Bidi_Control and every lone surrogate; it keeps the first 40
 characters, the length it
 keeps today; and where nothing is left, or only `*`, the thread's name falls back to the item's
-id. Sibling names may still repeat, a tail naming two is still refused as ambiguous (§3), and no
-rule is added on which type sits under which: both are left for a later change, because pure
-capture names inbox threads from titles that may repeat, and a rule there needs its own decision
-(v0.7 §AK). Where a person makes a project or a thread, §4's `POST /v1/scopes` now refuses a name a
-place of its type beside it already has (v0.7 §AQ, #532; **running**); a tail naming two places that
-already share a name is still refused as ambiguous (§3).
+id. Where a person makes a project or a thread, §4's `POST /v1/scopes` refuses a name a place of
+its type beside it already has (v0.7 §AQ, #532; **running**). Threads a capture opens are made
+without that check and may share a name (v0.7 §AQ (d)), and other sibling names may repeat; no rule
+is added on which type sits under which (v0.7 §AK). A tail naming two places that share a name is
+refused as ambiguous (§3).
 
 **Renaming an item: a person's act, as a tombstone is** (§4). `PATCH /v1/items/{id}` with
 `{"name", "confirm"?}` → `{"item": <item>}`.
@@ -1616,11 +1615,12 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
   `"renames": {"node", "type", "from", "to"}`, the names untrusted display data; its
   `context.fetch` has the node as `subject` and carries the same as `details.renames`. The
   challenge is bound to the node's id and its name as the first leg read it, and to the body's new
-  `name`, so a second leg that finds the node's name changed, or that names another, concludes
-  `mismatch` (§4.2 item 3). A name renamed away and back between the legs matches again, and the
-  rename concludes as the first leg showed it. A `client` principal never gets the confirm (§4.2
-  item 6), MCP has no tool for it, and a terminal's token concludes no second leg (§4.2 item 3,
-  `identity.md` §5).
+  `name`: a sha256 over the three raw strings as a sorted JSON object, never their compared form
+  (§4; **a1p**), so a second leg that finds the node's name changed, or that names another,
+  concludes `mismatch` (§4.2 item 3). A name renamed away and back between the legs matches again,
+  and the rename concludes as the first leg showed it. A `client` principal never gets the confirm
+  (§4.2 item 6), MCP has no tool for it, and a terminal's token concludes no second leg (§4.2 item
+  3, `identity.md` §5).
 - **What a rename changes.** The node's id never changes, and a rename writes the node alone: a
   container `Token`'s `scopes`, and a grant and an agent registration this door writes, hold node
   ids (`capabilities.md` §5, `identity.md` §4). A reference held as a path may stop resolving, or

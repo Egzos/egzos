@@ -11,8 +11,8 @@ and `::test_reads_are_audited`.
 
 ## 1 · The vocabulary
 
-An appended event whose name is not in this list MUST be rejected. **Forty-three names are listed
-below**: thirty-four **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
+An appended event whose name is not in this list MUST be rejected. **Forty-four names are listed
+below**: thirty-five **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
 `authz.refuse`, `authz.reject`, `authz.render`, `authz.tally`, `authz.revoke_refuse` and
 `authz.grant`) are **decided, not running** — by the 0.3 freeze for the container's authorization
 server (`authorization-server.md` §5, §9.3, §11.9 and §12; [0.3 · 29, 31, 33, 36], #140, #144),
@@ -26,10 +26,11 @@ v0.7 §V); `identity.credential` runs with the confirm's credentials (`rest.md` 
 `upload.put` and `upload.discard` run with the artifact upload (`rest.md` §4.4); and `blob.delete`
 runs with the move to the place for deleted bytes, and `blob.purge` with its pass (`storage.md` §4);
 `node.remove` runs with the removal of an empty place (`rest.md` §4.8, v0.7 §AO);
-`blob.rotate` runs with the owner's rotation of the grant key (`rest.md` §6); and `node.move`
-runs with the move of a thread (`rest.md` §4.8, v0.7 §AS; **a1p**). The typed
-vocabulary in this repository — `_types.py`'s `Event`, and the `EVENTS` tuple derived from it —
-carries **all forty-three**, the nine included: `AuditEntry.event` is typed `Event`, and each
+`blob.rotate` runs with the owner's rotation of the grant key (`rest.md` §6); `node.move`
+runs with the move of a thread (`rest.md` §4.8, v0.7 §AS; **a1p**); and `node.rename` runs with
+the store's rename of a place (`rest.md` §4.5, v0.7 §AK; **a1p**), which no door serves yet. The
+typed vocabulary in this repository — `_types.py`'s `Event`, and the `EVENTS` tuple derived from it
+— carries **all forty-four**, the nine included: `AuditEntry.event` is typed `Event`, and each
 emitter needs its member on the day it lands. So a validator written against `EVENTS` accepts an append
 under any of the nine today, and **nothing in this tree rejects one** — what is not running is the
 *emitter*: no code path serves an AS page or registers a client, so no such entry is ever
@@ -80,6 +81,7 @@ drift a reader resolves by guessing.
 | `blob.delete` | an agent's kept file no person promoted is removed, in the tombstone's atomic step, and its bytes are in the place for deleted bytes with their record, or, where a place's removal removed it, its address recorded there for the pass to copy after the step; that copy appends nothing, and bytes found missing then are said in the record alone (**a1p** (#482)); the later deletion of its copy in the promoted store appends nothing, and the address may still resolve where a later write holds it. `subject` the `sha256`, `scope` the item's; `details`: `item`, `tombstone` (the `item.tombstone`'s `seq`), `purge_after` (UTC, 30 days after the removal; a later removal of the same address moves it) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run) | running |
 | `node.remove` | a person removes an empty place at once (`rest.md` §4.8, v0.7 §AO): `subject` the node, `scope` its parent; `details`: `type`, `name`, `made_by` (null where no agent's grant made it). Where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first: **running** where it held things, and **decided, not running** where another's access named it until its code lands | running |
 | `node.move` | a person moves a thread into another project (`rest.md` §4.8, v0.7 §AS; **a1p**): `subject` the node, `scope` its new parent; `details`: `type`, `name`, `from`, the parent it left, and `to`, the parent it now has; a `name` is untrusted display data, as `node.create`'s is | running |
+| `node.rename` | a person renames a project or a thread (`rest.md` §4.5, v0.7 §AK; **a1p**), in the second leg's atomic step after its `step_up`: `subject` the node, `scope` its parent; `details`: `type`, `from`, the name as it stood, and `name`, the new one; both are untrusted display data, as `node.create`'s name is. The store appends it; no door serves the rename yet | running |
 | `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT, and bytes that never reached it are deleted from the promoted store in its block where nothing holds the address (**a1p** (#482)). `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open and while the REST door or the lifeboat runs) | running |
 | `blob.rotate` | the owner replaces the grant key from the command line (`rest.md` §6): every grant and upload address minted under the old key fails its check from then on; `subject` and `scope` null, no `details`, and no key material | running |
 
@@ -91,13 +93,12 @@ the address is that it was stored, by whom it was removed, and when it was delet
 
 **Entering with their code** (`rest.md` §4.5, v0.7 §AK; **a1p**, not
 running). These join the table above, its count and `_types.py`'s `Event` together, on the day
-code appends them; until then no code does, and an append under one is rejected as any unlisted
-name is:
+code appends them (`node.rename` joined it with the store's rename of a place); until then no code
+does, and an append under one is rejected as any unlisted name is:
 
 | name | appended when | `subject` · `scope` · `details` |
 |---|---|---|
 | `item.rename` | a person renames an item | the item · its scope · `kind`, `field` (`filename` · `title`), `from`, `name` |
-| `node.rename` | a person renames a place | the node · its parent · `type`, `from`, `name` |
 
 A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
 them.
