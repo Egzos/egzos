@@ -409,6 +409,13 @@ class GrantToken(Token):
     auth_time: int | None = field(default=None, compare=False)
 
 
+def admin_over_all(token: Token | None) -> bool:
+    """A person signed in at the provider, with `admin` over the whole container (rest.md §4.3,
+    §4.5): the door's `grantor` and a place's rename read this one test."""
+    return (isinstance(token, GrantToken) and token.principal == "interactive"
+            and token.has("admin") and "*" in token.scopes)
+
+
 def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 

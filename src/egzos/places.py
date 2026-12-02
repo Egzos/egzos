@@ -13,8 +13,9 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from egzos.backends.base import item_row, tombstoned
+from egzos.identity import admin_over_all
 from egzos.model import ContextItem, Node, Token, now_iso
-from egzos.store.nodes import name_key
+from egzos.store.nodes import InvalidName, name_key, valid_name
 
 if TYPE_CHECKING:
     from egzos.container import Container
@@ -445,3 +446,59 @@ def move(c: Container, token: Token, node_id: str, to_id: str,
             c.ledger.append("node.move", **kw, type=node.type, name=node.name,
                             **{"from": node.parent}, to=to.id)
     return "moved", found
+
+
+#: The places a person renames (rest.md §4.5): a project or a thread. The inbox, the personal root
+#: and `global` are never renamed. Its own set: the name rule's types are `UNIQUE_NAMED`.
+RENAMABLE = frozenset({"project", "thread"})
+
+
+def rename_binding(node: Node, name: str) -> str:
+    """The digest a place's rename is bound to (rest.md §4.5): the node's id, its name as read and
+    the new name as given, the raw strings, never their compared form (`name_key`)."""
+    bound = {"node": node.id, "from": node.name, "to": name}
+    return hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()
+
+
+def rename(c: Container, token: Token, node_id: str, name: str,
+           conclude: Callable[[dict[str, Any]], str | None] | None = None,
+           ) -> tuple[str, dict[str, Any] | None]:
+    """A place's rename (rest.md §4.5), one atomic step under the write lock. A name of the wrong
+    shape raises `InvalidName` before anything is read. Then the node is read again by id and the
+    caller's grant as it stands (`refresh`): "absent" unless it is an `interactive` grant holding
+    `organize` and `fetch` and `admin` over the whole container (`admin_over_all`) that covers a
+    live project or thread of that id. "same" where `name` is its name as given: nothing written.
+    "name_taken" where a live place of its type beside it, itself aside, has the same name as
+    `name_key` compares names: nothing written. Otherwise, with no `conclude`, "confirm" with the
+    first leg's `renames` and the `binding` (`rename_binding`); with `conclude` (the second leg),
+    a reason means "unconfirmed" and nothing is written, and None writes the node with its new
+    name and appends `node.rename` in one run on the chain: "renamed"."""
+    if not valid_name(name):
+        raise InvalidName("invalid_request")
+    with c.backend.atomic():
+        node = c.backend.get_node(node_id)
+        fresh = c.trust.refresh(token)
+        if (node is None or node.type not in RENAMABLE or fresh is None
+                or not admin_over_all(fresh) or not fresh.has("organize")
+                or not fresh.has("fetch") or not c.trust.covers_now(token, node)):
+            return "absent", None
+        if name == node.name:
+            return "same", {"node": node}
+        key = name_key(name)
+        if any(n.id != node.id and name_key(n.name) == key
+               for n in c.backend.list_nodes(parent=node.parent, type=node.type)):
+            return "name_taken", None
+        found = {"node": node,
+                 "renames": {"node": node.id, "type": node.type, "from": node.name, "to": name},
+                 "binding": rename_binding(node, name)}
+        if conclude is None:
+            return "confirm", found
+        reason = conclude(found)
+        if reason is not None:
+            return "unconfirmed", {**found, "reason": reason}
+        with c.ledger.run():
+            c.backend.put_node(replace(node, name=name))
+            c.ledger.append("node.rename", actor=token.owner, principal=token.principal,
+                            subject=node.id, scope=node.parent, type=node.type,
+                            name=name, **{"from": node.name})
+    return "renamed", found
