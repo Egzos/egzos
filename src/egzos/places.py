@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from egzos.backends.base import item_row, tombstoned
 from egzos.model import ContextItem, Node, Token, now_iso
+from egzos.store.nodes import name_key
 
 if TYPE_CHECKING:
     from egzos.container import Container
@@ -318,3 +321,124 @@ def remove(c: Container, token: Token, node_id: str) -> str | None:
             return "not_empty"
         _mark(c, token, node)
     return "removed"
+
+
+def under(node: Node, parent: Node) -> Node:
+    """`node` as it would stand under `parent`: its parent alone changed, nothing written."""
+    return replace(node, parent=parent.id)
+
+
+def _seen(c: Container, token: Token) -> set[str]:
+    """The grants and registrations, by token id, a caller may see under rest.md §4.3: every one
+    for a person with `admin` over `["*"]`, and otherwise the agents serving the caller."""
+    everyone = c.trust.principals()
+    sub = getattr(token, "sub", None)
+    if sub and token.principal == "interactive" and token.has("admin") and "*" in token.scopes:
+        return {t.id for t in everyone}
+    return {t.id for t in everyone
+            if sub and t.principal == "client" and getattr(t, "sub", None) == sub}
+
+
+def examine(c: Container, token: Token, node: Node, to: Node,
+            check: Callable[[Token, Node], bool] | None = None,
+            holds: Token | None = None) -> str | dict[str, Any]:
+    """What moving the thread `node` into the project `to` would do (rest.md §4.8, "Moving a
+    thread"), read by the first request and again under the write lock by the second, `check`
+    then the caller's grant as it stands there (`covers_now`). "absent" where the caller does not
+    cover both (§3's refusal); "same" where `to` is its parent (a read); "cannot_move", one answer
+    for every rule that refuses: not a thread in a project or the inbox, a place under it, a
+    destination that is not a project or holds the thread, a thread the caller did not make, an
+    item in it not the caller's or not readable by the caller, more items than one removal
+    touches; "name_taken" where `to` has a live thread of its name, to a grant holding `fetch`
+    (otherwise "cannot_move", which the door does not reach: `move` answers "absent" to a grant
+    without `fetch`); "short" where it widens and the caller lacks `publish` (§3's
+    refusal). Otherwise who newly sees it, who no longer does, `loses`, the first leg's `moves`
+    and the digest the confirm is bound to. `holds`, the grant as read under the lock, answers
+    every capability read."""
+    from egzos.serving import readable
+
+    b, me = c.backend, token.owner
+    check = check or c.trust.covers
+    holds = holds or token
+    if not check(token, node) or not check(token, to):
+        return "absent"
+    if to.id == node.parent:
+        return "same"
+    above = b.get_node(node.parent) if node.parent else None
+    if (node.type != "thread" or to.type != "project"
+            or above is None or above.type not in ("project", "inbox")
+            or node.id in {n.id for n in c.nodes.ancestors(to)}
+            or b.list_nodes(parent=node.id) or maker(b, node.id) != me):
+        return "cannot_move"
+    items: list[ContextItem] = b.query([node.id])
+    if len(items) > REMOVE_MAX_ITEMS:
+        return "cannot_move"
+    made = makers(b, [i.id for i in items])
+    covered = c.trust.covers(holds, node)  # once: every item of the thread sits in it
+    if any(made[i.id] != me or not readable(c, holds, i, node, covered=covered) for i in items):
+        return "cannot_move"
+    key = name_key(node.name)  # a thread of its name in `to` (v0.7 §AQ; rest.md §4.8, "A name")
+    if any(n.id != node.id and name_key(n.name) == key
+           for n in b.list_nodes(parent=to.id, type="thread")):
+        return "name_taken" if holds.has("fetch") else "cannot_move"
+    before, after, newly = c.trust.delta(node, under(node, to))
+    if newly and not holds.has("publish"):
+        return "short"
+    kept = {a["token"] for a in after}
+    lost = [a for a in before if a["token"] not in kept]
+    seen = _seen(c, holds)
+    bound = {"node": node.id, "from": node.parent, "to": to.id, "places": [],
+             "items": sorted([i.id, i.lifecycle.get("version"), i.scope, i.status] for i in items),
+             "newly": [a["token"] for a in newly]}
+    return {
+        "node": node, "to": to, "from": node.parent, "items": items, "newly": newly, "lost": lost,
+        "loses": sum(1 for a in lost if a["token"] in seen),
+        "moves": {"node": node.id, "name": node.name, "from": node.parent, "to": to.id,
+                  "items": len(items)},
+        "binding": hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest(),
+    }
+
+
+def move(c: Container, token: Token, node_id: str, to_id: str,
+         conclude: Callable[[dict[str, Any]], str | None] | None = None,
+         ) -> tuple[str, dict[str, Any] | None]:
+    """The move of a thread (rest.md §4.8), one atomic step under the write lock: the thread and
+    the project read again by id, every rule of `examine` run again there on the caller's grant
+    as it stands (`refresh`: an `interactive` caller holding `organize` and `fetch`, else
+    "absent"), and the delta recomputed. Where nobody new would see it, the thread is written
+    with its new parent and nothing else, then `gate.pass.silent` and `node.move` in one run on
+    the chain: "moved". Where someone would, nothing is written without `conclude`: "confirm";
+    `conclude` (the confirm's check) answers None and `gate.pass.confirmed` and `node.move` follow,
+    or a reason and nothing moves: "unconfirmed". Any other answer of `examine` is returned."""
+    with c.backend.atomic():
+        node, to = c.backend.get_node(node_id), c.backend.get_node(to_id)
+        if node is None or to is None:
+            return "absent", None
+        fresh = c.trust.refresh(token)
+        if (fresh is None or fresh.principal != "interactive"
+                or not fresh.has("organize") or not fresh.has("fetch")):
+            return "absent", None
+        found = examine(c, token, node, to, check=c.trust.covers_now, holds=fresh)
+        if isinstance(found, str):
+            return found, ({"node": node} if found == "same" else None)
+        confirmed = bool(found["newly"])
+        if confirmed:
+            if conclude is None:
+                return "confirm", found
+            reason = conclude(found)
+            if reason is not None:
+                return "unconfirmed", {**found, "reason": reason}
+        kw = {"actor": token.owner, "principal": token.principal, "subject": node.id,
+              "scope": to.id}
+        with c.ledger.run():
+            c.backend.put_node(under(node, to))
+            if confirmed:
+                c.ledger.append("gate.pass.confirmed", **kw, act="move",
+                                step_up=c.confirm.last_step_up_seq(),
+                                audience_delta=[a["token"] for a in found["newly"]])
+            else:
+                c.ledger.append("gate.pass.silent", **kw, audience_delta="none",
+                                from_=node.parent)
+            c.ledger.append("node.move", **kw, type=node.type, name=node.name,
+                            **{"from": node.parent}, to=to.id)
+    return "moved", found
