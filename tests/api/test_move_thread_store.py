@@ -70,7 +70,8 @@ def test_a_move_nobody_new_sees_writes_the_node_alone_its_parent_changed(c, w):
     assert after == {**before, "parent": w["p2"].id}
     entries = _since(c, seq)
     assert [e["event"] for e in entries] == ["gate.pass.silent", "node.move"]
-    assert entries[0]["subject"] == w["t"].id and entries[0]["scope"] == w["p2"].id
+    assert (entries[0]["subject"], entries[0]["scope"], entries[0]["details"]["reset"]) == (
+        w["t"].id, w["p2"].id, [])  # events.md §1: the silent entry says what it reset, nothing
     assert {k: entries[1]["details"][k] for k in ("type", "name", "from", "to")} == {
         "type": "thread", "name": "t", "from": w["p1"].id, "to": w["p2"].id}
     note = c.store.get(w["note"].id)

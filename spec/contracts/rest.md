@@ -317,7 +317,7 @@ spec's job).
 | `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor`; for an agent's grant, also `organize` and `fetch` on the parent (**decided**, v0.7 §AO; not running until its code lands), and §4.8's rules (not running until their code lands) | `egzos mk` | `node.create` |
 | `DELETE /v1/scopes/{id}` | remove a project or a thread: an empty one at once; one that holds things with the confirm, with every place and item in it (§4.8); with the confirm where another's access names it or a place under it (§4.8) | an `interactive` principal holding `organize` and `fetch` on it; for one that holds things, the one that made it (§4.8); where another's access names it or a place under it, also one who could end that access (§4.3, §4.8) | — (new: v0.7 §AO, §AP) | at once: `node.remove`; where it holds things or another's access names it or a place under it: `context.fetch` (first leg, and a `409` that carries `"removes"`), then `step_up`, `item.tombstone` for each item (and `blob.delete` where §4 says), `upload.discard` for each of the caller's uploads it discards, and `node.remove` for each place, the place itself last |
 | `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.keep`; `context.fetch` where there is nothing to keep (§4.8) |
-| `POST /v1/scopes/{id}/move` | move a thread into another project; its id, its name and what it holds stay, and only its parent changes; with the confirm where the move shows it to someone new (§4.2, §4.8) | an `interactive` principal holding `organize` and `fetch` on the thread and on the project, who made the thread; `publish` where the move widens (§4.8) | — (new: v0.7 §AS) | `gate.pass.silent` and `node.move`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `node.move`; `context.fetch` where it moves nothing or answers `409 cannot_move` (§4.8) |
+| `POST /v1/scopes/{id}/move` | move a thread into another project; its id, its name and what it holds stay, and only its parent changes; with the confirm where the move shows it to someone new (§4.2, §4.8) | an `interactive` principal holding `organize` and `fetch` on the thread and on the project, who made the thread; `publish` where the move widens (§4.8) | — (new: v0.7 §AS) | `gate.pass.silent` and `node.move`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `node.move`; `context.fetch` where it moves nothing or answers `409 cannot_move` or `409 name_taken` (§4.8) |
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
 | `GET /v1/limits` | what this door serves, and its upload limits (§4.6) | any valid token | `egzos_limits` | `context.fetch` (`read: limits`) |
@@ -344,7 +344,7 @@ lands: until then it is §3's refusal, as a path no route declares. The row
 `GET /v1/scopes?tree=1&under=` is **a1p** (#518), its capability and its event included, and
 **running** (§4.1 item 5). The row
 `POST /v1/scopes/{id}/move`, its capability and its events included, is **a1p** (v0.7 §AS), and
-**not running** until its code lands: until then it is §3's refusal, as a path no route declares.
+**running**.
 
 **Two projects or two threads beside each other never bear the same name.** That two threads may
 not, nor two projects, is **decided** (the Chief, 2026-11-30; v0.7 §AQ, #532); the rest of this
@@ -481,7 +481,7 @@ the row does not name is `400` (§3).
 | `POST /v1/scopes` | `{"type", "name", "parent"?}` | `{"node": <node>}` |
 | `DELETE /v1/scopes/{id}` | `{"confirm"?}` | `{"result": "removed"}`; where it holds things or another's access names it or a place under it: `{"result": "confirm", …}` (§4.2) first, carrying `"removes"` where it holds things and `"revokes"` where access ends; `409` `{"error": "not_empty"}` to a caller that covers it where §4.8 does not let it go, with `"removes"` where the bound alone stops it (§4.8) |
 | `POST /v1/scopes/{id}/keep` | — | `{"node": <node>}`, the node as it now stands, kept or as it was (§4.8) |
-| `POST /v1/scopes/{id}/move` | `{"to", "confirm"?}` | `{"result": "moved", "node": <node>, "from", "loses"}`; where the move widens: `{"result": "confirm", …, "moves"}` (§4.2) first; `{"node": <node>}` where `to` is the thread's own parent; `409` `{"error": "cannot_move"}` to a caller that covers the thread and the project where §4.8 does not let it move, and `409` `{"error": "name_taken"}` where the project has a live thread of its name (§4.8; **a1p**, v0.7 §AS, not running) |
+| `POST /v1/scopes/{id}/move` | `{"to", "confirm"?}` | `{"result": "moved", "node": <node>, "from", "loses"}`; where the move widens: `{"result": "confirm", …, "moves"}` (§4.2) first; `{"node": <node>}` where `to` is the thread's own parent; `409` `{"error": "cannot_move"}` to a caller that covers the thread and the project where §4.8 does not let it move, and `409` `{"error": "name_taken"}` where the project has a live thread of its name (§4.8; **a1p**, v0.7 §AS, running) |
 | `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
 | `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"` and `"agent_kept_max_bytes"` (§4.6), and `"agent_places_max"`, `"agent_place_name_max"` and `"agent_item_moves_max"` (§4.6; **decided**, v0.7 §AO; not running until its code lands) |
@@ -605,7 +605,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    or, **a1p** (§4, #296), a tombstone of an item a person promoted; or, **a1p** (§4.5, v0.7 §AK),
    a rename of an item that is verified or that a person promoted, or of a place; or, **decided**
    (§4.8, v0.7 §AP; running where no other's access names it or a place under it), the removal
-   of a place that holds things; or, **a1p** (§4.8, v0.7 §AS; not running), the move of a thread
+   of a place that holds things; or, **a1p** (§4.8, v0.7 §AS; running), the move of a thread
    whose audience delta is non-empty, asked by an `interactive` principal holding `publish` — sent
    **without** a `confirm` field moves and decides nothing. After the route's own checks pass
    (coverage and capability first, `container.md` §6's order, so a token that may not do the act gets
@@ -654,7 +654,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      not to the counts alone (§4.8) (**a1p**, v0.7 §AP; **running**). A thread's move is bound to
      the node's id, its parent as the first leg read it, the destination's id, the ids of the items
      in it with each one's `lifecycle.version`, `scope` and `trust.status` as it read them, and the
-     audience delta (§4.8) (**a1p**, v0.7 §AS; **not running**);
+     audience delta and who would no longer see it (§4.8) (**a1p**, v0.7 §AS; **running**);
    - verifies the proof (`identity.md` §5);
    - spends the challenge.
 
@@ -673,8 +673,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    fresh challenge and the act's first-leg fields as they now stand: the new `newly`, where the
    delta changed, and the act's own field where its first leg carries one: `tombstones`,
    `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, not
-   running), `removes` (**decided**, v0.7 §AP, **running**), or `moves` (**a1p**, v0.7 §AS, not
-   running).
+   running), `removes` (**decided**, v0.7 §AP, **running**), or `moves` (**a1p**, v0.7 §AS,
+   **running**).
    The ledger says which case it was; the response does not (`capabilities.md` §6 clause 3).
 5. **A challenge is single use and lives `step_up.window_seconds`, at least 60 seconds.** A proof
    that concludes spends its challenge whether it is confirmed or refused, as §6's grant is spent at
@@ -949,9 +949,9 @@ the CLI or the lifeboat (`identity.md` §4).
     a place that was renamed is the place that was chosen, and its name was only how the page showed
     it. The door takes each place as an id alone (above; **running**), and finds it at each leg:
     one that names no node the caller covers is §3's refusal; and a place that has left the caller's coverage is §3's refusal by the bound. In each
-    case nothing is registered. No route or command moves a place today (**running**); a person
-    will move a thread into another project only as §4.8 has it, and no route or command moves
-    any other place (**a1p**, v0.7 §AS; **not running** until its code lands); a person
+    case nothing is registered. A person
+    moves a thread into another project only as §4.8 has it, and no route or command moves
+    any other place (**a1p**, v0.7 §AS; **running**); a person
     removes a place only as §4.8 has it (**decided**, v0.7 §AO, §AP; **running** for an empty
     place and for one that holds things that no other's access names, and **not running** for
     one another's access names until its code lands),
@@ -1713,7 +1713,7 @@ word's code runs.
   "Moving a thread" says, every write that lands in a place checks again that its writer covers
   it (§4.8, "Where a write lands"), and `GET /v1/pending` renders a proposal's paths from its ids
   as they stand (§4.5), and only on a store that answers the entry that made a subject (§4.8): a
-  client that finds it offers to move a thread into another project (**a1p**, not running).
+  client that finds it offers to move a thread into another project (**a1p**, running).
   `agents.sort` (v0.7 §AO) is named only where `agents.places` and `scopes.remove` are, and only
   once every rule of §4.8 runs: an agent's grant makes places and moves items only as §4.8 says,
   under a `client_id` of `identity.md` §4's form; `<node>` carries `made_by` and `named_by`; an
@@ -2165,8 +2165,8 @@ code lands.
 **Moving a thread.** A thread moves from one project to another project, and a move that shows it
 to new people asks for confirming (the Chief, 2026-11-29, v0.7 §AS: "move a thread from one project
 to another project"; "a move that shows it to new people, asks for confirming"). **decided**, and
-**not running** until its code lands. The rest of this paragraph binds those words. Every clause
-below is the operator's, **a1p** (v0.7 §AS), and **not running** until its code lands; six of them
+**running**. The rest of this paragraph binds those words. Every clause
+below is the operator's, **a1p** (v0.7 §AS), and **running** where it does not say otherwise; six of them
 were put to the Chief on 2026-11-30 and are not yet answered, and each says so.
 
 - **The route.** A person moves a thread with `POST /v1/scopes/{id}/move`, body `{"to",
@@ -2232,10 +2232,11 @@ were put to the Chief on 2026-11-30 and are not yet answered, and each says so.
   "2 threads should not be able to have the same name"). Nothing moves, and the caller is
   answered `409` with `{"error": "name_taken"}`, which carries no id and no path: every caller
   that can move holds `fetch` on that project, so it can list its threads already. The thread's
-  own name never refuses its own move, and a removed thread's name is free. This answer's shape,
-  and its place after every reason that answers `cannot_move` and before a widening move's need
-  of `publish`, on each leg, are the operator's reading (**a1p**, v0.7 §AS). **not running**
-  until its code lands.
+  own name never refuses its own move, and a removed thread's name is free. It appends what
+  `409 cannot_move` appends: one `context.fetch` with the thread as `subject`, on each leg. This
+  answer's shape, its entry, and its place after every reason that answers `cannot_move` and
+  before a widening move's need of `publish`, on each leg, are the operator's reading (**a1p**,
+  v0.7 §AS). **running**.
 - **What a move shows.** A path names every ancestor of a place, covered or not (`container.md`
   §2), so whoever reads the thread or what is in it sees its new project's name in its paths from
   the moment of the move, as a rename shows a new name (§4.5). A client keeps ids. A parked

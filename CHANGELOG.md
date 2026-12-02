@@ -32,6 +32,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scopes.tree`; a client that does not find it goes on listing one place at a time. The store is
   read once for the places whatever their number: on a cloud of 101 places a client made 102
   listings for what this answers in one.
+- **A person moves a thread into another project** (`rest.md` §4.2, §4.8, `POST
+  /v1/scopes/{id}/move`, body `{"to", "confirm"?}`, both places as ids; v0.7 §AS): only its parent
+  changes, written with `node.move`. Where nobody new would see it, it moves at once and answers
+  `{"result": "moved", "node", "from", "loses"}`; where someone would, the first request names them
+  in `newly` with `"moves"` and moves nothing, and the second, with the confirm and `publish`, moves
+  it in one step under the write lock, or answers a fresh first request where what the first found
+  changed, who would no longer see it included. `to` its own parent answers `{"node"}` as a read;
+  every rule that refuses a covered thread answers `409 cannot_move`; a project that has a live
+  thread of its name answers `409 name_taken` (v0.7 §AQ) and moves nothing; and everything else, a
+  widening without `publish` included, §3's refusal. `GET /v1/limits` names `scopes.move` on a store
+  that answers the entry that made a subject, as it names `scopes.remove`. An approval computes a
+  proposal's audience delta again from where its items stand, and a proposal whose delta differs
+  from the one it was parked with is stale (`approval.stale`).
 - **A person removes a project or thread that holds things** (`rest.md` §4.2, §4.8,
   `DELETE /v1/scopes/{id}`; v0.7 §AP): the first request removes nothing and answers the confirm
   with `"removes"`, how many places are under it and how many items are in it and under it; the

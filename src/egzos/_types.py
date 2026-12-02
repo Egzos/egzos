@@ -241,7 +241,7 @@ CONTRACT_VERSION: str = "1.1"
 #: beyond the set as release 0.2.0 served it. A door names a word only once its code runs, and
 #: only where every condition §4.6 sets for it holds; a client ignores a word it does not know.
 DoorFeature = Literal["terminals.machine", "items.rename", "scopes.rename", "grants.own",
-                      "scopes.remove", "scopes.tree"]
+                      "scopes.remove", "scopes.tree", "scopes.move"]
 DOOR_FEATURES: tuple[DoorFeature, ...] = get_args(DoorFeature)
 
 
@@ -305,8 +305,8 @@ Event = Literal[
 #: `identity.grant` and `identity.revoke` are `identity.md` §4's, running with the grants they
 #: record; `blob.delete` is storage.md §4's, running with the move to the place for deleted bytes,
 #: and `blob.purge` with the pass that deletes them for good; `node.remove` is rest.md §4.8's,
-#: running with the removal of an empty place; `node.move` is its move of a thread, reserved: the
-#: store appends it, and no route serves the move yet.
+#: running with the removal of an empty place; `node.move` is its move of a thread, running with
+#: `POST /v1/scopes/{id}/move`.
 #: events.md §1 says the same thing from the contract's side.
 EVENTS: tuple[Event, ...] = get_args(Event)
 
