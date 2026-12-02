@@ -74,6 +74,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   place goes at once; one that holds things goes, with every place and item in it, after a first
   request that names how many and the person's confirm; a place that holds another person's place
   or item is not removed. Not running until its code lands.
+- **A person moves a thread they made into another project, in the contract** (`rest.md` §4,
+  §4.1, §4.2, §4.3, §4.6, §4.8, `capabilities.md` §1, `container.md` §2, `events.md` §1, v0.7 §AS):
+  `POST /v1/scopes/{id}/move` moves a thread with no place under it out of a project or the inbox
+  into another project; only its parent changes. A move that shows the thread to someone new takes
+  the confirm and needs `publish`; one that shows it to no one new is done at once and says how
+  many of the grants and registrations its mover may see no longer see it. A thread that holds
+  another person's item, or one its mover cannot read, does not move (`409 cannot_move`, one answer
+  for every reason), nor does a thread move into a project that has a thread of its name (`409
+  name_taken`, v0.7 §AQ). A save checks again where it lands that its writer still covers the place.
+  A project does not move in this change, and no agent or tool moves a place. The operator's
+  bindings are put to the Chief and not yet answered. Not running until its code lands.
 - **A finish asked again answers the saved file again** (`rest.md` §4.7; #405):
   `egzos_upload_finish`, asked again by its opener within the upload's hour, answers `ok` with
   `again: true` and the file's `id`, `scope`, `name`, `size` and `sha256` as they were saved, from

@@ -34,7 +34,11 @@ display and reasoning; a token carries an explicit set, not a level. **running**
 on both branches of the gate and is checked before the audience delta (`container.md` §6); a move
 whose audience widens is then parked only for a token that also holds `publish`. Both refusals carry
 one text, so a refusal never says whether the destination's audience is wider. **running.** The
-six-capability sentence is DECIDED and unchanged.
+six-capability sentence is DECIDED and unchanged. A person's move of a thread into another
+project (`rest.md` §4.8, v0.7 §AS) is gated as an item's move is: `organize` (with `fetch`) on the
+thread and on the project, and `publish` where it widens, the delta computed for the thread; a
+widening move without `publish` gets the refusal text above, and it adds no capability word
+(**a1p**, **not running**).
 
 ### `structure` is not a capability
 
