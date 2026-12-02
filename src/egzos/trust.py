@@ -781,6 +781,8 @@ class TrustEngine:
                     "an item moved since the proposal (TOCTOU)"
                     if moved
                     else "manifest changed since proposal (TOCTOU)"
+                    if current != p["manifest"]
+                    else "who would newly see it changed since the proposal (TOCTOU)"
                 )
                 # A TOCTOU refusal is not a human "no": its own event (freeze item 39).
                 self.ledger.append(

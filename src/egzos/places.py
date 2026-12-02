@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from egzos.backends.base import item_row, tombstoned
 from egzos.identity import admin_over_all
 from egzos.model import ContextItem, Node, Token, now_iso
-from egzos.store.nodes import InvalidName, name_key, valid_name
+from egzos.store.nodes import InvalidName, name_taken, valid_name
 
 if TYPE_CHECKING:
     from egzos.container import Container
@@ -379,9 +379,8 @@ def examine(c: Container, token: Token, node: Node, to: Node,
     covered = c.trust.covers(holds, node)  # once: every item of the thread sits in it
     if any(made[i.id] != me or not readable(c, holds, i, node, covered=covered) for i in items):
         return "cannot_move"
-    key = name_key(node.name)  # a thread of its name in `to` (v0.7 §AQ; rest.md §4.8, "A name")
-    if any(n.id != node.id and name_key(n.name) == key
-           for n in b.list_nodes(parent=to.id, type="thread")):
+    # a thread of its name in `to` (v0.7 §AQ; rest.md §4.8, "A name")
+    if name_taken(b, to.id, "thread", node.name, but=node.id):
         return "name_taken" if holds.has("fetch") else "cannot_move"
     before, after, newly = c.trust.delta(node, under(node, to))
     if newly and not holds.has("publish"):
@@ -484,9 +483,7 @@ def rename(c: Container, token: Token, node_id: str, name: str,
             return "absent", None
         if name == node.name:
             return "same", {"node": node}
-        key = name_key(name)
-        if any(n.id != node.id and name_key(n.name) == key
-               for n in c.backend.list_nodes(parent=node.parent, type=node.type)):
+        if name_taken(c.backend, node.parent, node.type, name, but=node.id):
             return "name_taken", None
         found = {"node": node,
                  "renames": {"node": node.id, "type": node.type, "from": node.name, "to": name},

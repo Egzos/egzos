@@ -9,12 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The store can rename a project or a thread** (`rest.md` §4.5, v0.7 §AK; `egzos.places.rename`):
-  for a person whose grant holds `admin` over the whole container with `organize` and `fetch`, in
-  one atomic step that reads the node and the grant again, refuses a name a place of its type
-  beside it already has (v0.7 §AQ), and writes the node's name alone with `node.rename`. The
-  confirm is bound to the node's id, its name as read and the new name as given. No door serves
-  it yet: `PATCH /v1/scopes/{id}` still answers as a path no route declares.
+- **A person can rename a project or a thread** with `PATCH /v1/scopes/{id}` and the confirm
+  (`rest.md` §4.5, v0.7 §AK): a person whose grant holds `admin` over the whole container with
+  `organize` and `fetch`, never from a terminal's token. The first request names what it renames;
+  the second, in one atomic step that reads the node and the grant again, writes the node's name
+  alone with `node.rename`. A name a place of its type beside it already has is `409 name_taken`
+  (v0.7 §AQ). The confirm is bound to the node's id, its name as read and the new name as given.
+  `GET /v1/limits` names `scopes.rename`.
 - **The open-time sweep ends an unfinished upload's parts** (`storage.md` §3.6): on an S3-style
   store, a transfer's copy whose writer never closed, as when the container stopped mid-upload,
   leaves parts the store's listing does not show; the next open lists them and ends each by the

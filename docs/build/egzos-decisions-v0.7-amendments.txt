@@ -919,6 +919,11 @@ AK. AMENDMENT — A PERSON RENAMES AN ITEM OR A PLACE; THE DOOR SAYS WHAT IT
           path that names two is refused as ambiguous, and the person
           gives a longer path or the id.
 
+[NOTE]    The operator's note, not the Chief's decision: a place's
+          rename runs since this change (`PATCH /v1/scopes/{id}`). It
+          is kept to an admin over the whole container, and a
+          terminal's token is refused before either leg.
+
 
 ================================================================================
 AL. AMENDMENT — AN APPROVED AGENT SAVES AND READS EVERY KIND OF FILE

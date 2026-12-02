@@ -236,7 +236,7 @@ fixes only how those shapes are **persisted**.
 
 **A rename of a place** (`rest.md` §4.5; v0.7 §AK) is a `put_node` of the same id with its new
 name, as moving a node is a metadata update (`container.md` §2), and adds no method or field.
-**a1p**; the store's rename runs (`egzos.places.rename`); no door serves it yet.
+**a1p**; it runs: `PATCH /v1/scopes/{id}` serves it through `egzos.places.rename`.
 
 **A removal of a place** (`rest.md` §4.8; v0.7 §AO) is a `put_node` of the same id with
 `removed_at` set, and adds no method: `get_node`, `list_nodes` and `find_root` never return a
