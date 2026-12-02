@@ -531,3 +531,42 @@ def fail_commit() -> Callable[[Any], None]:
 
         backend.db = Failing()
     return arm
+
+
+@pytest.fixture
+def refuse_commit(backend_name: str) -> Callable[[Any, str], None]:
+    """Arms a backend's next COMMIT to be refused by the store itself, its connection still up
+    (§3.6), as each store reports it. `busy` and `busy, its other kind`: one the same act may be
+    sent again after. On sqlite the file is still locked past the bound (the plain code, then an
+    extended one) and the block is left open; on postgres the server reports a serialization
+    failure, then a deadlock, and has rolled the block back. `for good`: a refusal the same act
+    would meet again: on sqlite a full disk, the block left open as sqlite may leave it; on
+    postgres a check that failed at the COMMIT, its block rolled back."""
+    def arm(backend: Any, how: str) -> None:
+        real = backend.db
+
+        class Refusing:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(real, name)
+
+            def commit(self) -> None:
+                backend.db = real
+                if backend_name == "postgres":
+                    from psycopg import errors
+                    real.rollback()
+                    if how == "busy":
+                        raise errors.SerializationFailure("could not serialize access")
+                    if how == "busy, its other kind":
+                        raise errors.DeadlockDetected("deadlock detected")
+                    raise errors.ForeignKeyViolation("a check failed at the COMMIT")
+                if how != "for good":
+                    e = sqlite3.OperationalError("database is locked")
+                    e.sqlite_errorcode = (sqlite3.SQLITE_BUSY if how == "busy"
+                                          else sqlite3.SQLITE_BUSY_SNAPSHOT)
+                    raise e  # sqlite leaves the block open on this one
+                e = sqlite3.OperationalError("database or disk is full")
+                e.sqlite_errorcode = sqlite3.SQLITE_FULL
+                raise e  # and may on this one
+
+        backend.db = Refusing()
+    return arm

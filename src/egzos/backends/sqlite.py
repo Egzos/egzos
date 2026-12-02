@@ -178,7 +178,9 @@ class SqliteBackend:
     def atomic(self):
         """Every write inside lands together or not at all. BEGIN IMMEDIATE takes the write lock
         up front, so no other process can move the chain head mid-act. Not taken within
-        `LOCK_TIMEOUT`, it raises `StorageBusy`, and nothing was written (storage.md §3.6)."""
+        `LOCK_TIMEOUT`, it raises `StorageBusy`, and nothing was written (storage.md §3.6). So does
+        a COMMIT the file's lock refuses past that bound. No COMMIT that fails leaves the block
+        open, whatever failed: it is rolled back before the failure is raised."""
         if self._depth == 0:
             if self.db.in_transaction:
                 # Every write here takes this block, so only a caller of `db` leaves one open. Let
@@ -202,7 +204,19 @@ class SqliteBackend:
         self._depth -= 1
         if self._depth == 0:
             queued, self._after = self._after, []  # a COMMIT that raises drops them
-            self.db.commit()
+            try:
+                self.db.commit()
+            except BaseException as e:
+                # sqlite can leave the block open behind a COMMIT that failed, and the file's lock
+                # with it, kept from every other connection: let it go here, whatever failed.
+                if self.db.in_transaction:
+                    self.db.rollback()
+                if (isinstance(e, sqlite3.OperationalError)
+                        and getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY):
+                    # The file stayed locked past the bound; rolled back, the block wrote
+                    # nothing, which is what `StorageBusy` says (storage.md §3.6).
+                    raise StorageBusy("the write was not committed in time") from e
+                raise
             run_queued(queued)
 
     def after_commit(self, fn: Callable[[], object]) -> None:
