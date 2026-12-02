@@ -433,9 +433,11 @@ atomic()                                         -> context manager   # every wr
   again wrote nothing, and raises `StorageBusy` as a lock not taken does: on sqlite, the file
   still locked past the writer's bound; on postgres, a serialization failure or a deadlock
   reported with the connection still up. Any other refusal of a COMMIT is the backend's own
-  failure. Whichever it is, no block stays open behind a COMMIT that failed: sqlite, which can
-  leave one open and the file's lock with it, is rolled back before the failure is raised
-  (**a1p**; running). A read
+  failure. Whichever it is, a block that sqlite leaves open behind a COMMIT that failed, and the
+  file's lock with it, is rolled back before the failure is raised. Should that rollback fail
+  too, its failure never replaces the COMMIT's own: `StorageBusy` is raised only where the block
+  is no longer open, else the COMMIT's failure as it is, and the next block lets the open one go
+  at its start (**a1p**; running). A read
   outside any block whose connection ended is run once more on the new one; nothing that writes is
   ever sent twice. **a1p** (#420), running on postgres; sqlite has no connection to lose.
   A read outside any block left with no connection to run on (no new one could be opened, or

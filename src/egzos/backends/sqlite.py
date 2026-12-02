@@ -179,8 +179,10 @@ class SqliteBackend:
         """Every write inside lands together or not at all. BEGIN IMMEDIATE takes the write lock
         up front, so no other process can move the chain head mid-act. Not taken within
         `LOCK_TIMEOUT`, it raises `StorageBusy`, and nothing was written (storage.md §3.6). So does
-        a COMMIT the file's lock refuses past that bound. No COMMIT that fails leaves the block
-        open, whatever failed: it is rolled back before the failure is raised."""
+        a COMMIT the file's lock refuses past that bound. A block left open behind a COMMIT that
+        failed is rolled back before the failure is raised, whatever failed. Should that rollback
+        fail too, the COMMIT's failure is still the one raised: `StorageBusy` only where the block
+        is no longer open, and the next block lets an open one go at its start."""
         if self._depth == 0:
             if self.db.in_transaction:
                 # Every write here takes this block, so only a caller of `db` leaves one open. Let
@@ -210,8 +212,9 @@ class SqliteBackend:
                 # sqlite can leave the block open behind a COMMIT that failed, and the file's lock
                 # with it, kept from every other connection: let it go here, whatever failed.
                 if self.db.in_transaction:
-                    self.db.rollback()
-                if (isinstance(e, sqlite3.OperationalError)
+                    with contextlib.suppress(sqlite3.Error):  # the COMMIT's is the one raised
+                        self.db.rollback()
+                if (not self.db.in_transaction and isinstance(e, sqlite3.OperationalError)
                         and getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY):
                     # The file stayed locked past the bound; rolled back, the block wrote
                     # nothing, which is what `StorageBusy` says (storage.md §3.6).

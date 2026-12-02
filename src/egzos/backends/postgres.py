@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 import psycopg
@@ -621,7 +621,8 @@ class PostgresBackend:
                 elif isinstance(e, (errors.SerializationFailure, errors.DeadlockDetected)):
                     # The server refused the COMMIT and rolled the block back, the connection
                     # still up: nothing was written, and the same act may be sent again.
-                    self.db.rollback()
+                    with suppress(psycopg.Error):  # the server ended the block: nothing to undo
+                        self.db.rollback()
                     raise StorageBusy("the database did not take the commit") from e
                 raise
         finally:

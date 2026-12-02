@@ -541,16 +541,28 @@ def refuse_commit(backend_name: str) -> Callable[[Any, str], None]:
     extended one) and the block is left open; on postgres the server reports a serialization
     failure, then a deadlock, and has rolled the block back. `for good`: a refusal the same act
     would meet again: on sqlite a full disk, the block left open as sqlite may leave it; on
-    postgres a check that failed at the COMMIT, its block rolled back."""
-    def arm(backend: Any, how: str) -> None:
+    postgres a check that failed at the COMMIT, its block rolled back. With `rollback_fails`,
+    the rollback the backend then sends fails too, as a second fault of the store's would, and
+    rolls nothing back."""
+    def arm(backend: Any, how: str, rollback_fails: bool = False) -> None:
         real = backend.db
 
         class Refusing:
             def __getattr__(self, name: str) -> Any:
                 return getattr(real, name)
 
-            def commit(self) -> None:
+            def rollback(self) -> None:
                 backend.db = real
+                if backend_name == "postgres":
+                    import psycopg
+                    raise psycopg.OperationalError("the connection is lost")
+                e = sqlite3.OperationalError("disk I/O error")
+                e.sqlite_errorcode = sqlite3.SQLITE_IOERR
+                raise e
+
+            def commit(self) -> None:
+                if not rollback_fails:
+                    backend.db = real
                 if backend_name == "postgres":
                     from psycopg import errors
                     real.rollback()
