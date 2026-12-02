@@ -983,8 +983,10 @@ class ChainConflict(Exception):
 
 
 class StorageBusy(Exception):
-    """The container's write lock was not taken within its bound (storage.md §3.6). Every backend
-    raises this, never its driver's own error; nothing was written, and the door answers `503`."""
+    """The container's write lock was not taken within its bound, or the store ended a block in a
+    way that left nothing written and the same act safe to send again: its connection ended
+    before the COMMIT, or the COMMIT was refused as busy (storage.md §3.6). Every backend raises
+    this, never its driver's own error; nothing was written, and the door answers `503`."""
 
 
 class StorageAway(Exception):

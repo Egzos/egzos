@@ -232,6 +232,44 @@ def test_a_stop_of_the_process_in_queued_work_still_stops(make_backend):
     assert ran == []  # never carried into the next block
 
 
+@pytest.mark.parametrize("kind", ["busy", "busy, its other kind"])
+def test_a_commit_the_store_refuses_as_busy_wrote_nothing_and_is_storage_busy(make_backend,
+                                                                              refuse_commit, kind):
+    """storage.md §3.6: a COMMIT refused with the block certain to be rolled back, and the same
+    act safe to send again, is `StorageBusy`, as a lock not taken is: nothing was written, nothing
+    queued for after it ran, and the next block works."""
+    backend, other = make_backend(), make_backend()
+    ran: list[int] = []
+    refuse_commit(backend, kind)
+    with pytest.raises(StorageBusy), backend.atomic():
+        backend.put_config("k", 1)
+        backend.after_commit(lambda: ran.append(1))
+    assert ran == [] and other.get_config() == {}
+    with other.atomic():  # the refused block holds no lock: another writer goes on at once
+        other.put_config("theirs", 1)
+    with backend.atomic():
+        backend.put_config("j", 2)
+    assert other.get_config() == {"theirs": 1, "j": 2} and ran == []
+
+
+def test_any_other_refusal_of_a_commit_is_the_backends_own_failure(make_backend, refuse_commit,
+                                                                   brief_lock):
+    """A refusal the same act would meet again is never answered as "send it again"; and it
+    leaves no block open, so no lock is kept from the next writer."""
+    backend, other = make_backend(), make_backend()
+    refuse_commit(backend, "for good")
+    with pytest.raises(Exception) as raised, backend.atomic():
+        backend.put_config("k", 1)
+    assert not isinstance(raised.value, StorageBusy)
+    assert type(raised.value).__name__ in ("OperationalError", "ForeignKeyViolation")
+    assert other.get_config() == {}
+    with other.atomic():  # at once: the failed block was let go
+        other.put_config("theirs", 1)
+    with backend.atomic():
+        backend.put_config("j", 2)
+    assert other.get_config() == {"theirs": 1, "j": 2}
+
+
 @pytest.mark.parametrize("how", ["rollback", "commit-fails"])
 def test_work_queued_for_after_the_commit_never_runs_without_it(make_backend, fail_commit, how):
     backend, other = make_backend(), make_backend()

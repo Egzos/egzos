@@ -577,7 +577,9 @@ class PostgresBackend:
         statement before its COMMIT finds the connection ended, whatever the driver's error: its
         server rolled the block back, and the next use opens another. One whose COMMIT finds the
         connection ended raises the driver's error, its outcome not known; no statement that could
-        write is ever sent twice."""
+        write is ever sent twice. A COMMIT the server refuses as a serialization failure or a
+        deadlock, the connection still up, rolled the block back: `StorageBusy` too. Any other
+        refusal of a COMMIT is the driver's error as it is."""
         if self._depth:
             self._depth += 1
             try:
@@ -613,9 +615,14 @@ class PostgresBackend:
                 raise StorageBusy("the connection to the database ended")
             try:
                 self.db.commit()
-            except BaseException:
+            except BaseException as e:
                 if self.db.broken:  # the COMMIT's outcome is not known: never StorageBusy
                     self._replace()
+                elif isinstance(e, (errors.SerializationFailure, errors.DeadlockDetected)):
+                    # The server refused the COMMIT and rolled the block back, the connection
+                    # still up: nothing was written, and the same act may be sent again.
+                    self.db.rollback()
+                    raise StorageBusy("the database did not take the commit") from e
                 raise
         finally:
             self._depth = 0

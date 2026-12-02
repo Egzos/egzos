@@ -251,6 +251,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failed COMMIT leaves no block open, and one refused as busy answers busy** (`storage.md`
+  §3.6): sqlite can leave the block open behind a COMMIT that failed, and the file's lock with
+  it, until the connection's next block; it is now rolled back before the failure is raised,
+  whatever failed. Where the COMMIT failed because the file was still locked past the writer's
+  bound, `StorageBusy` is raised, as for a lock not taken, where the door answered `internal`.
+  On Postgres a COMMIT refused as a serialization failure or a deadlock, with the connection
+  still up, is `StorageBusy` too. Any other refusal of a COMMIT stays the backend's own failure.
 - **Work queued for after a commit cannot fail the act it follows** (`storage.md` §3.6; #351):
   a function queued to run once a block has committed that raised would stop everything queued
   behind it, and its failure would reach a caller whose act had already committed. None queued
