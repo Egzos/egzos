@@ -353,7 +353,8 @@ def examine(c: Container, token: Token, node: Node, to: Node,
     (otherwise "cannot_move", which the door does not reach: `move` answers "absent" to a grant
     without `fetch`); "short" where it widens and the caller lacks `publish` (§3's
     refusal). Otherwise who newly sees it, who no longer does, `loses`, the first leg's `moves`
-    and the digest the confirm is bound to. `holds`, the grant as read under the lock, answers
+    and the digest the confirm is bound to, who newly sees it and who no longer does
+    included. `holds`, the grant as read under the lock, answers
     every capability read."""
     from egzos.serving import readable
 
@@ -389,7 +390,7 @@ def examine(c: Container, token: Token, node: Node, to: Node,
     seen = _seen(c, holds)
     bound = {"node": node.id, "from": node.parent, "to": to.id, "places": [],
              "items": sorted([i.id, i.lifecycle.get("version"), i.scope, i.status] for i in items),
-             "newly": [a["token"] for a in newly]}
+             "newly": sorted(a["token"] for a in newly), "lost": sorted(a["token"] for a in lost)}
     return {
         "node": node, "to": to, "from": node.parent, "items": items, "newly": newly, "lost": lost,
         "loses": sum(1 for a in lost if a["token"] in seen),
@@ -407,9 +408,11 @@ def move(c: Container, token: Token, node_id: str, to_id: str,
     as it stands (`refresh`: an `interactive` caller holding `organize` and `fetch`, else
     "absent"), and the delta recomputed. Where nobody new would see it, the thread is written
     with its new parent and nothing else, then `gate.pass.silent` and `node.move` in one run on
-    the chain: "moved". Where someone would, nothing is written without `conclude`: "confirm";
-    `conclude` (the confirm's check) answers None and `gate.pass.confirmed` and `node.move` follow,
-    or a reason and nothing moves: "unconfirmed". Any other answer of `examine` is returned."""
+    the chain: "moved". Where someone would, nothing is written without `conclude`: "confirm".
+    Given `conclude` (the confirm's check, a second leg), it decides whatever the delta now is:
+    None and the move follows, its gate entry `gate.pass.confirmed` where someone newly sees it
+    and `gate.pass.silent` where nobody does, or a reason and nothing moves: "unconfirmed". Any
+    other answer of `examine` is returned."""
     with c.backend.atomic():
         node, to = c.backend.get_node(node_id), c.backend.get_node(to_id)
         if node is None or to is None:
@@ -421,8 +424,8 @@ def move(c: Container, token: Token, node_id: str, to_id: str,
         found = examine(c, token, node, to, check=c.trust.covers_now, holds=fresh)
         if isinstance(found, str):
             return found, ({"node": node} if found == "same" else None)
-        confirmed = bool(found["newly"])
-        if confirmed:
+        widens = bool(found["newly"])
+        if widens or conclude is not None:
             if conclude is None:
                 return "confirm", found
             reason = conclude(found)
@@ -432,13 +435,13 @@ def move(c: Container, token: Token, node_id: str, to_id: str,
               "scope": to.id}
         with c.ledger.run():
             c.backend.put_node(under(node, to))
-            if confirmed:
+            if widens:
                 c.ledger.append("gate.pass.confirmed", **kw, act="move",
                                 step_up=c.confirm.last_step_up_seq(),
                                 audience_delta=[a["token"] for a in found["newly"]])
             else:
                 c.ledger.append("gate.pass.silent", **kw, audience_delta="none",
-                                from_=node.parent)
+                                from_=node.parent, reset=[])
             c.ledger.append("node.move", **kw, type=node.type, name=node.name,
                             **{"from": node.parent}, to=to.id)
     return "moved", found

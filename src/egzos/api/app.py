@@ -71,6 +71,7 @@ from egzos.ledger import attributed
 from egzos.mcp.http import StreamableHttp
 from egzos.model import CONTAINER_TYPES, KINDS, ContextItem, Node, Token
 from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, survey, tree
+from egzos.places import move as move_thread
 from egzos.places import remove as remove_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
@@ -1247,6 +1248,59 @@ def create_app(
         with c.backend.atomic():
             return first_leg(token, act="remove", subject=node.id, destination=found["binding"],
                              delta=[], origin=origin, removes=found["removes"])
+
+    # -- moving a thread (§4.8): at once where nobody new sees it, else with the confirm --------
+    @app.post("/v1/scopes/{node_id}/move")
+    async def move_place(request: Request, node_id: str):
+        token: Token = request.state.token
+        origin = origin_of(request)
+        _only(request.query_params, set())
+        if (token.principal != "interactive" or not token.has("organize")
+                or not token.has("fetch")):
+            d.probe(token, node_id)  # one who may not act here never makes the door read a body
+            return refusal()
+        node = c.backend.get_node(node_id)
+        if node is None or not c.trust.covers(token, node):
+            d.probe(token, node_id)  # the thread, checked before the body is read
+            return refusal()
+        body = await _object(request, {"to", "confirm"}, {"to"})
+        to_id = _str(body["to"])
+        to = c.backend.get_node(to_id)  # an id alone, never a path
+        if to is None or not c.trust.covers(token, to):
+            d.probe(token, node_id)  # the project, checked as soon as `to` is read
+            return refusal()
+        proof = presented(body)
+
+        def conclude(found: dict[str, Any]) -> str | None:
+            assert proof is not None
+            return c.confirm.conclude(token, proof, act="move", subject=node_id,
+                                      destination=found["binding"],
+                                      delta=[a["token"] for a in found["newly"]], origin=origin)
+
+        result, found = move_thread(c, token, node_id, to_id,
+                                    conclude=None if proof is None else conclude)
+        if result in ("absent", "short"):
+            d.probe(token, node_id)  # §3's one refusal, with one probe, for each of these
+            return refusal()
+        if result == "moved":
+            assert found is not None
+            return _json(200, {"result": "moved", "node": d.node(c.backend.get_node(node_id)),
+                               "from": found["from"], "loses": found["loses"]})
+        with c.backend.atomic():
+            if result in ("confirm", "unconfirmed"):  # a first leg, or a fresh one (§4.2 item 4)
+                assert found is not None
+                return first_leg(token, act="move", subject=node_id,
+                                 destination=found["binding"], delta=found["newly"],
+                                 origin=origin, moves=found["moves"])
+            c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
+                            client=token.client, subject=node_id, items=[], layers=[],
+                            withheld=0)
+        if result == "same":
+            assert found is not None
+            return _json(200, {"node": d.node(found["node"])})
+        if result == "name_taken":  # a thread of its name in `to` (§4.8, "A name")
+            return _json(409, {"error": "name_taken"})
+        return _json(409, {"error": "cannot_move"})  # one answer for every rule (§4.8)
 
     @app.post("/v1/items/{item_id}/promote")
     async def promote(request: Request, item_id: str):

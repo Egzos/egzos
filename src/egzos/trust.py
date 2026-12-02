@@ -765,7 +765,16 @@ class TrustEngine:
                 raise TrustError("Contains a quarantined item. It cannot move.")
             current = self.manifest_hash(p["items"], p["to"], self.audience(to))
             moved = [i for i in items if not i or i.scope != p["from"]]  # the source is bound too
-            if current != p["manifest"] or moved:
+            # The delta the decider is shown is bound as well: it is computed again from where
+            # the source stands now, so a move of the source's place since the proposal (rest.md
+            # §4.8) makes it stale rather than approvable against the old parent's audience.
+            frm = self.backend.get_node(p["from"])
+            shifted = not moved and (
+                frm is None
+                or {d["token"] for d in self.delta(frm, to)[2]}
+                != {d["token"] for d in p.get("audience_delta") or []}
+            )
+            if current != p["manifest"] or moved or shifted:
                 p["status"] = "stale"
                 self.backend.put_proposal(p)
                 stale_reason = (

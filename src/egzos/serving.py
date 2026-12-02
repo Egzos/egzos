@@ -21,9 +21,13 @@ if TYPE_CHECKING:
 
 #: rest.md §4.6: the words `GET /v1/limits` names, each only once its code runs here and every
 #: condition §4.6 sets for it holds. `items.rename` and `scopes.rename` wait on their routes;
-#: `grants.own` is named with the read it names, which lands after every rule it needs (§4.3).
+#: `scopes.remove` and `scopes.move` are named only on a store that answers the entry that made
+#: a subject (§4.8); `grants.own` is named with the read it names, which lands after every rule
+#: it needs (§4.3).
 FEATURES: tuple[DoorFeature, ...] = ("terminals.machine", "grants.own", "scopes.remove",
-                                     "scopes.tree")
+                                     "scopes.tree", "scopes.move")
+#: The words a store must answer the making entry for (§4.6, §4.8).
+BY_MAKER: frozenset[DoorFeature] = frozenset({"scopes.remove", "scopes.move"})
 
 
 def limits(c: Container, token: Token) -> dict[str, Any]:
@@ -39,8 +43,8 @@ def in_force(c: Container) -> dict[str, Any]:
     tools name these values in their descriptions each time the tool list is served (§4.7)."""
     return {
         "contract": CONTRACT_VERSION,
-        "features": [word for word in FEATURES  # scopes.remove: rest.md §4.6, §4.8
-                     if word != "scopes.remove" or c.backend.deleted_ready()],
+        "features": [word for word in FEATURES  # rest.md §4.6, §4.8
+                     if word not in BY_MAKER or c.backend.deleted_ready()],
         "upload_max_bytes": c.config_value("blobs.upload_max_bytes"),
         "inline_max_bytes": c.config_value("blobs.inline_max_bytes"),
         "uploads_held_max": MAX_HELD,
