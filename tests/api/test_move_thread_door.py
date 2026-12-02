@@ -201,6 +201,8 @@ def test_a_proposal_out_of_the_thread_is_stale_once_the_move_changed_its_delta(c
     with pytest.raises(TrustError):
         c.trust.execute(parked["proposal"]["id"], token=c.owner, actor=c.owner.owner)
     assert c.backend.get_proposal(parked["proposal"]["id"])["status"] == "stale"
+    said = [e["details"]["reason"] for e in c.ledger.tail(3) if e["event"] == "approval.stale"]
+    assert said == ["who would newly see it changed since the proposal (TOCTOU)"]  # not "manifest"
     assert c.backend.get(note.id).scope == w["t"].id
 
 

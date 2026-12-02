@@ -310,6 +310,17 @@ def test_preflight_answers_every_v1_path_for_an_allowed_origin_only(door):
     assert foreign.status_code == 404 and "access-control-allow-origin" not in foreign.headers
 
 
+def test_the_preflight_names_every_method_a_declared_route_serves(c, door):
+    # identity.md §6: the CORS headers carry "the methods of the door"; a browser sends no request
+    # by a method the preflight does not name, so a route's method missing here is a route no
+    # page can call.
+    pre = {"Origin": EGZOS, "Access-Control-Request-Method": "PATCH"}
+    named = set(door.options("/v1/scopes/x", headers=pre).headers[
+        "access-control-allow-methods"].split(", "))
+    served = {m for r in create_app(c).routes for m in (getattr(r, "methods", None) or ())}
+    assert served - {"HEAD", "OPTIONS"} <= named and "PATCH" in named
+
+
 def test_another_origin_gets_no_cors_header(c, door):
     r = door.get("/v1/fetch", headers={"Origin": "https://evil.example", **_auth(c.owner)})
     assert r.status_code == 200 and "access-control-allow-origin" not in r.headers

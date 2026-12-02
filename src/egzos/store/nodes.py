@@ -60,8 +60,9 @@ def _surrogate(ch: str) -> bool:
 
 
 def valid_name(name: object) -> bool:
-    """rest.md §4.5, "A name's shape": 1 to 255 scalar values, kept and compared as given, with no
-    `/` or `:`, no Cc, Zl or Zp character, no Bidi_Control, no lone surrogate, and never `*`."""
+    """rest.md §4.5, "A name's shape": 1 to 255 scalar values, kept as given (`name_key` is the
+    form in which two places' names are compared), with no `/` or `:`, no Cc, Zl or Zp character,
+    no Bidi_Control, no lone surrogate, and never `*`."""
     return (
         isinstance(name, str)
         and 0 < len(name) <= NAME_MAX
@@ -76,6 +77,16 @@ def name_key(name: str) -> str:
     match: decomposed (NFD), case folded, and composed again (NFC). Two names are the same name
     where their keys are equal; a name is kept as given, and only compared in this form."""
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name.strip()).casefold())
+
+
+def name_taken(backend: Backend, parent: str | None, type: str, name: str,
+               but: str | None = None) -> bool:
+    """Whether a live place of `type` under `parent` has `name`, as `name_key` compares names
+    (v0.7 §AQ): the one test for a place made, moved or renamed. `but`, a place's own id, is never
+    counted, so a place keeps its own name and may change its capitals."""
+    key = name_key(name)
+    return any(n.id != but and name_key(n.name) == key
+               for n in backend.list_nodes(parent=parent, type=type))
 
 
 def valid_filename(name: object) -> bool:
@@ -205,11 +216,9 @@ class NodeService:
                 token is not None and (covers_now is None or not covers_now(token, current))
             ):
                 raise StructureError("scope not found")
-            if type in UNIQUE_NAMED:  # under the same lock, so two at once cannot both pass
-                key = name_key(name)
-                if any(name_key(n.name) == key
-                       for n in self.backend.list_nodes(parent=parent.id, type=type)):
-                    raise NameTaken("name_taken")
+            # under the same lock, so two at once cannot both pass
+            if type in UNIQUE_NAMED and name_taken(self.backend, parent.id, type, name):
+                raise NameTaken("name_taken")
             self.backend.put_node(node)
             self.ledger.append(
                 "node.create",

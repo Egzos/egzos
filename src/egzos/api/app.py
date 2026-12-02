@@ -74,6 +74,7 @@ from egzos.model import CONTAINER_TYPES, KINDS, ContextItem, Node, Token
 from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, survey, tree
 from egzos.places import move as move_thread
 from egzos.places import remove as remove_node
+from egzos.places import rename as rename_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
 from egzos.serving import readable, without_lossy_inline
@@ -98,7 +99,7 @@ log = logging.getLogger(__name__)
 
 #: §3: the four lines every answer of this door carries (Content-Type is the response's own).
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-METHODS = "GET, POST, PUT, DELETE"
+METHODS = "GET, POST, PUT, PATCH, DELETE"
 #: identity.md §6: the same CORS headers on every answer to an allowed origin, whatever it is.
 CORS_ALLOW_HEADERS = "Authorization, Content-Type"
 #: A request body larger than this is not one this door reads (the upload route has its own).
@@ -1302,6 +1303,45 @@ def create_app(
         if result == "name_taken":  # a thread of its name in `to` (§4.8, "A name")
             return _json(409, {"error": "name_taken"})
         return _json(409, {"error": "cannot_move"})  # one answer for every rule (§4.8)
+
+    # -- renaming a place (§4.5): the container's admin's act, behind the confirm ---------------
+    @app.patch("/v1/scopes/{node_id}")
+    async def rename_place(request: Request, node_id: str):
+        token: Token = request.state.token
+        origin = origin_of(request)
+        _only(request.query_params, set())
+        if (not admin_over_all(token) or not token.has("organize") or not token.has("fetch")
+                or at_terminal(token)):  # a terminal's token concludes no second leg (§4.5)
+            d.probe(token, node_id)  # one who may not act here never makes the door read a body
+            return refusal()
+        body = await _object(request, {"name", "confirm"}, {"name"})
+        name = body["name"]
+        if not valid_name(name):  # §4.5's rule, before any lookup, as `POST /v1/scopes` has it
+            raise Invalid
+        proof = presented(body)
+
+        def conclude(found: dict[str, Any]) -> str | None:
+            assert proof is not None
+            return c.confirm.conclude(token, proof, act="rename", subject=node_id,
+                                      destination=found["binding"], delta=[], origin=origin)
+
+        result, found = rename_node(c, token, node_id, name,
+                                    conclude=None if proof is None else conclude)
+        if result in ("absent", "name_taken"):
+            d.probe(token, node_id)  # a taken name only after every refusal, as at the make
+            return refusal() if result == "absent" else _json(409, {"error": "name_taken"})
+        assert found is not None
+        if result == "renamed":
+            return _json(200, {"node": d.node(c.backend.get_node(node_id))})
+        with c.backend.atomic():
+            if result == "same":  # nothing written: a read of the node (§4.5)
+                c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
+                                client=token.client, subject=node_id, items=[], layers=[],
+                                withheld=0)
+                return _json(200, {"node": d.node(found["node"])})
+            # a first leg, or a fresh one with `renames` as it now stands (§4.2 item 4)
+            return first_leg(token, act="rename", subject=node_id, destination=found["binding"],
+                             delta=[], origin=origin, renames=found["renames"])
 
     @app.post("/v1/items/{item_id}/promote")
     async def promote(request: Request, item_id: str):

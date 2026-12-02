@@ -321,7 +321,7 @@ spec's job).
 | `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.keep`; `context.fetch` where there is nothing to keep (§4.8) |
 | `POST /v1/scopes/{id}/move` | move a thread into another project; its id, its name and what it holds stay, and only its parent changes; with the confirm where the move shows it to someone new (§4.2, §4.8) | an `interactive` principal holding `organize` and `fetch` on the thread and on the project, who made the thread; `publish` where the move widens (§4.8) | — (new: v0.7 §AS) | `gate.pass.silent` and `node.move`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `node.move`; `context.fetch` where it moves nothing or answers `409 cannot_move` or `409 name_taken` (§4.8) |
 | `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
-| `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename` |
+| `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it; never a terminal's token | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename`; `context.fetch` where the name is the one it bears, or with `409 name_taken` (§4.5) |
 | `GET /v1/limits` | what this door serves, and its upload limits (§4.6) | any valid token | `egzos_limits` | `context.fetch` (`read: limits`) |
 | `GET /v1/pending` | unverified items and open proposals | an `interactive` principal | `egzoscore trust pending` | `context.fetch` |
 | `GET /v1/blobs/{sha256}?…` | redeem a `BlobGrant` | the grant (§6) | — (new: F5) | `blob.pull` |
@@ -346,7 +346,8 @@ lands: until then it is §3's refusal, as a path no route declares. The row
 `GET /v1/scopes?tree=1&under=` is **a1p** (#518), its capability and its event included, and
 **running** (§4.1 item 5). The row
 `POST /v1/scopes/{id}/move`, its capability and its events included, is **a1p** (v0.7 §AS), and
-**running**.
+**running**. The row `PATCH /v1/scopes/{id}`, its capability and its events included, is **a1p**
+(v0.7 §AK), and **running** (§4.5). The row `PATCH /v1/items/{id}` is **not running** (§4.5).
 
 **Two projects or two threads beside each other never bear the same name.** That two threads may
 not, nor two projects, is **decided** (the Chief, 2026-11-30; v0.7 §AQ, #532); the rest of this
@@ -648,7 +649,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      quarantine and a tombstone (**a1p**, #305, running). A rename is served only where it moves
      the version too and every confirm on an item is bound to the three (§4.6). A place's rename
      is bound to the node's id, its name as the first leg read it and the body's new `name`, as
-     given (§4.5) (**a1p**). A place's removal is bound to the
+     given (§4.5) (**a1p**; **running**). A place's removal is bound to the
      node's id, to the ids of every place and item the first leg found, each item's
      `lifecycle.version`, `scope` and `trust.status` as it read them, and the ids of every held or
      orphaned upload of the caller's that names them, and to the set of grants, registrations and
@@ -674,8 +675,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    check. The answer to the caller is the same whatever the reason: `{"result": "confirm", …}` with a
    fresh challenge and the act's first-leg fields as they now stand: the new `newly`, where the
    delta changed, and the act's own field where its first leg carries one: `tombstones`,
-   `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, not
-   running), `removes` (**decided**, v0.7 §AP, **running**), or `moves` (**a1p**, v0.7 §AS,
+   `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, running
+   for a place), `removes` (**decided**, v0.7 §AP, **running**), or `moves` (**a1p**, v0.7 §AS,
    **running**).
    The ledger says which case it was; the response does not (`capabilities.md` §6 clause 3).
 5. **A challenge is single use and lives `step_up.window_seconds`, at least 60 seconds.** A proof
@@ -889,8 +890,8 @@ the CLI or the lifeboat (`identity.md` §4).
     (§4.1 item 8).
   - **A place's name on this page is untrusted display data**, as an agent's name is: a place is
     named by whoever made it (§4's `POST /v1/scopes`), or from the first words of what was written
-    where a capture opened it (`container.md` §2), or by the admin who last renamed it (§4.5, **not
-    running** until its code lands), and `<node>` names, in `made_by` and `named_by`, an agent
+    where a capture opened it (`container.md` §2), or by the admin who last renamed it (§4.5,
+    **running**), and `<node>` names, in `made_by` and `named_by`, an agent
     that made or named the place (§4.8; **decided**, v0.7 §AO; **not running** until its code
     lands, and until then `<node>` names no maker), which a client draws in its own words and with
     its own mark beside the name, never as part of it (**decided**, v0.7 §AO; **not running** until
@@ -957,7 +958,7 @@ the CLI or the lifeboat (`identity.md` §4).
     removes a place only as §4.8 has it (**decided**, v0.7 §AO, §AP; **running** for an empty
     place and for one that holds things that no other's access names, and **not running** for
     one another's access names until its code lands),
-    and a place is renamed only as §4.5 has it (**not running** until its code lands); these
+    and a place is renamed only as §4.5 has it (**running**); these
     answers do not turn on which act changed it. Two rules are owed before
     any door removes a place, and are **running**: that a scope is read as an id alone (above); and
     that the registration's atomic step finds each place again by its id as it then stands, and
@@ -1519,15 +1520,17 @@ of removed files (`storage.md` §4, v0.7 §AN):
 
 ### 4.5 · Renaming an item or a place
 
-**a1p**, every clause of this subsection (v0.7 §AK; #404), and **not running** until its code lands,
-but for "A name's shape" where a place is made, and for "A proposal is shown as its ids now
-stand", which are **running**: until then each of these
-routes is §3's refusal, as a path no route declares, and §4.6 lists none of their words. The `{id}` in each path is an id, never a path tail, so §3's
+**a1p**, every clause of this subsection (v0.7 §AK; #404). "A name's shape", "Renaming a place"
+and "A proposal is shown as its ids now stand" are **running**: `PATCH /v1/scopes/{id}` serves
+a place's rename and §4.6 names `scopes.rename`. "Renaming an item" is **not running** until its
+code lands: until then `PATCH /v1/items/{id}` is §3's refusal, as a path no route declares, and
+§4.6 does not name `items.rename`. The `{id}` in each path is an id, never a path tail, so §3's
 `ambiguous` never arises on these routes.
 
 **A name's shape.** A place's name, made or renamed on any surface (`NodeService.create` and the
-rename, which the door and `egzoscore mk` call), is 1 to 255 Unicode scalar values, kept and
-compared as given, with no normalisation. It holds no `/` and no `:`, which a path and its
+rename, which the door and `egzoscore mk` call), is 1 to 255 Unicode scalar values, kept as
+given, with no normalisation, and compared as given except by the rule on two places beside each
+other, which compares names as §4 says. It holds no `/` and no `:`, which a path and its
 `type:name` labels reserve (`container.md` §2), no character of general category Cc (U+0000 and
 U+007F among them), Zl or Zp, and none with the Bidi_Control property. A place's name is never
 the one character `*`, which a list of scopes reserves for the whole container (`capabilities.md`
@@ -1599,7 +1602,9 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
 - **Needs** a person holding a provider token whose grant holds `admin` over the whole container
   (`["*"]`), as §4.3's `GET /v1/grants` needs (a container `Token` gets §3's refusal, as there),
   and `organize` and `fetch` on the node; any such person may, the owner or another admin. The
-  answer carries the node. After a rename a path names whatever bears the name now. The rename
+  door tests the caller before it reads the body, then the body's and the name's shape (`400`),
+  then the node. The answer carries the node. After a rename a path names whatever bears the name
+  now. The rename
   changes no coverage and no audience, since tokens, grants and registrations hold ids; it changes
   only what a path names. So it is kept to the container's admin, who already decides who may see
   and act on every place, and made a confirmed act the chain records with the old name and the
@@ -1622,7 +1627,8 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
   concludes `mismatch` (§4.2 item 3). A name renamed away and back between the legs matches again,
   and the rename concludes as the first leg showed it. A `client` principal never gets the confirm
   (§4.2 item 6), MCP has no tool for it, and a terminal's token concludes no second leg (§4.2 item
-  3, `identity.md` §5).
+  3, `identity.md` §5): the door answers it §3's refusal and §4's probe before either leg (**a1p**,
+  running).
 - **What a rename changes.** The node's id never changes, and a rename writes the node alone: a
   container `Token`'s `scopes`, and a grant and an agent registration this door writes, hold node
   ids (`capabilities.md` §5, `identity.md` §4). A reference held as a path may stop resolving, or
@@ -1651,8 +1657,9 @@ with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or 
   writes nothing, and appends one `context.fetch` with `items: []` and the node as `subject`, in
   place of `node.rename`.
 - **A rename to a name another place of its type beside it already has**, the same name as §4's
-  `POST /v1/scopes` reads it, is refused as §4 has that route refuse a taken name (**a1p**, v0.7
-  §AQ, #532; **not running**: no door serves a rename).
+  `POST /v1/scopes` reads it, is refused as §4 has that route refuse a taken name,
+  after every refusal above it and never before; it opens no confirm, on either leg (**a1p**,
+  v0.7 §AQ, #532; **running**).
 - **Only a `project` or a `thread` is renamed.** The inbox, the personal root and `global` are
   never renamed, and no other type is renamed in this change (v0.7 §AK). A node of any other type,
   an absent or uncovered node, a `client` principal, and a caller short of what this needs get §3's
@@ -1688,7 +1695,8 @@ word's code runs.
   bound to the item's `lifecycle.version`, `scope` and `trust.status` (§4.2 item 3): the route is
   not served without both. `scopes.rename` is named only where `GET /v1/pending` renders a
   proposal's paths from its ids as they stand (§4.5): the route is not served without it, so no
-  proposal parked before a rename shows a name a place no longer bears. A client ignores a word it
+  proposal parked before a rename shows a name a place no longer bears. Both run, so this door
+  names `scopes.rename`, and not `items.rename` (**a1p**, running). A client ignores a word it
   does not know.
   `grants.own` (§4.3's `GET /v1/grant`) is named only once its code runs, and only where the door
   runs every rule §4.3 says lands with that read and keeps §4.5's rule on a place's name (v0.7
@@ -2243,11 +2251,12 @@ were put to the Chief on 2026-11-30 and are not yet answered, and each says so.
   §2), so whoever reads the thread or what is in it sees its new project's name in its paths from
   the moment of the move, as a rename shows a new name (§4.5). A client keeps ids. A parked
   proposal is decided on ids: its approval meets `container.md` §6's manifest check, which binds
-  the audience, and is stale where a move changed it; `GET /v1/pending` renders its paths from ids
-  as they stand (§4.5). An upload open against the thread finishes into it where it now stands,
-  as "Where a write lands" says. Access that names the thread itself keeps it in its new project,
-  and that project is then one under which another's access names a place ("Removing a place
-  another's access names").
+  the audience, and is stale wherever those who would newly see the item are no longer the ones
+  it was parked with, as after a move of its source's thread; `GET /v1/pending` renders its paths
+  from ids as they stand (§4.5). An upload open against the thread finishes into it where it now
+  stands, as "Where a write lands" says. Access that names the thread itself keeps it in its new
+  project, and that project is then one under which another's access names a place ("Removing a
+  place another's access names").
 - **No agent and no tool moves a place** (§4.7; put to the Chief on 2026-11-30; not yet
   answered). An agent moving a copy of a place is a later change of its own; this paragraph does
   not provide it.
@@ -2292,9 +2301,9 @@ routes they mirror append.
 `seq`), §4.3's `identity.grant`, `identity.revoke` and `identity.credential`, and §4.4's `upload.put`
 and `upload.discard` are this door's. Like `identity.md`'s, they enter `events.md` §1 and `_types.py`
 with the code that appends them, because the conformance tests pin that table to running code. **a1p.**
-So do §4.5's `item.rename` and `node.rename`, named meanwhile beneath `events.md` §1's table
-(v0.7 §AK); `storage.md` §4's `blob.delete` has entered with the move, and its `blob.purge`
-(v0.7 §AN) with the pass.
+So do §4.5's `item.rename`, named meanwhile beneath `events.md` §1's table, and `node.rename`,
+which has entered the table with the store's rename of a place (v0.7 §AK); `storage.md` §4's
+`blob.delete` has entered with the move, and its `blob.purge` (v0.7 §AN) with the pass.
 
 ## 6 · `BlobGrant` — issue and redemption
 
