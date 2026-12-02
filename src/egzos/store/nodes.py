@@ -222,11 +222,6 @@ class NodeService:
             )
         return node
 
-    def reparent(self, node: Node, new_parent: Node) -> None:
-        """Moving is a metadata update — zero bytes move (v0.4 §16)."""
-        node.parent = new_parent.id
-        self.backend.put_node(node)
-
     # -- addressing ----------------------------------------------------------------------
     def ancestors(self, node: Node, known: dict[str, Node] | None = None) -> list[Node]:
         """node itself first, then each parent up to a root. Where `known` is given, a parent is

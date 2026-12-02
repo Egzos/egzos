@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -41,7 +42,7 @@ def box(tmp_path) -> dict[str, Any]:
 
 def _moved(c: Container, node: Node, to: Node) -> None:
     """The place given a new parent, as the store writes one; `node` stays as it was read."""
-    c.nodes.reparent(c.backend.get_node(node.id), to)
+    c.backend.put_node(replace(c.backend.get_node(node.id), parent=to.id))
 
 
 def _written(c: Container) -> tuple:

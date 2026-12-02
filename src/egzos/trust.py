@@ -191,6 +191,14 @@ class TrustEngine:
                 )
         return sorted(out, key=lambda a: a["token"])
 
+    def delta(self, now: Node, then: Node) -> tuple[list[dict[str, Any]], ...]:
+        """`container.md` §6's audience delta, by token id: who sees `now`, who would see `then`,
+        and who of those does not see `now`. An item's move passes the two places; a place moved
+        under a new parent passes itself and itself under that parent (`places.under`)."""
+        before, after = self.audience(now), self.audience(then)
+        seen = {b["token"] for b in before}
+        return before, after, [a for a in after if a["token"] not in seen]
+
     def blast_radius(self, node: Node) -> int:
         """Inheritance consequence: how many descendants (current) inherit what lands here."""
         count = 0
@@ -589,9 +597,7 @@ class TrustEngine:
         # item never learns from the refusal whether the destination's audience is wider.
         if not token.has("organize") or (act == "copy" and not token.has("remember")):
             raise TrustError(_MOVE_REFUSED)
-        before = self.audience(frm)
-        after = self.audience(to)
-        delta = [a for a in after if a["token"] not in {b["token"] for b in before}]
+        _before, _after, delta = self.delta(frm, to)
         if delta and not token.has("publish"):
             raise TrustError(_MOVE_REFUSED)  # the floor's text: the branch is not disclosed
         return frm, delta

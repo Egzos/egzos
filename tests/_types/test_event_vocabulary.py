@@ -49,6 +49,7 @@ UPLOAD_EVENTS = ("upload.put", "upload.discard")
 DELETED_EVENTS = ("blob.delete", "blob.purge")
 PLACE_EVENTS = ("node.remove",)  # rest.md §4.8: the removal of an empty place
 KEY_EVENTS = ("blob.rotate",)  # rest.md §6: the owner's rotation of the grant key
+MOVE_EVENTS = ("node.move",)  # rest.md §4.8: the move of a thread
 
 # The nineteen names events.md §1 carried before this PR, unchanged and in place.
 PRIOR_EVENTS = (
@@ -78,8 +79,9 @@ def test_event_is_the_prior_nineteen_then_authz_owner_state_rest_identity_confir
     assert t.EVENTS == (
         PRIOR_EVENTS + AUTHZ_EVENTS + OWNER_STATE_EVENTS + REST_EVENTS + IDENTITY_EVENTS
         + CONFIRM_EVENTS + UPLOAD_EVENTS + DELETED_EVENTS + PLACE_EVENTS + KEY_EVENTS
+        + MOVE_EVENTS
     )
-    assert len(t.EVENTS) == len(set(t.EVENTS)) == 42
+    assert len(t.EVENTS) == len(set(t.EVENTS)) == 43
 
 
 def test_authz_family_is_exactly_the_nine():
