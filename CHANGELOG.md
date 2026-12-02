@@ -224,6 +224,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Work queued for after a commit cannot fail the act it follows** (`storage.md` §3.6; #351):
+  a function queued to run once a block has committed that raised would stop everything queued
+  behind it, and its failure would reach a caller whose act had already committed. None queued
+  today is known to raise; the block now holds it for any. Each runs on its own: one that fails
+  is logged by the kind of its failure alone, and the next still runs. A stop of the process
+  still stops.
 - **An agent's open no longer fails where a stored item cannot be read** (`rest.md` §4.4 item 1):
   the bound on an agent's kept bytes reads the items that name its files' addresses, and a
   stored item whose document could not be read ended the open with `500`, for every agent that

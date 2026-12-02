@@ -294,6 +294,18 @@ def deleted_row(record: Any) -> tuple[str, str, bool, bool, str]:
             json.dumps(record))
 
 
+def run_queued(queued: Iterable[Callable[[], object]]) -> None:
+    """What waited for a COMMIT that went through (storage.md §3.6), in the order queued. The act
+    it followed is committed, so a failure here is never that act's: one that raises is logged by
+    the kind of its failure alone, never its text, and the next still runs. Only `Exception` is
+    taken so: a stop of the process still stops."""
+    for fn in queued:
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001 - whatever it is, the act before it has committed
+            log.warning("work queued for after a commit failed (%s)", type(e).__name__)
+
+
 def live_node(doc: dict[str, Any]) -> Node | None:
     """The node a stored document holds, or None where it is marked removed (storage.md §3): a
     removal is a `put_node` with `removed_at` set, and `get_node`, `list_nodes` and `find_root`
