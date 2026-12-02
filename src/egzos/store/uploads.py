@@ -944,8 +944,9 @@ class Uploads:
         was never promoted, and every copy of one (a copy names its source's address,
         `trust._do_copy`), until it, or an item it was copied through, is promoted: a move that
         lowers a promoted item's status never puts its bytes back in staging. `None` where what
-        names the address could not be read: nothing is decided on a guess, and a caller keeps
-        the bytes. With `read`, what the block has read already is not read again."""
+        names the address could not be read, or a chain of sources comes back on itself: nothing
+        is decided on a guess, and a caller keeps the bytes. Each item's chain is walked once,
+        however long. With `read`, what the block has read already is not read again."""
         records = {r["item"]: r for r in (self.backend.list_uploads() if read is None
                                           else read.uploads) if r["item"] is not None}
         try:  # every item naming the address, tombstoned ones and those in a removed place included
@@ -959,15 +960,36 @@ class Uploads:
         except Exception:  # noqa: BLE001 - not read, by the index or without it
             return None
 
-        def staged(item: ContextItem | None) -> bool:
-            while item is not None and not self.promoted(item):
-                if item.id in records:
-                    return not records[item.id]["promoted"]
-                item = every.get(item.provenance.get("derived_from") or "")
-            return False  # promoted on the way, or written from a file: promoted bytes
+        ends: dict[str, bool] = {}  # an item's id: whether its walk ended at staged bytes
+        looped = False
 
-        return {i.id for i in every.values() if i.content.get("sha256") == sha
+        def staged(item: ContextItem | None) -> bool:
+            # Back along `derived_from` to the item an upload wrote or a person promoted. Every
+            # item on a walk remembers how it ended, so each is walked once however long the
+            # chain, as `kept_bytes` walks.
+            nonlocal looped
+            path: dict[str, None] = {}
+            found = False  # promoted on the way, or written from a file: promoted bytes
+            while item is not None:
+                if item.id in path:  # a chain that comes back on itself names no end
+                    looped = True
+                    break
+                if item.id in ends:
+                    found = ends[item.id]
+                    break
+                path[item.id] = None
+                if self.promoted(item):
+                    break
+                if item.id in records:
+                    found = not records[item.id]["promoted"]
+                    break
+                item = every.get(item.provenance.get("derived_from") or "")
+            ends.update(dict.fromkeys(path, found))
+            return found
+
+        held = {i.id for i in every.values() if i.content.get("sha256") == sha
                 and not i.lifecycle.get("tombstoned") and staged(i)}
+        return None if looped else held  # such a chain is not read: nothing is decided on it
 
     # -- a person's tombstone (rest.md §4) -------------------------------------------------------
     @staticmethod

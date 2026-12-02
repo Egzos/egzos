@@ -224,6 +224,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The walk for staged bytes takes each chain of copies once**: deciding whether an address's
+  bytes are still staged, at a removal, a discard, a release and the sweep at open, walked every
+  item's chain of sources afresh, so the work grew with the square of a chain's length, under
+  the lock that holds every other write. Each item's walk now remembers how it ended. A chain
+  of sources that comes back on itself ended no walk; it is now not read, and the bytes are
+  kept.
 - **An agent's open no longer fails where a stored item cannot be read** (`rest.md` §4.4 item 1):
   the bound on an agent's kept bytes reads the items that name its files' addresses, and a
   stored item whose document could not be read ended the open with `500`, for every agent that
