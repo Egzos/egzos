@@ -38,7 +38,8 @@ What each method relies on is read from `capability()`, never assumed:
   uploads in staging and the end of one (`_own_uploads`, `_end_upload`), go to the S3 service
   itself (`_multipart`), where the binding names one; elsewhere there are none.
 - `get` re-hashes what it read, so a store can lose bytes but never substitute them; `promote`
-  does not yet (§4, a1p), as that would read every staged object before moving it.
+  does not: promoted bytes are checked at `get` (§4), as reading every staged object before
+  moving it would undo the server-side copy.
 
 Like the directory store it issues nothing: a URL is `grant_url`'s rendering of Trust's grant.
 """
@@ -89,7 +90,9 @@ def _opendal() -> Any:
 def fs_operator(root: Path) -> opendal.Operator:
     """A directory as an object store. Each write goes to a temporary name in `<root>/.tmp`, so on
     the root's own filesystem, and is renamed into place: without it a write lands in place, and a
-    failed one leaves a truncated blob. A failed write may leave its temporary file behind."""
+    failed one leaves a truncated blob. A failed write may leave its temporary file in `.tmp`,
+    which no key resolves and nothing sweeps. No binding builds this operator (a home's store is
+    the directory store, a hosted one's an S3 service); one that does must sweep `.tmp` (#340)."""
     root = Path(root).absolute()
     return _opendal().Operator("fs", root=str(root), atomic_write_dir=str(root / ".tmp"))
 

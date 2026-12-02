@@ -702,11 +702,12 @@ whole, and at most that copy, which the sweep at the first open an upload's hour
 deletes; an object store on a directory copies to such a name and renames it, whole against a
 crash of the process; an S3-style store's copy is one object write.
 
-**The content address is checked.** `get` returns `None` for bytes that do not hash to their
-address, and `promote` treats staged bytes that do not as nothing staged, so a store can lose bytes
-but never substitute them. **a1p** (v0.7 §AF); running for `get`, which both stores re-hash, and
-through which every reader of promoted bytes reads (`GET /v1/blobs`, `blob_pull`, an item's inline
-text); not running for `promote`, which neither store re-hashes.
+**The content address is checked at `get`.** `get` returns `None` for bytes that do not hash to
+their address, so a store can lose bytes but never substitute them: both stores re-hash there,
+and every reader of promoted bytes reads through it (`GET /v1/blobs`, `blob_pull`, an item's
+inline text). `promote` moves what is staged to its address without re-hashing it, so promoted
+bytes are checked at `get` and not before: on an S3-style store a re-hash there would read every
+staged object, which its server-side copy does not. **a1p** (v0.7 §AF; #340); running.
 
 **Dedup is unobservable. [0.3 · 41]** `put` and `stage` are internal to the storage boundary: no
 external surface calls either or sees its result beyond the content address of the bytes the caller
@@ -989,22 +990,25 @@ core; Store keeps nodes, resolver, find/`%n`, embeddings and auto-title.
 |---|---|---|---|
 | `src/egzos/backends/{base,sqlite}.py` | a3-store | `src/egzos/vault/backends/**` | a3-vault |
 | `src/egzos/store/blobs.py` | a3-store | `src/egzos/vault/blobs.py` | a3-vault |
+| `src/egzos/store/{objects,_multipart}.py` | a3-store | `src/egzos/vault/{objects,_multipart}.py` | a3-vault |
 | `src/egzos/store/{nodes,items,autotitle}.py` | a3-store | unchanged | a3-store |
 | `src/egzos/resolver.py` | a3-store | unchanged | a3-store |
 
 **The Protocol definitions themselves do not move.** `ItemStore`, `ContainerState` and `BlobStore`
 are declared in `src/egzos/_types.py` (shared, a1p-planner's), and only their *implementations* live
-under `backends/` and `blobs.py`. Store, Trust and Ledger consume `ContainerState` — nodes, tokens,
-proposals and the chain are all read through it — and none of them may acquire an import of Vault's
-package to get a type. This is what makes Phase 5 a rename: the seam is already the type, and the
-type already sits above both modules.
+under `backends/`, `blobs.py` and `objects.py`. Store, Trust and Ledger consume `ContainerState` —
+nodes, tokens, proposals and the chain are all read through it — and none of them may acquire an
+import of Vault's package to get a type. This is what makes Phase 5 a rename: the seam is already
+the type, and the type already sits above both modules.
 
 The binding requirement, enforceable in review on every Phase 1–4 PR:
 
-- **No back-references.** `blobs.py` and `backends/**` import nothing from `store/nodes.py`,
-  `store/items.py` or `resolver.py`. Today `blobs.py` and `backends/base.py` import only the
-  standard library and the shared model and types (`model.py`, `_types.py`) — that is the property
-  to hold, not to restore.
+- **No back-references.** `blobs.py`, `objects.py`, `_multipart.py` and `backends/**` import
+  nothing from `store/nodes.py`, `store/items.py` or `resolver.py`. Today `blobs.py` and
+  `backends/base.py` import only the standard library and the shared model, types and ids
+  (`model.py`, `_types.py`, `_ids.py`); `objects.py` imports the ids, `blobs.py`, its own
+  `_multipart.py`, which imports the standard library alone, and OpenDAL, only when it is used
+  — that is the property to hold, not to restore.
 - Blob addressing is by `sha256` alone. The blob store never resolves an item id, a scope or a node.
 - A PR that gives either module knowledge of the node tree breaks R5 whether or not it passes tests.
 
