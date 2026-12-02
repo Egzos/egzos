@@ -222,6 +222,11 @@ class SqliteBackend:
                 raise
             run_queued(queued)
 
+    def close(self) -> None:
+        """The connection let go: a block still open is rolled back, never committed, and a second
+        call does nothing (storage.md §3.6)."""
+        self.db.close()
+
     def after_commit(self, fn: Callable[[], object]) -> None:
         """Run `fn` once the outermost block commits, after the COMMIT and with no block open, in
         the order queued; never if that block rolls back or its COMMIT fails. A nested block joins
@@ -468,6 +473,12 @@ class SqliteBackend:
     def audit_last(self) -> dict[str, Any] | None:
         row = self.db.execute("SELECT seq, doc FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
         return {**json.loads(row[1]), "seq": row[0]} if row else None
+
+    def audit_at(self, seq: int) -> dict[str, Any] | None:
+        """The entry at `seq`, its `hash` the one the row keeps beside it, which every append
+        writes from the entry's own: the value a binding compares (storage.md §3.7)."""
+        row = self.db.execute("SELECT seq, hash, doc FROM audit WHERE seq = ?", (seq,)).fetchone()
+        return {**json.loads(row[2]), "seq": row[0], "hash": row[1]} if row else None
 
     def audit_iter(self) -> Iterator[dict[str, Any]]:
         for seq, doc in self.db.execute("SELECT seq, doc FROM audit ORDER BY seq ASC"):

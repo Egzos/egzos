@@ -41,6 +41,8 @@ ITEM_STORE_SEVERAL = frozenset({"put_items"})
 CONTAINER_STATE_SEVERAL = frozenset({"put_nodes", "audit_append_all"})
 #: storage.md §3: the read of the newest entry that has given values, one answer a description.
 CONTAINER_STATE_NEWEST = frozenset({"audit_newest_each"})
+#: storage.md §3: the read of one entry by its `seq` (#337).
+CONTAINER_STATE_AT = frozenset({"audit_at"})
 
 CONTAINER_STATE = frozenset(
     {
@@ -69,7 +71,7 @@ def test_item_store_method_set():
 
 def test_container_state_method_set():
     assert _methods(t.ContainerState) == (
-        CONTAINER_STATE | CONTAINER_STATE_SEVERAL | CONTAINER_STATE_NEWEST)
+        CONTAINER_STATE | CONTAINER_STATE_SEVERAL | CONTAINER_STATE_NEWEST | CONTAINER_STATE_AT)
 
 
 def test_blob_store_method_set():
@@ -82,7 +84,7 @@ def test_split_is_a_partition_of_the_skeleton_union():
     assert not (ITEM_STORE & CONTAINER_STATE)
     assert not (ITEM_STORE_PLACE & SKELETON_BACKEND)
     assert not ((ITEM_STORE_SEVERAL | CONTAINER_STATE_SEVERAL) & SKELETON_BACKEND)
-    assert not (CONTAINER_STATE_NEWEST & SKELETON_BACKEND)
+    assert not ((CONTAINER_STATE_NEWEST | CONTAINER_STATE_AT) & SKELETON_BACKEND)
 
 
 def test_the_audit_chain_is_never_in_the_pluggable_contract():
@@ -90,7 +92,8 @@ def test_the_audit_chain_is_never_in_the_pluggable_contract():
 
     Amends v0.4 §11, which had `audit_append` in the single pluggable backend contract.
     """
-    audit = {"audit_append", "audit_last", "audit_iter", "audit_tail", "audit_newest_each"}
+    audit = {"audit_append", "audit_last", "audit_at", "audit_iter", "audit_tail",
+             "audit_newest_each"}
     assert audit <= _methods(t.ContainerState)
     assert not (audit & _methods(t.ItemStore))
 
@@ -128,12 +131,21 @@ def test_storage_contracts_names_resolve_and_are_exported():
 
 
 # --- storage.md §3.6 · one writer per container (v0.7 §AF) -------------------------------------
-TRANSACTIONAL = frozenset({"atomic"})
+TRANSACTIONAL = frozenset({"atomic", "close"})
 
 
 def test_transactional_declares_atomic_beside_container_state_never_in_it():
     assert _methods(t.Transactional) == TRANSACTIONAL
     assert not (TRANSACTIONAL & (_methods(t.ContainerState) | _methods(t.ItemStore)))
+
+
+def test_close_takes_nothing_and_is_the_one_the_skeleton_backend_runs():
+    """§3.6 (#337): a caller closes a backend through the Protocol, never through its connection."""
+    from egzos.backends.base import Backend
+
+    assert list(inspect.signature(t.Transactional.close).parameters) == ["self"]
+    assert typing.get_type_hints(t.Transactional.close)["return"] is type(None)
+    assert inspect.signature(t.Transactional.close) == inspect.signature(Backend.close)
 
 
 def test_atomic_takes_nothing_and_returns_a_context_manager():

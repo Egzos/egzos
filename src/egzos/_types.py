@@ -717,6 +717,9 @@ class ContainerState(Protocol):
     #: ^ a run of entries, each chained onto the one before it, appended in one call, all or
     #:   none: `ChainConflict` and nothing appended where any of them conflicts (storage.md §3)
     def audit_last(self) -> AuditEntry | None: ...
+    def audit_at(self, seq: int) -> AuditEntry | None: ...
+    #: ^ the entry the store gave that `seq`, read by its key, or None where it holds none
+    #:   (storage.md §3)
     def audit_iter(self) -> Iterator[AuditEntry]: ...
     def audit_tail(self, n: int) -> list[AuditEntry]: ...
     def audit_newest_each(self, wanted: Iterable[Mapping[str, Any]]) -> list[AuditEntry | None]: ...
@@ -1049,9 +1052,13 @@ class Transactional(Protocol):
     block rolls back every write to this substrate inside it; a `BlobStore` call is not one. A
     block is one caller's, on the connection that holds the lock. A write outside any block
     commits alone, under the same lock. A writer waits a bounded time for the lock, then raises.
+
+    `close()` lets the substrate's connection go, on purpose: a block still open is rolled back,
+    never committed, and a second call does nothing.
     """
 
     def atomic(self) -> AbstractContextManager[None]: ...
+    def close(self) -> None: ...
 
 
 __all__ = [

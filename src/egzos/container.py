@@ -242,7 +242,7 @@ class Container:
             return
         self._closed = True
         self.binding.record(self.backend)
-        self.backend.db.close()
+        self.backend.close()
 
     def _init_locked(self) -> Token:
         if self.initialized:

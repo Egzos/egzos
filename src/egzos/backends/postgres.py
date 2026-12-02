@@ -643,6 +643,11 @@ class PostgresBackend:
                 raise StorageBusy("the database could not be reached") from e
             self.db.execute(self._begin, prepare=False)
 
+    def close(self) -> None:
+        """As sqlite's: the server rolls back a block still open. Closed on purpose, the
+        connection is not one the server ended, so no later use opens another (`_replace`)."""
+        self.db.close()
+
     def after_commit(self, fn: Callable[[], object]) -> None:
         """As sqlite's: `fn` runs once the outermost block commits, with no block open, in the
         order queued; never if it rolls back or its COMMIT fails; at once outside any block."""
@@ -968,6 +973,12 @@ class PostgresBackend:
         if last is not None and not self._depth:  # outside any block, every row read is committed
             self._advance(last["seq"], last["hash"])
         return last
+
+    def audit_at(self, seq: int) -> dict[str, Any] | None:
+        """As sqlite's: the entry's `hash` is the row's own column, the one a later connection
+        is checked against (`_vet`), so the open's check and that one read the same value."""
+        rows = self._all("SELECT seq, hash, doc FROM audit WHERE seq = %s", (seq,))
+        return {**json.loads(rows[0][2]), "seq": rows[0][0], "hash": rows[0][1]} if rows else None
 
     def audit_iter(self) -> Iterator[dict[str, Any]]:
         # A page at a time, so a walk of a long chain holds one page; an entry appended during
