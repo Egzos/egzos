@@ -11,6 +11,7 @@ the contract bounds without naming the bound (ten seconds on sqlite)."""
 from __future__ import annotations
 
 import inspect
+import logging
 import threading
 
 import pytest
@@ -163,6 +164,72 @@ def test_work_queued_for_after_the_commit_runs_once_the_outermost_block_commits(
     with backend.atomic():
         pass
     assert len(ran) == 3  # run once, never again
+
+
+def test_work_queued_for_after_the_commit_that_fails_is_logged_and_stops_nothing(make_backend,
+                                                                                caplog):
+    """The act it followed is committed, so its failure is never the act's: the block ends as it
+    would have, what was queued after it still runs, and the line carries the kind alone."""
+    backend, other = make_backend(), make_backend()
+    ran: list[str] = []
+
+    def fails() -> None:
+        raise OSError("/a/path/that/is/not/logged")
+
+    with caplog.at_level(logging.WARNING, logger="egzos.backends.base"):
+        with backend.atomic():
+            backend.put_config("k", 1)
+            backend.after_commit(fails)
+            backend.after_commit(lambda: ran.append("after"))
+    assert ran == ["after"] and other.get_config() == {"k": 1}  # committed, and the next ran
+    assert [r.getMessage() for r in caplog.records] == [
+        "work queued for after a commit failed (OSError)"]
+    assert "/a/path" not in caplog.text
+    with backend.atomic():  # nothing of it is carried into the next block
+        backend.put_config("j", 2)
+    assert ran == ["after"] and len(caplog.records) == 1
+
+
+def test_queued_work_that_fails_inside_a_block_of_its_own_undoes_that_block_alone(make_backend,
+                                                                                 caplog):
+    backend, other = make_backend(), make_backend()
+    ran: list[str] = []
+
+    def writes_then_fails() -> None:
+        with backend.atomic():
+            backend.put_config("half", 1)
+            raise Boom
+
+    with caplog.at_level(logging.WARNING, logger="egzos.backends.base"):
+        with backend.atomic():
+            backend.put_config("k", 1)
+            backend.after_commit(writes_then_fails)
+            backend.after_commit(lambda: ran.append("after"))
+    assert other.get_config() == {"k": 1} and ran == ["after"]  # its own write is undone, alone
+    assert [r.getMessage() for r in caplog.records] == [
+        "work queued for after a commit failed (Boom)"]
+
+
+def test_a_stop_of_the_process_in_queued_work_still_stops(make_backend):
+    """Only `Exception` is taken as a failure of the work: anything else leaves the block, past a
+    COMMIT that stands, and what was queued behind it is dropped with it."""
+
+    class Stop(BaseException):
+        pass
+
+    def stops() -> None:
+        raise Stop
+
+    backend, other = make_backend(), make_backend()
+    ran: list[str] = []
+    with pytest.raises(Stop), backend.atomic():
+        backend.put_config("k", 1)
+        backend.after_commit(stops)
+        backend.after_commit(lambda: ran.append("after"))
+    assert other.get_config() == {"k": 1} and ran == []
+    with backend.atomic():
+        backend.put_config("j", 2)
+    assert ran == []  # never carried into the next block
 
 
 @pytest.mark.parametrize("how", ["rollback", "commit-fails"])

@@ -38,6 +38,7 @@ from egzos.backends.base import (
     newest_each,
     node_row,
     refuse_nul,
+    run_queued,
     tombstoned,
     utc,
 )
@@ -202,13 +203,13 @@ class SqliteBackend:
         if self._depth == 0:
             queued, self._after = self._after, []  # a COMMIT that raises drops them
             self.db.commit()
-            for fn in queued:
-                fn()
+            run_queued(queued)
 
     def after_commit(self, fn: Callable[[], object]) -> None:
         """Run `fn` once the outermost block commits, after the COMMIT and with no block open, in
         the order queued; never if that block rolls back or its COMMIT fails. A nested block joins
-        the outer one, and outside any block `fn` runs at once (storage.md §3.6)."""
+        the outer one, and outside any block `fn` runs at once (storage.md §3.6). One that fails
+        past a COMMIT is logged and stops nothing queued after it (`run_queued`)."""
         if self._depth:
             self._after.append(fn)
         else:

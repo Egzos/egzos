@@ -229,6 +229,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Work queued for after a commit cannot fail the act it follows** (`storage.md` §3.6; #351):
+  a function queued to run once a block has committed that raised would stop everything queued
+  behind it, and its failure would reach a caller whose act had already committed. None queued
+  today is known to raise; the block now holds it for any. Each runs on its own: one that fails
+  is logged by the kind of its failure alone, and the next still runs. A stop of the process
+  still stops.
 - **The walk for staged bytes takes each chain of copies once**: deciding whether an address's
   bytes are still staged, at a removal, a discard, a release and the sweep at open, walked every
   item's chain of sources afresh, so the work grew with the square of a chain's length, under

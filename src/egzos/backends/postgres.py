@@ -54,6 +54,7 @@ from egzos.backends.base import (
     node_row,
     place_ready,
     refuse_nul,
+    run_queued,
     tombstoned,
     utc,
 )
@@ -619,8 +620,7 @@ class PostgresBackend:
         finally:
             self._depth = 0
             queued, self._after = self._after, []  # kept only past a COMMIT that went through
-        for fn in queued:
-            fn()
+        run_queued(queued)
 
     def _open_block(self) -> None:
         """BEGIN, its lock bound and the lock. A connection that ended unseen (psycopg learns it
