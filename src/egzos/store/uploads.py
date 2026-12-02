@@ -26,11 +26,11 @@ import math
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from egzos._ids import ulid, ulid_ms
-from egzos._types import NotIndexed, UploadRecord
+from egzos._types import NotIndexed, StorageBusy, UploadRecord
 from egzos.backends.base import Backend, tombstoned
 from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
@@ -901,10 +901,15 @@ class Uploads:
     def sweep(self) -> int:
         """The open-time sweep (§3.6, §4): under the lock, every address the store's own listing
         has in staging that no live upload or staged item holds is deleted, and how many is
-        returned. The rule is broader than its reason, a crash between a COMMIT and its delete: it
-        also takes bytes staged by an act whose block rolled back, which nothing recorded either,
-        so deleting them completes that rollback. No purge, since nothing is timed, and nothing is
-        appended: each such delete finishes an act the chain already holds, or one it never did.
+        returned. The lock is taken only where the store lists a staged address or a transfer's
+        own copy, or an unfinished upload looks stale: an open that finds none waits for no
+        writer. Nothing is ended on marks read with no lock: they are read again under it, which
+        waits for a renewal still being written. The uploads and what names the staged addresses
+        are read once for all of them. The rule is broader than its reason, a
+        crash between a COMMIT and its delete: it also takes bytes staged by an act whose block
+        rolled back, which nothing recorded either, so deleting them completes that rollback. No
+        purge, since nothing is timed, and nothing is appended: each such delete finishes an act
+        the chain already holds, or one it never did.
         A transfer's own copy goes too, and is counted (rest.md §4.4 item 2a), once its mark's time
         and `SWEEP_GRACE_SECONDS` have passed; one no mark names at all, only once an upload's hour
         has passed since its name was made. An unfinished upload of such a copy, which a writer that
@@ -915,29 +920,71 @@ class Uploads:
         it reads and keeps (`_multipart`); one open ends at most `SWEEP_ENDS_MOST` of them, and
         the listing and the ends share one time, `SWEEP_ENDS_SECONDS` from before the listing,
         past which no request of theirs starts; the rest wait for the next."""
-        with self.backend.atomic():
-            gone = [sha for sha in self.blobs._staged_names() if not self._shared(sha)]
-            for sha in gone:
-                self.blobs._unstage(sha)
-            now, marks = self.clock(), [r["receiving"] for r in self.backend.list_uploads(
-                receiving=True) if r.get("receiving")]
-            live = {m["by"] for m in marks if m["until"] + SWEEP_GRACE_SECONDS > now}
-            named = {m["by"] for m in marks}
-            before = (now - UPLOAD_TTL_SECONDS) * 1000
-            own = [name for name in self.blobs._own_names() if name not in live
-                   and (name in named or ulid_ms(name) <= before)]
-            for name in own:
-                self.blobs._drop(name)
+        gone: list[str] = []
+        own: list[str] = []
+        locked = False  # whether the marks were read under the lock
+        # The store's two listings first, with no lock: where both are empty nothing is deleted
+        # under it, so an open does not wait for a writer. Where either has a name, the block is
+        # as it was, on its own listings.
+        if self.blobs._staged_names() or self.blobs._own_names():
+            with self.backend.atomic():
+                staged = self.blobs._staged_names()
+                read = self._read(staged)  # the uploads and what names each address, once for all
+                gone = [sha for sha in staged if not self._shared(sha, read=read)]
+                for sha in gone:
+                    self.blobs._unstage(sha)
+                live, named, before = self._marks()
+                own = [name for name in self.blobs._own_names() if name not in live
+                       and (name in named or ulid_ms(name) <= before)]
+                for name in own:
+                    self.blobs._drop(name)
+            locked = True
+        else:
+            live, named, before = self._marks()  # a first look, with no lock
         until = time.monotonic() + SWEEP_ENDS_SECONDS
-        stale = [(name, upload_id) for name, upload_id in self.blobs._own_uploads(until)
-                 if _is_own(name) and name not in live
-                 and (name in named or ulid_ms(name) <= before)]
+        listed = [(name, upload_id) for name, upload_id in self.blobs._own_uploads(until)
+                  if _is_own(name)]
+        stale = [(name, upload_id) for name, upload_id in listed
+                 if name not in live and (name in named or ulid_ms(name) <= before)]
+        if stale and not locked:
+            # Nothing is ended on marks read with no lock: a renewal that began in time may not
+            # have committed yet. The lock waits for it, and the marks are read again under it.
+            try:
+                with self.backend.atomic():
+                    live, named, before = self._marks()
+            except StorageBusy:  # a writer holds it past its bound: nothing is ended this open
+                listed = []
+            stale = [(name, upload_id) for name, upload_id in listed
+                     if name not in live and (name in named or ulid_ms(name) <= before)]
         ended = 0
         for name, upload_id in stale[:SWEEP_ENDS_MOST]:
             if time.monotonic() > until:
                 break
             ended += self.blobs._end_upload(name, upload_id, until)
         return len(gone) + len(own) + ended
+
+    def _marks(self) -> tuple[set[str], set[str], float]:
+        """The sweep's reading of the transfers' marks: the names whose mark's time, with
+        `SWEEP_GRACE_SECONDS`, has not passed; every name a mark holds; and the time, in a name's
+        own milliseconds, an upload's hour before now."""
+        now, marks = self.clock(), [r["receiving"] for r in self.backend.list_uploads(
+            receiving=True) if r.get("receiving")]
+        live = {m["by"] for m in marks if m["until"] + SWEEP_GRACE_SECONDS > now}
+        return live, {m["by"] for m in marks}, (now - UPLOAD_TTL_SECONDS) * 1000
+
+    def _read(self, shas: Iterable[str]) -> Read | None:
+        """Every upload record, and every item naming one of `shas` by address, read once for a
+        block that asks about many (`Read`, its `upload_of` left to the caller). None where what
+        names them could not be read at once: each address then reads its own."""
+        shas = set(shas)
+        read = Read(self.backend.list_uploads(), {s: {} for s in shas}, {})
+        try:
+            for named in self.backend.items_naming_any(shas) if shas else []:
+                if named.content.get("sha256") in read.naming:
+                    read.naming[named.content["sha256"]][named.id] = named
+        except Exception:  # noqa: BLE001 - not read at once: each address reads its own
+            return None
+        return read
 
     def _staged_at(self, sha: str, read: Read | None = None) -> set[str] | None:
         """The live items whose bytes are staged at `sha`: an artifact written from an upload that
@@ -1060,13 +1107,7 @@ class Uploads:
         with self.backend.atomic():
             shas = {i.content["sha256"] for i in items
                     if i.kind == "artifact" and isinstance(i.content.get("sha256"), str)}
-            read: Read | None = Read(self.backend.list_uploads(), {s: {} for s in shas}, {})
-            try:
-                for named in self.backend.items_naming_any(shas) if shas else []:
-                    if named.content.get("sha256") in read.naming:
-                        read.naming[named.content["sha256"]][named.id] = named
-            except Exception:  # noqa: BLE001 - not read at once: each item reads its own
-                read = None
+            read = self._read(shas)  # None where not read at once: each item reads its own
             if read is not None:
                 records = {r["item"]: r for r in read.uploads if r["item"] is not None}
                 read.upload_of.update({i: records.get(i) for held in read.naming.values()

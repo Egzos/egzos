@@ -125,10 +125,12 @@ class Container:
 
     def _sweep(self) -> None:
         """storage.md §3.6, §4: at open, under the lock, staged bytes nothing holds are deleted
-        (`Uploads.sweep`). How many is the operator's log's, never the chain's; a sweep that cannot
+        (`Uploads.sweep`), with the transfers' own copies and unfinished uploads no transfer can
+        record any more. How many is the operator's log's, never the chain's; a sweep that cannot
         run, the lock busy or the store unreachable, leaves them to the next open."""
         try:
-            log.debug("the open-time sweep deleted %d staged addresses", self.uploads.sweep())
+            log.debug("the open-time sweep cleared %d (staged addresses nothing holds, transfers' "
+                      "own copies, unfinished uploads it ended)", self.uploads.sweep())
         except Exception as e:
             log.warning("the open-time sweep did not run (%s)", type(e).__name__)
 
