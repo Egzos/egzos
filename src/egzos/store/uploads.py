@@ -429,13 +429,18 @@ class Uploads:
             # whichever of that person's principals make them, nor a `client` caller's 4th. A
             # `client` caller's open takes no slot, so it counts its own uploads alone.
             if record["client"]:
-                own = [r for r in self.backend.list_uploads(principal=token.id) if self.byteless(r)]
-                if len(own) >= AGENT_BYTELESS_MAX:
+                mine = [r for r in self.backend.list_uploads(principal=token.id)
+                        if self.byteless(r)]
+                if len(mine) >= AGENT_BYTELESS_MAX:
                     raise TooManyUploads
                 self._bounded(token, size, kept_max)
             elif self._person_full(record):
                 raise TooManyUploads
-            self.held(token, scope, name, replace, own)
+            # The place as it stands under this lock, never as the caller found it before it
+            # (rest.md §4.8): one moved out of its caller's reach meanwhile answers nothing.
+            current = self.backend.get_node(scope.id)
+            if current is not None:
+                self.held(token, current, name, replace, own)
             self.backend.put_upload(record)
         return record
 

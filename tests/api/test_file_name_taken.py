@@ -7,6 +7,7 @@ would replace it, in one step; and an agent replaces only what its own upload wr
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from egzos.api.app import create_app
 from egzos.cli import main
 from egzos.container import OWNER, Container
-from egzos.store.items import FileNameTaken
+from egzos.store.items import FileNameTaken, StoreError
 
 KW = {"actor": OWNER, "principal": "interactive"}
 ONE, TWO = b"the first state\n", b"the second state\n"
@@ -96,8 +97,8 @@ def _asks(c, token, scope, name, replace=None):
     return None
 
 
-def _add(c, token, name, data, **more):
-    return c.uploads.add_file(token, scope=c.plans, name=name, mime="application/octet-stream",
+def _add(c, token, name, data, scope=None, **more):
+    return c.uploads.add_file(token, scope=scope or c.plans, name=name, mime="text/plain",
                               data=data, key=None, tags=[], **more)
 
 
@@ -164,6 +165,20 @@ def test_a_file_whose_removal_takes_the_confirm_is_not_replaced(c, door):
     assert (r.status_code, r.content) == taken(None)
     assert _asks(c, c.owner, c.plans, "plan.md", old) == (None,)
     assert c.store.get(old).status == "verified"
+
+
+def test_an_open_reads_the_place_as_it_stands_under_its_lock(c, door):
+    """A place found before the lock and moved out of its caller's reach since answers nothing."""
+    thread = c.nodes.create("thread", "drafts", c.plans, token=c.owner, **KW)
+    _save(door, c.owner, thread.id, "plan.md")
+    narrow = c.auth.mint(principal="client", owner=OWNER, client="agent", role="contributor",
+                         scopes=[c.plans.id], actor=OWNER, by_principal="interactive")
+    assert _asks(c, narrow, thread, "plan.md") == (None,)  # shown the file while it covers it
+    found = c.backend.get_node(thread.id)  # as a door finds it, before the lock
+    c.backend.put_node(dataclasses.replace(found, parent=c.other.id))  # moved meanwhile
+    assert _asks(c, narrow, found, "plan.md") is None  # told nothing: the item's step refuses
+    with pytest.raises(StoreError):
+        _add(c, narrow, "plan.md", TWO, scope=c.backend.get_node(thread.id))
 
 
 def test_a_caller_shown_no_file_is_told_of_none_and_two_of_a_name_are_never_replaced(c, door):
