@@ -1903,10 +1903,11 @@ AT. AMENDMENT — TWO FILES IN ONE PLACE MAY NOT HAVE THE SAME NAME, A TAKEN
               a person) is not replaced: the person removes it, with the
               confirm, and then saves.
           (g) An agent replaces only a file that its own upload wrote,
-              that is unverified, that no person has promoted, and of
-              which no copy stands. This is the one removal an agent
-              makes, and it amends, for this case alone, rest.md §4's "A
-              person tombstones an item; an agent never does" (#296) and
+              that is unverified and that no person has promoted; a copy
+              of it is another item and stays. This is the one removal
+              an agent makes, and it amends, for this case alone, rest.md
+              §4's "A person tombstones an item; an agent never does"
+              (#296) and
               §AO's "It removes nothing". The Chief's words on agents
               saving again under one name are why a replace is offered
               to an agent at all; that an agent's save may remove its

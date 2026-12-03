@@ -9,19 +9,22 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import itertools
 
 import test_remove_place_holds as holds
 
 from egzos import places
 
 c, door, sign, alice, KW = holds.c, holds.door, holds.sign, holds.alice, holds.KW
+#: rest.md §4.4: two files in one place do not have the same name; each file here has its own.
+NAMES = itertools.count()
 _make, _save, _rm, _yes, _events = holds._make, holds._save, holds._rm, holds._yes, holds._events
 
 
 def _file(door, headers, scope, data, *, copy=False):
     sha = hashlib.sha256(data).hexdigest()
     uid = door.post("/v1/uploads", headers=headers, json={
-        "scope": scope, "name": "f.txt", "mime": "text/plain", "size": len(data),
+        "scope": scope, "name": f"f{next(NAMES)}.txt", "mime": "text/plain", "size": len(data),
         "sha256": sha}).json()["upload"]
     assert door.put(f"/v1/uploads/{uid}", headers=headers, content=data).status_code == 200
     item = door.post("/v1/items", headers=headers, json={"upload": uid, "scope": scope,

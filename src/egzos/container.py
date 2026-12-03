@@ -33,6 +33,7 @@ from egzos.identity import (
 from egzos.ledger import Ledger
 from egzos.model import Token
 from egzos.resolver import Resolver
+from egzos.serving import readable
 from egzos.store import NodeService, Store, deleted
 from egzos.store.blobs import _is_digest
 from egzos.store.find import shown
@@ -110,6 +111,9 @@ class Container:
                      scopes=[], revoked=True))
         self.trust.shown = self.store.shown
         self.uploads = Uploads(self.backend, self.ledger, self.blobs, self.store)
+        # rest.md §4.4: a file's name is held against the files its writer is shown.
+        self.store.read = lambda token, item, node: readable(self, token, item, node)
+        self.store.held, self.store.replaced = self.uploads.held, self.uploads.replaced
         self.trust.kept = self.uploads._place  # one gate for keep, at the save and in Trust
         self.store.staged = lambda item: self.trust.kept() and self.trust._staged(item)
         # storage.md §3.6: a staged delete waits for its act's COMMIT, then re-checks the address.

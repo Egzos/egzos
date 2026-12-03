@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 
 import pytest
@@ -25,6 +26,8 @@ from egzos.web.app import create_app as lifeboat
 c, door, sign, places, _copy = at_door.c, at_door.door, at_door.sign, at_door.places, at_door._copy
 DATA = b"\x89PNG kept"
 SHA = hashlib.sha256(DATA).hexdigest()
+#: rest.md §4.4: two files in one place do not have the same name; each file here has its own.
+NAMES = itertools.count()
 
 
 def before_the_step(c):
@@ -51,7 +54,8 @@ def ready(request, c, places):
 
 def _save(door, headers, scope):
     opened = door.post("/v1/uploads", headers=headers, json={
-        "scope": scope, "name": "k.png", "mime": "image/png", "size": len(DATA), "sha256": SHA})
+        "scope": scope, "name": f"k{next(NAMES)}.png", "mime": "image/png", "size": len(DATA),
+        "sha256": SHA})
     upload = opened.json()["upload"]
     assert door.put(f"/v1/uploads/{upload}", headers=headers, content=DATA).status_code == 200
     item = door.post("/v1/items", headers=headers, json={"kind": "artifact", "upload": upload})

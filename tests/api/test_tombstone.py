@@ -6,6 +6,7 @@ its staged bytes and its upload's slot; one a person promoted with the confirm; 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import time
 
 import jwt
@@ -22,6 +23,8 @@ NOT_FOUND = b'{"error":"not_found"}'
 KW = {"actor": OWNER, "principal": "interactive"}
 DATA = b"an agent's file\n"
 SHA = hashlib.sha256(DATA).hexdigest()
+#: rest.md §4.4: two files in one place do not have the same name; each file here has its own.
+NAMES = itertools.count()
 ISSUER = "https://project.supabase.co/auth/v1"
 
 
@@ -84,8 +87,8 @@ def _events(c, name):
 
 
 def _open(door, token, scope, data):
-    body = {"scope": scope, "name": "f.txt", "mime": "text/plain", "size": len(data),
-            "sha256": hashlib.sha256(data).hexdigest()}
+    body = {"scope": scope, "name": f"f{next(NAMES)}.txt", "mime": "text/plain",
+            "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
     return door.post("/v1/uploads", headers=_auth(token), json=body)
 
 

@@ -21,11 +21,22 @@ from egzos.ledger import Ledger
 from egzos.model import KINDS, ContextItem, Node, Token, now_iso
 from egzos.store.autotitle import DegradedTitler, Titler
 from egzos.store.blobs import BlobStore
-from egzos.store.nodes import NodeService, capture_name, valid_filename
+from egzos.store.nodes import NodeService, capture_name, name_key, valid_filename
 
 
 class StoreError(Exception):
     pass
+
+
+class FileNameTaken(Exception):
+    """rest.md §4.4, "Two files in one place do not have the same name": the save's name is the
+    name of a file its caller is shown where it lands, and nothing is written. `replace` is the
+    id of that file where a save that names it would replace it, as things stand, else None.
+    No `StoreError`: a door answers it by name, never as §3's refusal."""
+
+    def __init__(self, replace: str | None):
+        super().__init__("name_taken")
+        self.replace = replace
 
 
 #: The kinds a write of text takes (`POST /v1/items` with a `body`, `egzos_remember`): every kind
@@ -74,6 +85,13 @@ class Store:
         # whether an artifact's bytes are staged by its upload's record (rest.md §6 item 2), asked
         # where agents' files are kept; wired by the container. Unwired, nothing is refused by it.
         self.staged: Callable[[ContextItem], bool] = lambda item: False
+        # whether a read of one item serves it to a token (`serving.readable`), wired by the
+        # container: what a save's name is held against (rest.md §4.4). Unwired, nothing is.
+        self.read: Callable[[Token, ContextItem, Node], bool] | None = None
+        # what a save of a file meets where it lands, and the removal of the file it replaces
+        # (`Uploads.held`, `Uploads.replaced`), wired by the container with the uploads.
+        self.held: Callable[[Token, Node, str, str | None, bool], ContextItem | None] | None = None
+        self.replaced: Callable[[Token, ContextItem, ContextItem], None] | None = None
 
     # -- add ------------------------------------------------------------------------------
     def add(
@@ -87,10 +105,17 @@ class Store:
         scope: Node | None = None,
         key: str | None = None,
         tags: list[str] | None = None,
+        replace: str | None = None,
+        own: bool = False,
         token: Token,
         actor: str,
         principal: str,
     ) -> ContextItem:
+        """One item written, `unverified`. A file whose name a file its writer is shown there
+        already has raises `FileNameTaken` and writes nothing; with `replace`, that file's id,
+        where it is its writer's to replace, it goes in the same block, after the new one is
+        written. With `own`, only a file its writer's own upload wrote is (rest.md §4.4: a
+        tool's save)."""
         if body is None and file is None and upload is None:
             raise StoreError("nothing to add")
         kind = kind or ("artifact" if file or upload else "memory")
@@ -180,6 +205,12 @@ class Store:
             covers_now = self.covers_now or covers
             if current is None or (covers_now is not None and not covers_now(token, current)):
                 raise StoreError("scope not found")
+            # rest.md §4.4: a file's name against the files its writer is shown there, read
+            # under the lock in which it is written; before a byte of it is put.
+            old = None
+            if (kind == "artifact" and self.held is not None and "filename" in content
+                    and opened_thread is None):  # a capture's own thread holds nothing yet
+                old = self.held(token, current, content["filename"], replace, own)
             if file is not None:  # the bytes first, so the entries keep their order
                 self.blobs.put(data)
                 self.ledger.append("blob.put", actor=actor, principal=principal, subject=sha,
@@ -207,8 +238,24 @@ class Store:
                 kind=kind,
                 status="unverified",
                 auto_title=content["auto_title"],
+                **({} if old is None else {"replaces": old.id}),
             )
+            if old is not None and self.replaced is not None:
+                self.replaced(token, old, item)  # after the new one: it holds its bytes
         return item
+
+    def named(self, token: Token, node: Node, name: str) -> list[ContextItem]:
+        """The files `token` is shown in `node` that have `name`, as the names of two places are
+        compared (`name_key`): the live artifacts whose scope it is that a read of one item
+        serves that token (`read`: never a quarantined one, and none without `fetch` there). A
+        file its caller is not shown is not counted: no answer tells of one (rest.md §4.4)."""
+        read = self.read
+        if read is None:
+            return []
+        key = name_key(name)
+        return [i for i in self.backend.query([node.id], kinds=["artifact"])
+                if isinstance(held := i.content.get("filename"), str)
+                and name_key(held) == key and read(token, i, node)]
 
     # -- read -----------------------------------------------------------------------------
     def get(self, item_id: str) -> ContextItem | None:
