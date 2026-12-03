@@ -120,6 +120,10 @@ class BlobStore:
             return False
         return (self.root / "sha256" / sha).exists()
 
+    def pieces(self, sha: str) -> contextlib.AbstractContextManager[Callable[[], bytes] | None]:
+        """storage.md §4: the promoted bytes a piece at a time, unjudged (`_pieces`)."""
+        return self._pieces(sha)
+
     @contextlib.contextmanager
     def _pieces(self, sha: str) -> Iterator[Callable[[], bytes] | None]:
         """The promoted bytes at `sha` as a `read` that answers the next `PIECE` or less, and

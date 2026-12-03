@@ -10,11 +10,14 @@ descriptor that does not verify names no caller: the throttle counts it, and the
 `rest.tally` tallies it under `forged`. One that verifies is its token's: that token's bucket is
 read before check 3, and a refusal from check 3 on counts in it and appends `context.fetch` with
 the check, attributed to the token. Check 4 spends the grant, so a later refusal still spends it.
+At the door check 8 reads a piece at a time off the loop, and the bytes go out read again a piece
+at a time, hashed as they go (`redeeming`, `pulled`, `sent`); `redeem` reads check 8 whole.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from egzos._ids import is_ulid
@@ -26,7 +29,8 @@ from egzos.ledger import attributed
 from egzos.store.blobs import GRANT_QUERY, _is_digest
 from egzos.trust import grant_expiry
 
-#: §6: the headers the bytes go out under, and no others: never rendered on this origin.
+#: §6: the headers the bytes go out under, with their `Content-Length` and no others: never
+#: rendered on this origin.
 PULL_HEADERS = {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": "attachment",
@@ -53,10 +57,18 @@ def descriptor(sha256: str, params: Any) -> BlobGrant | None:
     return None
 
 
-def redeem(
+@dataclass(frozen=True)
+class Granted:
+    """A redemption that passed checks 1 to 7 and spent its grant: check 8 decides its entry."""
+    grant: BlobGrant
+    token: Any
+    item: Any
+
+
+def redeeming(
     c: Container, throttle: Throttle, address: str | None, sha256: str, params: Any
-) -> bytes | None:
-    """The bytes a descriptor redeems, or None for §3's refusal."""
+) -> Granted | None:
+    """Checks 1 to 7 and the spend, or None for §3's refusal, its entry appended."""
     grant = descriptor(sha256, params)                                      # 1
     if grant is None or not c.trust.verify_grant(grant):                    # 2
         throttle.count(address, refused=False, forged=True)
@@ -66,7 +78,7 @@ def redeem(
         throttle.count_token(grant["token"], refused=True)
         return None
     # The token as it stands now: never None, as an id no record holds is a revoked stand-in.
-    token, item, data = c.trust.named(grant["token"]), None, None
+    token, item = c.trust.named(grant["token"]), None
     expires = grant_expiry(grant["expires_at"]) or 0.0
     if expires <= c.trust.clock():                                          # 3
         failed: int | None = 3
@@ -79,15 +91,43 @@ def redeem(
         # 7: the path's digest is the descriptor's own (check 1 read it there).
         if failed is None and grant["sha256"] != item.content.get("sha256"):
             failed = 7
-        if failed is None and (data := c.blobs.get(sha256)) is None:
-            failed = 8
+    if failed is not None:
+        _refused(c, throttle, grant, token, failed)
+        return None
+    return Granted(grant, token, item)
+
+
+def pulled(c: Container, throttle: Throttle, g: Granted, size: int | None) -> bool:
+    """Check 8's entry: `blob.pull` for the `size` that hashed, or the refusal where none did."""
+    if size is None:
+        _refused(c, throttle, g.grant, g.token, 8)
+        return False
+    with attributed(g.token):
+        c.ledger.append("blob.pull", actor=g.token.owner, principal=g.token.principal,
+                        subject=g.item.id, scope=g.item.scope, sha256=g.grant["sha256"],
+                        size=size)
+    return True
+
+
+class Unsent(Exception):
+    """The bytes read to send did not hash to their address: the body ended short (§6)."""
+
+
+def _refused(c: Container, throttle: Throttle, grant: BlobGrant, token: Any, check: int) -> None:
+    throttle.count_token(grant["token"], refused=False)
     with attributed(token):
-        if failed is not None:
-            throttle.count_token(grant["token"], refused=False)
-            c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
-                            client=token.client, ref=traced(grant["item"]), token=grant["token"],
-                            check=failed, items=[], layers=[], withheld=0)
-            return None
-        c.ledger.append("blob.pull", actor=token.owner, principal=token.principal,
-                        subject=item.id, scope=item.scope, sha256=sha256, size=len(data))
-    return data
+        c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
+                        client=token.client, ref=traced(grant["item"]), token=grant["token"],
+                        check=check, items=[], layers=[], withheld=0)
+
+
+def redeem(
+    c: Container, throttle: Throttle, address: str | None, sha256: str, params: Any
+) -> bytes | None:
+    """The bytes a descriptor redeems, or None for §3's refusal: `redeeming`, then check 8 as
+    `BlobStore.get`, read whole, and its entry."""
+    g = redeeming(c, throttle, address, sha256, params)
+    if g is None:
+        return None
+    data = c.blobs.get(sha256)                                              # 8
+    return data if pulled(c, throttle, g, None if data is None else len(data)) else None

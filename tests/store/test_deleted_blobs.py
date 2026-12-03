@@ -181,7 +181,7 @@ def test_a_linked_copy_reaches_the_disk_once_renamed(blobs, blob_store_name, mon
 def test_a_blob_store_has_no_public_method_beyond_the_protocol(blobs):
     """§4: no reader of `deleted/` or `staging/` on a concrete store either."""
     public = {n for n in dir(type(blobs)) if not n.startswith("_") and callable(getattr(blobs, n))}
-    assert public == {"put", "stage", "stage_as", "settle", "promote", "get", "exists",
+    assert public == {"put", "stage", "stage_as", "settle", "promote", "get", "pieces", "exists",
                       "discard", "set_aside", "purge", "digest"}
 
 

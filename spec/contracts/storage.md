@@ -684,6 +684,7 @@ stage_as(name, data) -> None    # staging/<name>, a transfer's own name no addre
 settle(name, sha)    -> None    # staging/<name> -> staging/<sha> whole, or dropped if staged there
 promote(sha)   -> bool          # staging -> promoted: a person's or a kept agent's write, or approval
 get(sha)       -> bytes | None
+pieces(sha)    -> reader | None # what get reads, 1 MiB or less a call, b"" at the end; unjudged
 exists(sha)    -> bool
 discard(sha)   -> bool          # deletes staged bytes only; True if there were any
 set_aside(sha) -> bool          # sha256/<h> copied whole to deleted/<h>; False where none there
@@ -719,17 +720,15 @@ whole, and at most that copy, which the sweep at the first open an upload's hour
 deletes; an object store on a directory copies to such a name and renames it, whole against a
 crash of the process; an S3-style store's copy is one object write.
 
-**The content address is checked at `get`.** `get` returns `None` for bytes that do not hash to
-their address, so a store can lose bytes but never substitute them: both stores re-hash there,
-and every reader of promoted bytes reads through it (`GET /v1/blobs`, `blob_pull`, an item's
-inline text). `promote` moves what is staged to its address without re-hashing it, so promoted
-bytes are checked at `get` and not before: on an S3-style store a re-hash there would read every
-staged object, which its server-side copy does not. **a1p** (v0.7 §AF; #340); running.
-Once `rest.md` §6's paragraph on the bytes runs (v0.7 §AU, #564; **a1p**, **not running**),
-`GET /v1/blobs` reads a piece at a time and hashes as it reads in place of reading through `get`:
-a file of one piece or less before a byte of it is sent, a longer one as it is sent, its last piece
-held back until the whole has hashed, so that a store can still lose bytes but never pass other
-bytes off as a whole file.
+**The content address is checked where the bytes are read.** `get` returns `None` for bytes that
+do not hash to their address, so a store can lose bytes but never pass other bytes off as a
+whole file: both stores re-hash there, and `blob_pull` and an item's inline text read through
+it. `GET /v1/blobs` reads a piece at a time and hashes as it reads (`rest.md` §6, v0.7 §AU): a
+file of one piece or less before a byte of it is sent, a longer one as it is sent, its last piece
+held back until the whole has hashed, so that such a file ends short and never arrives whole. `promote` moves what is staged to its address without re-hashing it, so promoted
+bytes are checked where they are read and not before: on an S3-style store a re-hash there would
+read every staged object, which its server-side copy does not. **a1p** (v0.7 §AF; #340; the
+pieces, v0.7 §AU, #564); running.
 
 **Dedup is unobservable. [0.3 · 41]** `put` and `stage` are internal to the storage boundary: no
 external surface calls either or sees its result beyond the content address of the bytes the caller

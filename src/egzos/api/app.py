@@ -53,7 +53,7 @@ from egzos._ids import is_ulid
 from egzos._term import REF_MAX, traced
 from egzos._types import StorageAway, StorageBusy
 from egzos.api import addresses
-from egzos.api.blobs import PULL_HEADERS, redeem
+from egzos.api.blobs import PULL_HEADERS, Granted, Unsent, pulled, redeeming
 from egzos.api.throttle import Throttle, throttle_key
 from egzos.backends.base import malformed
 from egzos.confirm import CREDENTIAL_NAME_MAX, REMOVE_REASONS, person_of, terminal_of
@@ -78,7 +78,7 @@ from egzos.places import rename as rename_node
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
 from egzos.serving import readable, without_lossy_inline
-from egzos.store.blobs import ADDRESS_QUERY, PIECE, grant_url
+from egzos.store.blobs import _HASH, ADDRESS_QUERY, PIECE, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, FileNameTaken, StoreError
 from egzos.store.nodes import (
@@ -323,6 +323,94 @@ class _Pieces:
 
         self.last.add_done_callback(drop)
         return ended
+
+
+class _Reading:
+    """The bytes at an address read a piece at a time, each read on a worker and never on the
+    loop, hashed and counted as they are read (rest.md §6, check 8). `close` waits for the work
+    in flight, so the store's reader is never closed under a read."""
+
+    def __init__(self, blobs: Any, sha256: str) -> None:
+        self._found = blobs.pieces(sha256)
+        self._read: Callable[[], bytes] | None = None
+        self._busy: asyncio.Future[Any] | None = None
+        self._closing: asyncio.Future[None] | None = None
+        self.hash, self.count = _HASH(), 0
+
+    async def _off(self, work: Callable[[], Any]) -> Any:
+        self._busy = asyncio.ensure_future(asyncio.to_thread(work))
+        self._busy.add_done_callback(lambda f: f.cancelled() or f.exception())
+        return await asyncio.shield(self._busy)
+
+    async def start(self) -> bool:
+        """Open the store's reader: whether there are bytes at the address at all."""
+        self._read = await self._off(self._found.__enter__)
+        return self._read is not None
+
+    def _next(self) -> bytes:
+        piece = self._read() if self._read is not None else b""
+        self.hash.update(piece)
+        self.count += len(piece)
+        return piece
+
+    async def next(self) -> bytes:
+        """The next piece, `b""` at the end."""
+        return await self._off(self._next)
+
+    def close(self) -> asyncio.Future[None]:
+        """The store's reader closed on a worker once the work in flight has ended: carried to
+        its end whether or not its caller is still there to wait for it."""
+        if self._closing is None:
+            self._closing = asyncio.ensure_future(self._close())
+            self._closing.add_done_callback(lambda f: f.cancelled() or f.exception())
+        return self._closing
+
+    async def _close(self) -> None:
+        if self._busy is not None and not self._busy.done():
+            await asyncio.wait([self._busy])
+        await asyncio.to_thread(self._found.__exit__, None, None, None)
+
+
+async def _sending(c: Container, throttle: Throttle, g: Granted, reading: _Reading, size: int,
+                   head: list[bytes]) -> AsyncIterator[bytes]:
+    """The pieces of a file longer than one (rest.md §6), `head` read already: each goes out once
+    the next is read, the last only once exactly `size` bytes have hashed to the address. Else,
+    and where a read fails, check 8's refusal is appended and counted, on the loop, and the body
+    ends short of its declared length."""
+    async def read() -> bytes:
+        try:
+            return await reading.next()
+        except Exception as e:
+            pulled(c, throttle, g, None)
+            raise Unsent("the bytes could not be read to their end") from e
+
+    for piece in head[:-1]:
+        yield piece
+    held, ahead = head[-1], await read()
+    while ahead and reading.count <= size:
+        yield held
+        held, ahead = ahead, await read()
+    if not ahead and reading.count == size and reading.hash.hexdigest() == g.grant["sha256"]:
+        yield held
+        return
+    pulled(c, throttle, g, None)
+    raise Unsent("the bytes read do not hash to their address")
+
+
+class _Sent(StreamingResponse):
+    """A download in pieces whose reader is closed on a worker however the response ends, the
+    client gone or not."""
+
+    def __init__(self, pieces: AsyncIterator[bytes], reading: _Reading,
+                 headers: dict[str, str]) -> None:
+        super().__init__(pieces, headers=headers)
+        self.reading = reading
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await asyncio.shield(self.reading.close())
 
 
 async def _object(request: Request, allowed: set[str], required: set[str], *,
@@ -2154,10 +2242,37 @@ def create_app(
     @app.get("/v1/blobs/{sha256}")
     async def pull(request: Request, sha256: str):
         address = request.client.host if request.client else None
-        data = redeem(c, d.throttle, address, sha256, request.query_params)
-        # One chunk, read whole by `BlobStore.get`; streamed so that no Content-Length joins §6's
-        # six headers.
-        return refusal() if data is None else StreamingResponse(iter((data,)), headers=PULL_HEADERS)
+        g = redeeming(c, d.throttle, address, sha256, request.query_params)
+        if g is None:
+            return refusal()
+        # §6, check 8, in one read: bytes not there, and a file of one piece or less that does
+        # not hash, are §3's refusal before any byte; a longer file goes out as it is read.
+        size, head = g.item.content.get("size"), []
+        reading = _Reading(c.blobs, sha256)
+        try:
+            there = await reading.start()
+            ended = not there
+            while not ended and reading.count <= PIECE:  # a store may answer short pieces
+                piece = await reading.next()
+                ended = not piece
+                head.extend([piece] if piece else [])
+            if ended:  # not there, or whole in hand: decided before any byte, as `get` decides
+                await asyncio.shield(reading.close())
+                whole = there and reading.hash.hexdigest() == sha256
+                if not pulled(c, d.throttle, g, reading.count if whole else None):
+                    return refusal()
+                return Response(b"".join(head), headers={
+                    **PULL_HEADERS, "Content-Length": str(reading.count)})
+            if type(size) is not int or reading.count > size:  # longer than its item says
+                await asyncio.shield(reading.close())
+                pulled(c, d.throttle, g, None)
+                return refusal()
+            pulled(c, d.throttle, g, size)  # before the first byte: none leaves unrecorded
+            return _Sent(_sending(c, d.throttle, g, reading, size, head), reading,
+                         {**PULL_HEADERS, "Content-Length": str(size)})
+        except BaseException:
+            await asyncio.shield(reading.close())
+            raise
 
     # -- MCP over Streamable HTTP (identity.md §7): stateless, so POST is all it declares ---------
     app.add_route(MCP_PATH, mcp, methods=["POST"], include_in_schema=False)

@@ -260,6 +260,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under its transfer's own name, so the door holds a few pieces of a body at once, whatever its
   size; a body of the wrong length or hash is deleted at its end. A request that is answered, on a
   store that works, gets the answer and the entry it got before.
+- **A download is read once and sent a piece at a time** (`rest.md` §6, `storage.md` §4, v0.7
+  §AU; #564). `GET /v1/blobs/<sha256>` reads 1 MiB at a time off the door's loop, hashing as it
+  reads, and answers with a `Content-Length`. Bytes that are not there, and a file of one piece
+  or less that does not hash to its address, are refused before a byte is sent, as before. A
+  longer file goes out as it is read, `blob.pull` first, its last piece held back until the whole
+  has hashed; else a `context.fetch` with `check: 8` follows and the body ends short.
 - **`egzoscore connect --apply` says when it replaced an entry** (#397): where Claude Code had an
   `egzos` entry, one more line says it was replaced and that the token it held stays live until
   `egzoscore token revoke`; the `--json` answer carries `"replaced": true`. A `claude mcp add`
