@@ -42,7 +42,7 @@ drift a reader resolves by guessing.
 |---|---|---|
 | `container.init` | a container is initialised | running |
 | `node.create` | a container node is created (`auto: true` for pure-capture threads; `made_by` where an agent's grant made it or a capture opened it for one, **decided, not running**, v0.7 §AO) | running |
-| `item.add` | an item is written — always at `status: unverified` | running |
+| `item.add` | an item is written — always at `status: unverified`; where its save replaced a file of its name, `replaces`, the removed item's id (`rest.md` §4.4, v0.7 §AT; **a1p**; `replaces` not running until its code lands) | running |
 | `blob.put` | blob bytes are stored | running |
 | `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
 | `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch | running |
@@ -57,7 +57,7 @@ drift a reader resolves by guessing.
 | `step_up` | a presence check concludes, whatever its `outcome` (the MVP tap, ahead of Phase 2.2) | running |
 | `token.mint` | a token is minted | running |
 | `token.revoke` | a token is revoked | running |
-| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351) | running |
+| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351); where a save replaced it, `replaced_by`, the new item's id, and the entry's principal may then be `client`, the one tombstone an agent's save appends (`rest.md` §4.4, v0.7 §AT; **a1p**; not running until its code lands) | running |
 | `blob.grant` | Trust mints a `BlobGrant` (**F5**; `rest.md` §6) | running |
 | `authz.login` | a login attempt at `/login` is evaluated (AS §12 row (a)) | decided, not running |
 | `authz.redeem` | a device-code redemption at `/device` is evaluated (row (b)) | decided, not running |

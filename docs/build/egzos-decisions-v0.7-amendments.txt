@@ -1802,6 +1802,139 @@ AS. AMENDMENT — MOVING A THREAD TO ANOTHER PROJECT (the Chief,
               before the one that needs publish; every caller that can
               move holds fetch, so it can list that project already.
 
+[NOTE]    2026-12-02, the operator: the Chief's words on one thing a
+          move shows. Put to him: a reader given the thread alone keeps
+          it after the move, and from then on reads the name of the
+          project it now sits in, since a path names every place above
+          a thread (container.md §2); should a move ask first where that
+          is so? The Chief, 2026-12-02, about 16:50 Pacific: "I think
+          the organic is that the agent you ticked on that one thread
+          would then see the new project's name. That's fine." So a
+          move is not held for it, as §AK has it for a place's rename.
+
+================================================================================
+AT. AMENDMENT — TWO FILES IN ONE PLACE MAY NOT HAVE THE SAME NAME, A TAKEN
+    NAME MAY BE REPLACED, AND A NOTE'S TITLE GETS A NUMBER (the Chief,
+    2026-12-02; rest.md §4, §4.4, §4.5, §4.7, §4.8; context-item.md §3;
+    events.md §1; Egzos/egzos#559)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-12-02. Recorded by the operator,
+          enacted by the merge of the contract change; the Chief may
+          veto by reverting.
+
+          §AQ left open what his sentence of 2026-11-30 covers beyond
+          threads and projects ("I want every object to follow the same
+          name rule, other than the agents, as in items in the memory
+          space"). The operator put three answers to him: "files too",
+          "leave files", and "notes too". The Chief's words, 2026-12-02,
+          about 16:50 Pacific: "files 2, notes 2".
+
+          And of files, in the same message: "I want the files to follow
+          the name rule as well, but with the distinction that when we
+          suggest them to rename a file that exists a similar file name
+          for, we should also suggest to replace that other file,
+          because they might be saving a similar named file to replace
+          the other file. And I've noticed that agentic operations and
+          workflows use this a lot. Agents do this a lot. They save,
+          resave with the same name to signal to itself that it is an
+          extension or a v2 or like version controlled state of the same
+          thing. So go with that."
+
+          His rule: two files in one place may not have the same name;
+          where one would, nothing is saved, and the answer says the
+          name is there already and offers, beside another name, to
+          replace the file that has it. Notes follow the name rule too.
+          It amends rest.md §4.4 item 1's "two files may share one".
+
+[NOTE]    2026-12-02, the operator: what was read before the readings
+          below, from each company's own pages on that day, as the Chief
+          asked for with every question of this kind ("try to include a
+          sample from a very high-end implementation comparison").
+
+          Google Drive: "If you upload a file with the same name, Google
+          Drive will upload the file as a revision of the file already
+          in Google Drive", with "Keep both files" offered
+          (support.google.com/drive/answer/2424368); an older version
+          "might be permanently deleted after 30 days or if there are 100
+          newer versions" (support.google.com/drive/answer/2409045).
+          Amazon S3 leaves it to the writer: a write to a name that
+          exists overwrites it, and one sent with If-None-Match: *
+          is refused instead (docs.aws.amazon.com/AmazonS3/latest/
+          userguide/conditional-writes.html).
+
+[NOTE]    2026-12-02, the operator: readings of that ruling; the Chief
+          decided nothing here, and each is a1p, his to veto. rest.md
+          §4.4, §4.5, §4.7 and §4.8 carry them, each marked not running
+          until its code lands.
+
+          (a) "The same name": as §AQ (a) compares the names of two
+              places, on a file's name (an artifact's content.filename).
+              A name is kept as given and only compared in that form.
+          (b) It holds among the files of one place that the caller is
+              shown: the artifacts whose scope is that place, not
+              removed and not quarantined, that a read of one item
+              serves that caller. A file the caller is not shown is not
+              counted, so no answer tells a caller of a file it could
+              not read; two files may then share a name.
+          (c) It is checked where a file is saved: at an upload's open,
+              so that no bytes travel for a name that is taken, and
+              again in the step that writes the item, under the write
+              lock in which it is written. A copy and a move of a file
+              into a place, and a file's rename (§AK), are to be held to
+              it by a later change, which says how; this one leaves
+              them as they are.
+          (d) The answer is 409 with {"error": "name_taken", "replace":
+              the id of the file that has the name, or null}, after
+              every refusal its route gives today and never before. It
+              carries the id only where this caller could replace that
+              file, which is a file this caller can read; it carries no
+              path.
+          (e) A replace is the save and the removal of one file, as a
+              person's removal of one item removes it (rest.md §4), in
+              one atomic step: both or neither. The save asks for it by
+              the file's id, so it never removes a file its caller did
+              not name; nothing is replaced unasked. The new file is a
+              new item with its own id, unverified like every write;
+              nothing of the old item passes to it. Each entry names the
+              other.
+          (f) A person replaces a file they could remove at once. A file
+              whose removal takes the confirm (verified, or promoted by
+              a person) is not replaced: the person removes it, with the
+              confirm, and then saves.
+          (g) An agent replaces only a file that its own upload wrote,
+              that is unverified, that no person has promoted, and of
+              which no copy stands. This is the one removal an agent
+              makes, and it amends, for this case alone, rest.md §4's "A
+              person tombstones an item; an agent never does" (#296) and
+              §AO's "It removes nothing". The Chief's words on agents
+              saving again under one name are why a replace is offered
+              to an agent at all; that an agent's save may remove its
+              own earlier file is the operator's reading of them, put to
+              him on 2026-12-02 with the word that turns it ("replace
+              silently", for a replace an agent need not ask for). What
+              an agent's save replaced goes on counting toward that
+              agent's bound on kept bytes (§AL) for the 30 days its
+              bytes wait to be deleted for good (§AN), so that saving
+              again and again takes no more room than the bound gives.
+          (h) A tool replaces only a file its caller's own upload wrote,
+              whoever calls it: a person's sign-in that drives a tool is
+              held to (g), never to (f), so that no tool removes what
+              its caller did not save.
+          (i) Where more than one file the caller is shown has the name
+              (files from before the rule), none is replaced.
+          (j) A save refused in the step that writes its item goes on
+              under another name given there, its bytes not sent again.
+          (k) A text item is never refused for its title. Where a text
+              item the caller is shown in that place has the title its
+              save would give, the new title gets " (2)", or the first
+              number that is free. An item a capture puts in a thread of
+              its own is checked against nothing.
+          (l) Files and titles that share a name before the rule stay as
+              they are. Nothing is renamed by the container.
+          (m) An item's key stays what context-item.md §1 says it is. It
+              is no name, and a save under one key replaces nothing.
+
 ================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
@@ -1823,7 +1956,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
      the place for an agent's removed file's bytes,
      an approved agent sorting what it saves,
      removing a place that holds things, a person moving a thread to
-     another project
+     another project, files and notes under the name rule and a file
+     replaced by one of its name
   5. egzos-handoff.txt
   6. egzos-build-plan-v1.2.txt
 

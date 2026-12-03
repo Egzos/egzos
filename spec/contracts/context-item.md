@@ -57,6 +57,11 @@ Where a person renamed a text item (`rest.md` §4.5), `auto_title` holds the nam
 `title_engine` is `person`, and no title pass replaces such a title. A person's rename of an
 artifact sets `filename` and nothing else. **a1p** (v0.7 §AK), **not running.**
 
+Two files in one place do not have the same `filename`, and a text item saved with the title of
+one its writer is shown in that place has ` (2)`, or the first free number, written after its
+`auto_title`; `title_engine` stays the engine's. The rule, what it is held against and how a file
+of a taken name is replaced are `rest.md` §4.4's. **a1p** (v0.7 §AT), **not running.**
+
 **Text** (`memory`, `preference`, `skill`, `integration`, `alias`, `rule`):
 
 ```
