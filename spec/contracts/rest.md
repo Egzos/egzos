@@ -403,7 +403,8 @@ row and these bullets:
   vocabulary (§1), so none is added for it. A `client` principal gets §3's refusal: a person
   decides on what an agent wrote (§4.4), and MCP has no tool for this. The one tombstone a save
   appends for the file it replaces, an agent's own included, is §4.4's ("Two files in one place
-  do not have the same name"; **a1p**, v0.7 §AT; **not running**), and is no act of this route. The inbox thread a pure
+  do not have the same name"; **a1p**, v0.7 §AT; **running** at the routes and at
+  `egzoscore add`; **not running** in §4.7's tools), and is no act of this route. The inbox thread a pure
   capture
   opened keeps the name the item's title gave it (`container.md` [0.3 · 2]).
 - **An item no person has promoted goes at once**, an unverified `rule` included (the route
@@ -1542,6 +1543,12 @@ arguments, so that no tool replaces a file yet.
   `organize` where the file sits, the file neither verified nor promoted by a person (§4). A file
   whose removal takes the confirm is not replaced: its `name_taken` says `"replace": null`, and
   the person removes it, with the confirm, and saves again.
+- **Held until the Chief's word** (**a1p**; not running). No agent's save replaces a file, and no
+  save through §4.7's tools does, until the Chief says "agents may replace" (v0.7 §AT (g)): a
+  `client` principal's `name_taken`, and every tool's, says `"replace": null`, and a `replace`
+  either sends is answered as a save without one. The one replace that runs is a person's, at the
+  routes and at `egzoscore add`. The two bullets below say what runs once he has said it; if he
+  says "agents rename", an agent never replaces.
 - **An agent replaces only what its own upload wrote** (**a1p**; the Chief's words of 2026-12-02
   on agents saving again under one name, as a newer state of the same thing, are why a replace is
   offered to an agent at all). A `client` principal holding `remember` where the file sits
@@ -1549,15 +1556,18 @@ arguments, so that no tool replaces a file yet.
   1), that is `unverified` and that no person has promoted (`provenance.approved_by` null). A
   copy of it is another item and stays, with its bytes. For every other file its `name_taken`
   says `"replace": null`; so of a file of its own, `null` tells an agent that a person promoted
-  it, which its own read of the file tells it too, and nothing more. This is the one
-  removal an agent makes (§4, §4.8), and it is made only inside a save. The bytes of a file an
-  agent's save replaced go on counting toward that agent's `blobs.agent_kept_max_bytes` (item
+  it, which its own read of the file tells it too, and nothing more. An agent registered again
+  by the same person is the same opener (its `Token.id` is the same), so it replaces what its
+  earlier registration's uploads wrote; a container token is its own opener, and a new one
+  replaces nothing an older one wrote (**a1p**). This is the one removal an agent makes (§4,
+  §4.8), and it is made only inside a save. The bytes of a file an agent's save replaced go on counting toward that agent's `blobs.agent_kept_max_bytes` (item
   1), each file at its declared size, for the 30 days they wait in the place for deleted bytes
   (`storage.md` §4), so that saving again and again takes no more room than the bound gives. The
   count runs its 30 days from the replace whatever becomes of those bytes meanwhile.
 - **A tool replaces only what its caller's own upload wrote, whoever calls it.** In §4.7's file
-  tools a person's token is held to the agent's rule above, never to the person's: no tool
-  removes a file its caller did not save.
+  tools a person's token is held to the agent's rule above and to the person's both: no tool
+  removes a file its caller did not save, nor one its caller could not remove at once (**a1p**;
+  not running).
 - **More than one.** Where two or more files the caller is shown have the name, none is
   replaced, and `replace` is `null`.
 - **A copy, a move and a rename of a file** are not held to this rule by this change; a later
@@ -1907,10 +1917,10 @@ reads back to exactly the same values (**a1p**, **running**).
 | `egzos_places` | `under?` | `{"nodes": [<node>]}` | `GET /v1/scopes` (§4.1 item 5) | `context.fetch` |
 | `egzos_limits` | — | `GET /v1/limits`' answer (§4.6) | `GET /v1/limits` | `context.fetch` (`read: limits`) |
 | `egzos_get` | `id` | `{"banner", "fence", "items": [<block>]}`, one block | `GET /v1/items/{id}` | `context.fetch`; `blob.grant` per §6 |
-| `egzos_add_file` | `scope`, `name`, `mime?`, `content_base64`, `sha256?`, `key?`, `tags?` | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | §4.4's open, bytes and item, as one step | `upload.put`, `item.add`, `blob.put`; `context.fetch` on a refusal |
-| `egzos_upload_open` | `scope`, `name`, `mime`, `size`, `sha256` | `{"ok": true, "upload", "expires_at", "put_url", "put_expires_at"}` | `POST /v1/uploads` | none; `context.fetch` on a refusal |
+| `egzos_add_file` | `scope`, `name`, `mime?`, `content_base64`, `sha256?`, `key?`, `tags?`, `replace?` (§4.4; not running) | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | §4.4's open, bytes and item, as one step | `upload.put`, `blob.put`, `item.add`; where it replaces a file of its name (§4.4; not running), then that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` on a refusal |
+| `egzos_upload_open` | `scope`, `name`, `mime`, `size`, `sha256`, `replace?` (§4.4; not running) | `{"ok": true, "upload", "expires_at", "put_url", "put_expires_at"}` | `POST /v1/uploads` | none; `context.fetch` on a refusal |
 | `egzos_upload_address` | `upload` | `{"ok": true, "upload", "put_url", "put_expires_at"}` | `POST /v1/uploads/{id}/address` | none; `context.fetch` on a refusal |
-| `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?` | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `item.add`, `blob.put`; `context.fetch` on a refusal |
+| `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?`, `name?` and `replace?` (§4.4; not running) | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `blob.put`, `item.add`; where it replaces a file of its name (§4.4; not running), then that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` on a refusal |
 | `egzos_upload_discard` | `upload` | `{"ok": true}` | `DELETE /v1/uploads/{id}` | `upload.discard`; `context.fetch` on a refusal |
 | `egzos_make_place` | `name`, `kind`, `under?` | `{"ok": true, "place": <node>}` | `POST /v1/scopes`, for a thread or a project | `node.create`; `context.fetch` on a refusal |
 | `egzos_move` | `item`, `to` | `{"ok": true, "result": "moved", "item": {"id", "scope"}}` | `POST /v1/items/{id}/move`, never parking a proposal | `item.move` with `gate.pass.silent`; `context.fetch` where it moves nothing, and on a refusal |
@@ -2055,6 +2065,18 @@ concerns, rendered from the limits as they stand each time the list is served (*
   `replace` is an id, calling again with that `replace`, which removes that file and saves this
   one in its place; that only a file the caller saved itself, that nobody has promoted, is
   replaced; and that the file saved is a new item with a new `id`.
+  `replace` is an item's id of 1 to 64 characters, and `name` a file's name as §4.4 item 1 has
+  it, each read with the call's other shapes before any lookup, anything else `invalid_request`;
+  a `null` is the argument left out, as for every argument a tool takes as optional, though the
+  route answers a `null` `replace` with `400` (**a1p**). `replace` at `egzos_upload_open` lets
+  the open past the name's check and removes nothing: the file is replaced only by
+  `egzos_upload_finish` called with the same `replace`, as at the routes. With `name`, `replace`
+  is held against that name, so a `replace` naming a file of another name is a save without one,
+  as at item 3. The removal is decided at item 3, by the door that writes the item, whichever
+  door opened the upload. `egzos_upload_finish` asked again for an upload already written
+  answers as above, whatever its `replace` and `name` say, and removes and renames nothing
+  (**a1p**). Each description also says that what the caller's own save replaced counts toward
+  its `agent_kept_max_bytes` for 30 days (§4.4) (**a1p**; not running).
 - **One tool makes a place, and only as §4.8 says.** `egzos_make_place` makes a thread or a
   project for an agent's grant that holds `organize` and `fetch`, within its bound, under the
   agent's name rule, marked as the agent's own; the person keeps or removes it with
