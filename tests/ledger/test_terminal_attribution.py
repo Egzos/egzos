@@ -14,7 +14,7 @@ import pytest
 from starlette.datastructures import QueryParams
 
 from egzos import identity
-from egzos.api.blobs import redeem
+from egzos.api.blobs import pulled, redeeming
 from egzos.api.throttle import Throttle
 from egzos.container import OWNER, Container
 from egzos.ledger import acting_for, attributed, through_terminal
@@ -97,8 +97,14 @@ def test_a_confirm_from_a_terminal_names_it_on_its_step_up(box):
 
 # -- a `BlobGrant` redeemed with no bearer (rest.md §6) --------------------------------------------
 def _redeem(c, grant, throttle):
+    """A redemption in the door's two steps: checks 1 to 7 and the spend, then check 8's entry for
+    the bytes read."""
     params = QueryParams(urlencode([(k, grant[k]) for k in GRANT_QUERY]))
-    return redeem(c, throttle, "127.0.0.1", grant["sha256"], params)
+    g = redeeming(c, throttle, "127.0.0.1", grant["sha256"], params)
+    if g is None:
+        return None
+    data = c.blobs.get(grant["sha256"])
+    return data if pulled(c, throttle, g, None if data is None else len(data)) else None
 
 
 def test_a_redemption_takes_the_terminal_from_the_token_its_descriptor_names(box, tmp_path):

@@ -10,8 +10,8 @@ descriptor that does not verify names no caller: the throttle counts it, and the
 `rest.tally` tallies it under `forged`. One that verifies is its token's: that token's bucket is
 read before check 3, and a refusal from check 3 on counts in it and appends `context.fetch` with
 the check, attributed to the token. Check 4 spends the grant, so a later refusal still spends it.
-At the door check 8 reads a piece at a time off the loop, and the bytes go out read again a piece
-at a time, hashed as they go (`redeeming`, `pulled`, `sent`); `redeem` reads check 8 whole.
+Checks 1 to 7 and the spend are `redeeming`; check 8 is the door's own, which reads the bytes once,
+a piece at a time off the loop, hashes them as they are read, and has `pulled` append its entry.
 """
 
 from __future__ import annotations
@@ -120,14 +120,3 @@ def _refused(c: Container, throttle: Throttle, grant: BlobGrant, token: Any, che
                         client=token.client, ref=traced(grant["item"]), token=grant["token"],
                         check=check, items=[], layers=[], withheld=0)
 
-
-def redeem(
-    c: Container, throttle: Throttle, address: str | None, sha256: str, params: Any
-) -> bytes | None:
-    """The bytes a descriptor redeems, or None for §3's refusal: `redeeming`, then check 8 as
-    `BlobStore.get`, read whole, and its entry."""
-    g = redeeming(c, throttle, address, sha256, params)
-    if g is None:
-        return None
-    data = c.blobs.get(sha256)                                              # 8
-    return data if pulled(c, throttle, g, None if data is None else len(data)) else None
