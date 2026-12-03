@@ -34,7 +34,10 @@ def store(make_backend, blobs):
     backend = make_backend()
     ledger = Ledger(backend)
     backend.put_node(PLACE)
-    return Store(backend, ledger, NodeService(backend, ledger), blobs)
+    store = Store(backend, ledger, NodeService(backend, ledger), blobs)
+    # this fixture stands in for the trust engine: every caller covers every place
+    store.covers = lambda token, node: True
+    return store
 
 
 def _by_path(store, tmp_path, data):
