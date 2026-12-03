@@ -34,6 +34,8 @@ def _uploads(make_backend: Callable[[], Any], blobs: Any) -> Uploads:
     ledger = Ledger(backend := make_backend())
     backend.put_node(PLACE)  # an open finds its place under its lock (rest.md §4.4 item 1)
     store = Store(backend, ledger, NodeService(backend, ledger), blobs)
+    # this fixture stands in for the trust engine: every caller covers every place
+    store.covers = lambda token, node: True
     uploads = Uploads(backend, ledger, blobs, store)
     blobs.defer = lambda sha: backend.after_commit(lambda: uploads.release(sha))  # as Container
     return uploads

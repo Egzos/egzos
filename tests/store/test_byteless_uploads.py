@@ -20,7 +20,7 @@ from egzos._ids import ulid
 from egzos.identity import principal_id
 from egzos.ledger import Ledger
 from egzos.model import Node, Token
-from egzos.store.items import Store
+from egzos.store.items import Store, StoreError
 from egzos.store.nodes import NodeService
 from egzos.store.uploads import AGENT_BYTELESS_MAX, MAX_HELD, TooManyBytes, TooManyUploads, Uploads
 
@@ -38,6 +38,8 @@ def _uploads(make_backend: Callable[[], Any], blobs: Any) -> Uploads:
     backend.put_node(PLACE)  # an open finds its place under its lock (rest.md §4.4 item 1)
     ledger = Ledger(backend)
     store = Store(backend, ledger, NodeService(backend, ledger), blobs)
+    # this fixture stands in for the trust engine: every caller covers every place
+    store.covers = lambda token, node: True
     return Uploads(backend, ledger, blobs, store)
 
 
@@ -133,3 +135,18 @@ def test_two_concurrent_agent_files_never_both_pass_its_kept_bytes_bound(make_ba
     first.backend.put_node(PLACE)
     assert _race(make_backend, blobs, [one(a) for a in acts], "kept_bytes") == [False, True]
     assert first.kept_bytes(AGENT) == 600
+
+
+def test_an_open_is_refused_where_nothing_judges_who_covers_its_place(make_backend, blobs):
+    """rest.md §4.4 item 1: an open records nothing where its caller does not cover its place,
+    and a store that was given nothing to judge coverage with covers no caller."""
+    backend = make_backend()
+    backend.put_node(PLACE)
+    ledger = Ledger(backend)
+    store = Store(backend, ledger, NodeService(backend, ledger), blobs)  # given no coverage check
+    uploads = Uploads(backend, ledger, blobs, store)
+    before = ledger.verify()["entries"]
+    with pytest.raises(StoreError):
+        uploads.open(ALICE, scope=PLACE, **SHAPE)
+    assert ledger.verify()["entries"] == before
+

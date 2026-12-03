@@ -46,6 +46,8 @@ def _uploads(make_backend: Callable[[], Any], blobs: Any) -> Uploads:
     backend = make_backend()
     ledger = Ledger(backend)
     store = Store(backend, ledger, NodeService(backend, ledger), blobs)
+    # this fixture stands in for the trust engine: every caller covers every place
+    store.covers = lambda token, node: True
     uploads = Uploads(backend, ledger, blobs, store)
     blobs.defer = lambda sha: backend.after_commit(lambda: uploads.release(sha))
     backend.put_node(PLACE)

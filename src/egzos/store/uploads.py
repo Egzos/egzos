@@ -440,7 +440,7 @@ class Uploads:
             # (rest.md §4.4 item 1, §4.8): gone, or out of its caller's reach, it records nothing.
             current = self.backend.get_node(scope.id)
             covers_now = self.store.covers_now or self.store.covers
-            if current is None or (covers_now is not None and not covers_now(token, current)):
+            if current is None or covers_now is None or not covers_now(token, current):
                 raise StoreError("scope not found")
             # Counted and written under one lock: two concurrent opens never both take slot 16,
             # whichever of that person's principals make them, nor a `client` caller's 4th. A
