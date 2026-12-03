@@ -14,9 +14,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from egzos._ids import ulid
 from egzos.api.app import create_app
 from egzos.cli import main
 from egzos.container import OWNER, Container
+from egzos.model import Node
 from egzos.store.items import FileNameTaken, StoreError
 
 KW = {"actor": OWNER, "principal": "interactive"}
@@ -168,7 +170,8 @@ def test_a_file_whose_removal_takes_the_confirm_is_not_replaced(c, door):
 
 
 def test_an_open_reads_the_place_as_it_stands_under_its_lock(c, door):
-    """A place found before the lock and moved out of its caller's reach since answers nothing."""
+    """A place found before the lock and moved out of its caller's reach since is refused, and
+    nothing is recorded."""
     thread = c.nodes.create("thread", "drafts", c.plans, token=c.owner, **KW)
     _save(door, c.owner, thread.id, "plan.md")
     narrow = c.auth.mint(principal="client", owner=OWNER, client="agent", role="contributor",
@@ -176,9 +179,44 @@ def test_an_open_reads_the_place_as_it_stands_under_its_lock(c, door):
     assert _asks(c, narrow, thread, "plan.md") == (None,)  # shown the file while it covers it
     found = c.backend.get_node(thread.id)  # as a door finds it, before the lock
     c.backend.put_node(dataclasses.replace(found, parent=c.other.id))  # moved meanwhile
-    assert _asks(c, narrow, found, "plan.md") is None  # told nothing: the item's step refuses
+    held = len(c.backend.list_uploads(principal=narrow.id))
+    with pytest.raises(StoreError):
+        _asks(c, narrow, found, "plan.md")
+    assert len(c.backend.list_uploads(principal=narrow.id)) == held
     with pytest.raises(StoreError):
         _add(c, narrow, "plan.md", TWO, scope=c.backend.get_node(thread.id))
+
+
+def test_an_open_into_a_place_gone_since_it_was_found_records_nothing(c):
+    gone = Node(id=ulid(), type="thread", name="gone", parent=c.plans.id)  # never stored
+    before, seq = len(c.backend.list_uploads()), _seq(c)
+    with pytest.raises(StoreError):
+        _asks(c, c.owner, gone, "plan.md")
+    assert len(c.backend.list_uploads()) == before
+    assert not [r for r in c.backend.list_uploads() if r["scope"] == gone.id]
+    assert _seq(c) == seq
+
+
+def test_the_door_answers_an_open_refused_under_its_lock_as_any_refused_open(c, door,
+                                                                            monkeypatch):
+    before = len(c.backend.list_uploads())
+    # The door's lookup still finds the place; under the lock its caller no longer covers it.
+    monkeypatch.setattr(c.store, "covers_now", lambda token, node: False)
+    r1 = _open(door, c.owner, c.plans.id, "x.md")
+    e1 = c.ledger.tail(1)[-1]
+    assert (r1.status_code, r1.json()) == (404, {"error": "not_found"})
+    # The same token, refused at the door's lookup for the same place.
+    monkeypatch.setattr(c.trust, "covers", lambda token, node: False)
+    r2 = _open(door, c.owner, c.plans.id, "x.md")
+    e2 = c.ledger.tail(1)[-1]
+    assert (r1.status_code, r1.content) == (r2.status_code, r2.content)
+    assert ({k: v for k, v in r1.headers.items() if k != "date"}
+            == {k: v for k, v in r2.headers.items() if k != "date"})
+    assert e1["event"] == e2["event"] == "context.fetch" and e1["seq"] < e2["seq"]
+    chained = {"seq", "ts", "hash", "prev_hash"}  # each entry's own place in the chain
+    assert ({k: v for k, v in e1.items() if k not in chained}
+            == {k: v for k, v in e2.items() if k not in chained})
+    assert len(c.backend.list_uploads()) == before  # neither call recorded an upload
 
 
 def test_a_caller_shown_no_file_is_told_of_none_and_two_of_a_name_are_never_replaced(c, door):
@@ -303,3 +341,38 @@ def test_the_terminal_refuses_a_second_file_of_a_name_in_one_place(c, tmp_path, 
     assert main(["add", str(tmp_path / "plan.md"), "--scope", "plans"]) != 0
     assert "a file of that name is already there" in "".join(capsys.readouterr())
     assert len(c.backend.query([c.plans.id], kinds=["artifact"])) == 1
+
+
+@pytest.mark.parametrize(("given", "kind"), [("file", "memory"), ("file", "rule"),
+                                             ("text", "artifact")])
+def test_the_terminal_saves_a_file_only_as_an_artifact_and_text_only_under_a_text_kind(
+        c, tmp_path, monkeypatch, capsys, given, kind):
+    monkeypatch.setenv("EGZOS_HOME", str(c.home))
+    here = tmp_path / "elsewhere"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    (here / "plan.md").write_bytes(ONE)
+    what = str(here / "plan.md") if given == "file" else "a note"
+    seq = _seq(c)
+    assert main(["add", what, "--kind", kind, "--scope", "plans"]) != 0
+    assert "a file is saved as an artifact" in "".join(capsys.readouterr())
+    assert _seq(c) == seq and c.backend.query([c.plans.id]) == []
+    assert not c.blobs.exists(hashlib.sha256(ONE).hexdigest())
+    assert main(["add", str(here / "plan.md"), "--kind", "artifact", "--scope", "plans"]) == 0
+    assert [i.kind for i in c.backend.query([c.plans.id])] == ["artifact"]
+
+
+def test_the_store_writes_text_under_a_text_kind_and_a_file_only_as_an_artifact(c, tmp_path):
+    file = tmp_path / "plan.md"
+    file.write_bytes(ONE)
+    kw = {"scope": c.plans, "token": c.owner, "actor": OWNER, "principal": "interactive"}
+    for mixed in ({"file": file, "kind": "memory"}, {"body": "x", "kind": "artifact"},
+                  {"body": "x", "file": file, "kind": "memory"},
+                  {"body": "x", "file": file, "kind": "artifact"}):
+        seq = _seq(c)
+        with pytest.raises(StoreError):
+            c.store.add(**mixed, **kw)
+        assert _seq(c) == seq and c.backend.query([c.plans.id]) == []
+        assert not c.blobs.exists(hashlib.sha256(ONE).hexdigest())
+    assert c.store.add(file=file, **kw).kind == "artifact"
+    assert c.store.add(body="x", **kw).kind == "memory"

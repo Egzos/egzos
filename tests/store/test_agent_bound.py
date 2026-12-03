@@ -48,6 +48,8 @@ def uploads(request, backend_name, where, make_backend, tmp_path):
     ledger = Ledger(backend)
     now = [1_800_000_000.0]
     store = Store(backend, ledger, NodeService(backend, ledger), blobs)
+    # this fixture stands in for the trust engine: every caller covers every place
+    store.covers = lambda token, node: True
     up = Uploads(backend, ledger, blobs, store, clock=lambda: now[0])
     up.now = now
     backend.put_node(PLACE)

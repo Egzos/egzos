@@ -8,6 +8,7 @@ the item itself would be served on (#135), and a container is initialized once, 
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from pathlib import Path
 
@@ -39,7 +40,11 @@ def test_a_quarantined_artifact_is_never_pulled(box: Container, tmp_path: Path):
 
 
 def test_an_unpromoted_rule_artifact_is_not_pulled_by_a_client(box: Container, tmp_path: Path):
-    owner, item = _artifact(box, tmp_path, kind="rule")
+    owner, item = _artifact(box, tmp_path)
+    # A file stored under a text kind before `Store.add` saved files only as artifacts stays as
+    # it was written (rest.md §4.4), and is served by its kind's rule.
+    item = dataclasses.replace(item, kind="rule")
+    box.backend.put(item)
     bot = box.auth.mint(principal="client", owner=OWNER, client="bot", role="reader",
                         scopes=[item.scope], actor=OWNER, by_principal="interactive")
     assert box.store.blob_pull(item, token=bot, actor="bot", principal="client") is None
