@@ -759,6 +759,13 @@ def test_a_terminals_address_is_refused_while_its_person_reads_two_and_names_the
         client=t, capabilities=["remember"], scopes=["*"], sub="alice", client_id=t, terminal=t)
         for t in ("t1", "t2", "t3"))}
     monkeypatch.setattr(c.trust, "named", at.get)
+    # Her grant and her terminals, which each open reads again under its lock.
+    c.identity.grant_user("alice", name="alice", role="contributor", scopes=["*"], actor=OWNER,
+                          principal="interactive")
+    for t in at.values():
+        c.backend.put_agent_registration({
+            "client_id": t.client_id, "sub": "alice", "kind": "terminal", "name": t.client_id,
+            "created_at": "2026-12-02T00:00:00Z", "revoked": False})
     opened = {t.id: c.uploads.open(t, scope=c.nodes.user_root(), name="a", mime="a/b", size=5,
                                    sha256=SHA) for t in at.values()}
     for t in list(at.values())[:2]:  # her two reads, each through a terminal of hers

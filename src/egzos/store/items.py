@@ -121,6 +121,11 @@ class Store:
         kind = kind or ("artifact" if file or upload else "memory")
         if kind not in KINDS:
             raise StoreError(f"unknown kind {kind!r}")
+        # rest.md §4.4: one thing saved, text under a text kind and a file as an artifact.
+        if sum(x is not None for x in (body, file, upload)) != 1:
+            raise StoreError("one of a body, a file or an upload")
+        if (kind == "artifact") != (body is None):
+            raise StoreError("a file is saved as an artifact, and text under a text kind")
 
         # Pure capture (R11): no scope → a fresh auto-titled thread inside the inbox.
         opened_thread: Node | None = None

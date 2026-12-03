@@ -414,7 +414,9 @@ class Uploads:
         """A new upload of the caller's. Appends nothing: no bytes have moved. A `client`
         caller's is refused past its 4, then past `kept_max` (`kept_bytes`). Then its name is
         held against the files its caller is shown there (`held`), so that no bytes travel for
-        a taken name: `FileNameTaken`, unless `replace` names the file a save would replace."""
+        a taken name: `FileNameTaken`, unless `replace` names the file a save would replace.
+        Raises `StoreError` where its place is gone, or its caller, its grant read again, does
+        not cover it under the lock, and records nothing."""
         now = self.clock()
         record: UploadRecord = {
             "id": ulid(),
@@ -434,6 +436,12 @@ class Uploads:
             "client": token.principal == "client",
         }
         with self.backend.atomic():
+            # The place as it stands under this lock, never as the caller found it before it
+            # (rest.md §4.4 item 1, §4.8): gone, or out of its caller's reach, it records nothing.
+            current = self.backend.get_node(scope.id)
+            covers_now = self.store.covers_now or self.store.covers
+            if current is None or covers_now is None or not covers_now(token, current):
+                raise StoreError("scope not found")
             # Counted and written under one lock: two concurrent opens never both take slot 16,
             # whichever of that person's principals make them, nor a `client` caller's 4th. A
             # `client` caller's open takes no slot, so it counts its own uploads alone.
@@ -445,11 +453,7 @@ class Uploads:
                 self._bounded(token, size, kept_max)
             elif self._person_full(record):
                 raise TooManyUploads
-            # The place as it stands under this lock, never as the caller found it before it
-            # (rest.md §4.8): one moved out of its caller's reach meanwhile answers nothing.
-            current = self.backend.get_node(scope.id)
-            if current is not None:
-                self.held(token, current, name, replace, own)
+            self.held(token, current, name, replace, own)
             self.backend.put_upload(record)
         return record
 

@@ -793,6 +793,9 @@ def build(
             return json_text({"ok": False, "reason": "too_many_bytes"})
         except FileNameTaken as e:
             return _name_taken(token, scope, e)
+        except StoreError:  # as the route: the place, read again under the lock
+            _probe(token, scope)
+            return SCOPE_ABSENT
         answer = {"ok": True, "upload": record["id"], "expires_at": record["expires_at"]}
         try:
             answer |= issue(container, token, record, public) or {}
