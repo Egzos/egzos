@@ -315,7 +315,7 @@ spec's job).
 | `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzoscore trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale`; where its approve replaces a file of the name (§4.4; not running), that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` with a `409 name_taken` |
 | `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzoscore trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
-| `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
+| `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run), and once v0.7 §AW runs where a removed file's bytes go there because the remover saved it (**not running**); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
 | `POST /v1/scopes` | create a container node | coverage of the parent; `admin` above its `structure_floor`; for an agent's grant, also `organize` and `fetch` on the parent (**decided**, v0.7 §AO; not running until its code lands), and §4.8's rules (not running until their code lands) | `egzos mk` | `node.create` |
 | `DELETE /v1/scopes/{id}` | remove a project or a thread: an empty one at once; one that holds things with the confirm, with every place and item in it (§4.8); with the confirm where another's access names it or a place under it (§4.8) | an `interactive` principal holding `organize` and `fetch` on it; for one that holds things, the one that made it (§4.8); where another's access names it or a place under it, also one who could end that access (§4.3, §4.8) | — (new: v0.7 §AO, §AP) | at once: `node.remove`; where it holds things or another's access names it or a place under it: `context.fetch` (first leg, and a `409` that carries `"removes"`), then `step_up`, `item.tombstone` for each item (and `blob.delete` where §4 says), `upload.discard` for each of the caller's uploads it discards, and `node.remove` for each place, the place itself last |
 | `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.keep`; `context.fetch` where there is nothing to keep (§4.8) |
@@ -428,7 +428,12 @@ row and these bullets:
   an agent's kept file that no person promoted, whose bytes go to the place for deleted bytes
   (`storage.md` §4; **decided**, the Chief, 2026-11-27, v0.7 §AL (6), §AN), in this same step, with
   `blob.delete` (**a1p**; running on sqlite, and on Postgres once the owner's schema step has
-  run). The answer's body and `item.tombstone` are the same whether or not bytes went there.
+  run). Since v0.7 §AW a removed file's bytes also go there, to be erased for good 30 days later,
+  where the remover saved it (`storage.md` §4, "Which bytes, once v0.7 §AW runs"; **decided**,
+  the Chief, 2026-12-02: "Purge after 30 days."; **a1p**, who saved a file and that a file
+  someone else saved keeps its bytes, which his words "keep approved ones" and "erase others'
+  files too" would turn; **not running** until its code lands). The answer's body and
+  `item.tombstone` are the same whether or not bytes went there.
 - **Absent, uncovered, already tombstoned, quarantined, or without `organize`**: §3's refusal and
   §4's probe, the same for each.
 - **`egzoscore rm <id>`** tombstones an item no person has promoted, with the owner `Token` (`admin`
@@ -437,7 +442,8 @@ row and these bullets:
   is tombstoned only at the door, where the confirm asks the person. A quarantined item reads as
   absent, as at the door. An agent's kept file it removes sends its bytes to the place for deleted
   bytes as the door does (`storage.md` §4; running on sqlite, and on Postgres once the owner's
-  schema step has run, as the door's). **a1p.**
+  schema step has run, as the door's), and once v0.7 §AW runs so does any file it removes that the
+  door would send there, the owner `Token`'s `self` being the remover (**not running**). **a1p.**
 
 ### 4.1 · Success responses (#187)
 
@@ -1310,7 +1316,8 @@ storage (v0.7 §S).
    §AN; **a1p**, what holds them and the end; running on sqlite, and on Postgres once the owner's
    schema step has run, for what holds them, the move there and the end, at open and every 12 hours
    while the REST door or the lifeboat runs; not running for the copies no unpurged record names,
-   nor for the pass while only the stdio door runs). Item
+   nor for the pass while only the stdio door runs). Once v0.7 §AW runs, so do a removed file's
+   bytes where the remover saved it (§4; **not running**). Item
    3's keep runs no earlier than that
    clause's code (the operator's order). **decided**, that an agent's kept bytes have a limit (the
    Chief, 2026-11-26); **a1p**, the numbers, the counting and the answers; running for the bound,
@@ -2323,8 +2330,10 @@ another person's does.
 - **An empty place goes at once, and only an empty one** (v0.7 §AO; **decided**): no live item is
   in it; no live place is under it; no held or orphaned upload names it; no open proposal names
   it; and no artifact removed from it has its bytes in the place for deleted bytes within their 30
-  days (`storage.md` §4). It answers `{"result": "removed"}` and appends `node.remove`
-  (**running**).
+  days (`storage.md` §4; once v0.7 §AW runs that counts a file a person saved and removed from it
+  within 30 days too, so such a place takes the confirm; **a1p**, not running; his words "empty
+  means no live files" would let a place whose only things are removed files go at once). It
+  answers `{"result": "removed"}` and appends `node.remove` (**running**).
 - **A place that is not empty holds things, and goes for the person who made it, with the
   confirm** (§4.2; **decided**). The first request removes nothing. Its first
   leg answers `newly: []` and names what would go, `"removes": {"node", "type", "name", "places",
@@ -2375,7 +2384,11 @@ another person's does.
   the bytes of items, each counted as the store writes it, keep one removal's write and memory
   small on the door's smallest machine: 16 MiB of notes at their largest took about 1.1 seconds
   through the same relay and under 100 MB more of the door's memory; the bytes of those files
-  are not bounded here, the pass copying one file a turn, each no larger than one upload, §4.4). A place with
+  are not bounded here, the pass copying one file a turn, each no larger than one upload, §4.4)
+  (since v0.7 §AW every file the removal tombstones whose bytes are not staged counts toward that
+  number of files, not only an agent's, so a place of more than that many files no longer goes in
+  one removal; **a1p**; not running; his words "raise the bound" would have it measured again and
+  raised). A place with
   more places or items in it and under it than twice the bound has its places and its items
   listed and nothing more read of it, none of the entries that made them and no upload or
   access, and its `409` carries no `"removes"` and appends nothing (**a1p**). The inbox, the personal root and
