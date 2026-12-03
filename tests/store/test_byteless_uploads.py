@@ -35,6 +35,7 @@ AGENT, OTHER = (Token(id=principal_id(a, "alice"), principal="client", owner=f"a
 
 def _uploads(make_backend: Callable[[], Any], blobs: Any) -> Uploads:
     backend = make_backend()
+    backend.put_node(PLACE)  # an open finds its place under its lock (rest.md §4.4 item 1)
     ledger = Ledger(backend)
     store = Store(backend, ledger, NodeService(backend, ledger), blobs)
     return Uploads(backend, ledger, blobs, store)

@@ -135,6 +135,25 @@ def test_an_open_hands_put_url_and_a_put_with_no_bearer_stages_the_bytes(c, http
     assert c.backend.get_upload(opened["upload"])["staged"] is True
 
 
+def test_upload_open_answers_a_place_lost_under_its_lock_as_an_absent_one(c, http, monkeypatch):
+    opened = _open(c, c.bot, http)  # the place opens while its caller covers it
+    assert opened["ok"] is True
+    before = len(c.backend.list_uploads(principal=c.bot.id))
+    # The tool's lookup still finds the place; under the lock its caller no longer covers it.
+    monkeypatch.setattr(c.store, "covers_now", lambda token, node: False)
+    assert _open(c, c.bot, http) == {"ok": False, "reason": "scope not found"}
+    e1 = _log(c)[-1]
+    # The same token, refused at the tool's lookup for the same place.
+    monkeypatch.setattr(c.trust, "covers", lambda token, node: False)
+    assert _open(c, c.bot, http) == {"ok": False, "reason": "scope not found"}
+    e2 = _log(c)[-1]
+    assert e1["event"] == e2["event"] == "context.fetch" and e1["seq"] < e2["seq"]
+    chained = {"seq", "ts", "hash", "prev_hash"}  # each entry's own place in the chain
+    assert ({k: v for k, v in e1.items() if k not in chained}
+            == {k: v for k, v in e2.items() if k not in chained})
+    assert len(c.backend.list_uploads(principal=c.bot.id)) == before
+
+
 def test_an_open_that_finds_the_store_busy_stays_open_for_a_fresh_address(c, http, monkeypatch):
     one = Mock(side_effect=[StorageBusy(), {"put_url": "fresh", "put_expires_at": "then"}])
     monkeypatch.setattr("egzos.mcp.server.issue", one)  # the one issue function, busy at first

@@ -71,6 +71,9 @@ def home(make_backend, tmp_path, clock, monkeypatch):
     def one():
         c = Container(tmp_path)
         c.owner, c.uploads.clock = c.init(), clock
+        c.backend.put_node(PLACE)  # an open finds its place, and its caller, under its lock
+        for token in (ALICE, TERMINAL, AGENT, OTHER):
+            c.backend.put_token(token)
         return c
     return one
 

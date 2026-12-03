@@ -1216,8 +1216,8 @@ the CLI or the lifeboat (`identity.md` §4).
 
 `POST /v1/items` takes text in its body, or an artifact through an upload. **a1p**, the shape;
 **decided**, the staging rule as v0.7 §AL amends it, and dedup ([0.3 · 41]; `storage.md` §4).
-`egzoscore add` keeps the same pairing (**a1p**, v0.7 §AT (c); #559; **not running** until its
-code lands): a file it is given is saved as an `artifact`, and text under a text kind
+`egzoscore add` keeps the same pairing (**a1p**, v0.7 §AT (c); #559; **running**): a file it
+is given is saved as an `artifact`, and text under a text kind
 (`context-item.md` §2); a `--kind` naming the other is refused in one plain line and writes
 nothing, as `POST /v1/items` answers that mix with §3's `400`. The
 bytes travel to the
@@ -1242,8 +1242,8 @@ storage (v0.7 §S).
    §AC); **a1p**, the 16 (a6 on #285). A successful open appends nothing: no bytes have moved. A
    refused open — a `scope` the token cannot write to — follows §4's rule and appends `context.fetch`
    with `items: []`.
-   **The open reads its place again under its lock** (**a1p**, v0.7 §AT (c); #559; **not running**
-   until its code lands): in the atomic step that counts the open and records it, before its counts,
+   **The open reads its place again under its lock** (**a1p**, v0.7 §AT (c); #559; **running**):
+   in the atomic step that counts the open and records it, before its counts,
    it finds its `scope` again by its id, and checks again that its caller, its grant read again
    there, covers the place where it then stands (§4.8, "Where a write lands"). Where the place is
    gone or not covered, nothing is recorded and the answer is the refused open above, with its
@@ -2171,7 +2171,7 @@ covers the place where it then stands, and lands nothing where it does not: a sa
 finish into a thread that moved meanwhile lands only where its writer covers the thread under its
 new parent, and is otherwise §3's refusal (v0.7 §AS). **a1p**, **running**. An upload's open lands
 nothing, and reads its place the same way, under the lock in which it records the upload (§4.4
-item 1; **a1p**, v0.7 §AT (c); **not running** until its code lands).
+item 1; **a1p**, v0.7 §AT (c); **running**).
 
 **Removing a place.** A person removes a project or a thread with `DELETE /v1/scopes/{id}`: an
 empty one at once, as v0.7 §AO has it; and one that holds things with what it holds, after a

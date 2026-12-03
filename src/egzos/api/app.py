@@ -920,6 +920,9 @@ def create_app(
         except FileNameTaken as e:  # §4.4: no bytes travel for a name that is taken
             d.probe(token, ref)
             return _json(409, {"error": "name_taken", "replace": e.replace})
+        except StoreError:  # §4.4 item 1: the place, read again under the lock, is not there to it
+            d.probe(token, ref)
+            return refusal()
         answer = {"upload": record["id"], "expires_at": record["expires_at"]}
         try:
             answer |= issue(c, token, record, public()) or {}

@@ -54,6 +54,7 @@ def _emptied(tmp_path):
 
 
 def _uploads(backend: Any, blobs: Any) -> Uploads:
+    backend.put_node(PLACE)  # an open finds its place under its lock (rest.md §4.4 item 1)
     ledger = Ledger(backend)
     store = Store(backend, ledger, NodeService(backend, ledger), blobs)
     uploads = Uploads(backend, ledger, blobs, store)
