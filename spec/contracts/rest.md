@@ -2505,15 +2505,38 @@ review:** a grant URL is redeemable by whoever holds it, so the grant is bounded
 6. The item is still served to that token: not tombstoned, not quarantined, within the serving
    policy. **a1p**: its bytes out of staging (issue, item 2).
 7. `<sha256>` in the path equals the descriptor's `sha256` and the item's `content.sha256`.
-8. `BlobStore.get(sha256)` returns bytes.
+8. `BlobStore.get(sha256)` returns bytes; once the paragraph on the bytes below runs (v0.7 §AU),
+   the bytes at `<sha256>` are there, and a file of one piece or less hashes to it.
 
 Any failure is §3's refusal, byte-identical, whichever check failed. **decided**
-(`capabilities.md` §6 clause 1, `storage.md` §5). Between checks 2 and 3 the door reads §2 item 7's
+(`capabilities.md` §6 clause 1, `storage.md` §5). Once the paragraph on the bytes below runs,
+one failure cannot be answered so, and that paragraph says how it is answered: bytes of a file
+longer than one piece that turn out, as they are sent, not to hash to `<sha256>` (v0.7 §AU). Between checks 2 and 3 the door reads §2 item 7's
 per-token bucket for the named token; while it holds, the redemption stops there with the same
 refusal, so the response never says which bucket or check refused it. **a1p**, the placement.
 
-**On success** the door streams the bytes and appends one `blob.pull` (`subject` the item, `scope`,
+**On success** the door streams the bytes and appends one `blob.pull` (when, below; `subject` the item, `scope`,
 `sha256`, `size`), attributed to the token the descriptor names. **decided** (`events.md` §1).
+
+**The bytes are read once, a piece at a time, and hashed as they are read** (v0.7 §AU; #564).
+**decided**, that there is no second read and that a download is done as the services the Chief
+named do it, at this container's size (the Chief, 2026-12-02, amending for a file longer than
+one piece what he decided for check 8 on 2026-11-29); **a1p**, every clause of this paragraph;
+**not running** until its code lands: until then check 8 reads the file whole and no byte of a
+file is sent before it has hashed. As at those services, the whole is checked against a checksum its reader already
+holds: `<sha256>` in the address is the SHA-256 of the bytes, and a client that hashes what
+arrived has checked them. The door reads at most 1 MiB at a time, off its loop. Bytes that are
+not there fail check 8 before a byte is sent. A file of 1 MiB or less is hashed whole before a
+byte of it is sent, in however many pieces its store answers it, so one that does not hash to
+`<sha256>` fails check 8 as well, as every file did; so does a longer file whose first bytes
+already pass the item's `size`. Any other longer file is sent as it is read: its `blob.pull` is
+appended before its first byte, so that no byte leaves unrecorded, its `size` the item's; each
+piece goes out once the next is read; and the last is held back until exactly `size` bytes have
+hashed to `<sha256>`. Where they do not, or a read fails on the way, the door appends the
+`context.fetch` a refusal at check 8 appends, counts it as one, and closes the body short of its
+declared length, so that it never arrives as a whole file; the status and the headers have gone
+out by then. Nothing marks such a file, and each redemption reads it again. The container keeps
+no checksum per piece: the check of each stored block as it is read is its storage's own.
 
 **Redemption stays at the container, on every substrate. a1p** (v0.7 §AF). Check 8 reads the
 bytes from the container's own blob store, a directory or an object-store prefix (`storage.md` §4),
@@ -2525,7 +2548,8 @@ container, so it would bypass the single-use spend and the other checks, those h
 
 **The bytes are never rendered on the container's origin. a1p**: the AS's pages share this origin,
 so an HTML or SVG artifact served as its own `mime` would run script beside the login. The response
-carries:
+carries these six headers, and, once the paragraph on the bytes runs, its `Content-Length`
+(**a1p**, the length):
 
 ```
 Content-Type: application/octet-stream

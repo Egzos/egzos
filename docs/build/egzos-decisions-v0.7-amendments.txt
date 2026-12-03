@@ -1937,6 +1937,90 @@ AT. AMENDMENT — TWO FILES IN ONE PLACE MAY NOT HAVE THE SAME NAME, A TAKEN
               is no name, and a save under one key replaces nothing.
 
 ================================================================================
+AU. AMENDMENT — A DOWNLOAD IS READ ONCE AND SENT IN PIECES; A FILE LONGER THAN
+    ONE PIECE IS CHECKED AS IT IS SENT (the Chief, 2026-12-02; rest.md §6;
+    storage.md §4; events.md §1; Egzos/egzos#564)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-12-02. Recorded by the operator,
+          enacted by the merge of the contract change; the Chief may
+          veto by reverting.
+
+          Before it sent a file the door read it whole into memory to
+          check that it hashes to its address (rest.md §6, check 8),
+          which a container of 512 MB does not survive for a few large
+          files at once. Three ways were put to the Chief: read it
+          twice, in pieces; read it once and check it while sending;
+          keep reading it whole.
+
+          The Chief's words, 2026-12-02, about 16:50 Pacific, the second
+          read turned down as slow: "[...] research and do the exact
+          thing Google is [...] doing, because that's, I guess, the
+          standard operating procedure that everybody should follow."
+
+          And about 17:25, that research put to him: "Okay, then on the
+          item you researched Google's implementation. Go with what
+          Google does. scale to fit our little operation in Alpha."
+
+          His rule: no second read; a download is done as Google does
+          it, at the size of this container. It amends, for a file
+          longer than one piece, what he decided on 2026-11-29: that a
+          file whose bytes do not hash to their address is answered as
+          not found before a byte is sent.
+
+[NOTE]    2026-12-02, the operator: what was read, from each company's
+          own pages on that day.
+
+          Google Cloud Storage: "For object reads and downloads, the
+          server sends the object along with its stored checksum in the
+          response. The client calculates its own checksum of the file
+          that was read or downloaded based on the bytes it received and
+          compares the two checksums to verify data integrity."
+          (cloud.google.com/storage/docs/data-validation). Google's paper
+          on its file system, section 5.2: a file is kept in 64 KB
+          blocks, each with a checksum, and "the chunkserver verifies the
+          checksum of data blocks that overlap the read range before
+          returning any data to the requester" (static.googleusercontent.
+          com/media/research.google.com/en//archive/gfs-sosp2003.pdf).
+          Amazon S3 stores a checksum at upload and hands it out with a
+          download for the client to check (docs.aws.amazon.com/AmazonS3/
+          latest/userguide/checking-object-integrity.html). None of them
+          reads a file twice.
+
+[NOTE]    2026-12-02, the operator: readings of that ruling; the Chief
+          decided nothing here, and each is a1p, his to veto. rest.md §6
+          carries them, marked not running until their code lands.
+
+          (a) One read, a piece of 1 MiB at a time, off the door's loop,
+              hashed as it is read.
+          (b) Bytes that are not there are answered as before: the one
+              refusal, before a byte is sent.
+          (c) A file of one piece or less is hashed whole before a byte
+              of it is sent, so one that does not hash to its address is
+              answered as before.
+          (d) A longer file is sent as it is read, under its length, its
+              last piece held back until exactly that many bytes have
+              hashed to its address. Where they do not, the body ends
+              short of its length, so that it never arrives as a whole
+              file.
+          (e) A longer file's blob.pull is appended before its first
+              byte is sent, so that no byte leaves unrecorded; where the
+              body then ends short, the entry a refusal at check 8
+              appends stands beside it and counts as one.
+          (f) Nothing marks a file whose bytes did not hash: each
+              redemption reads it again.
+          (g) The check of each stored block as it is read stays the
+              storage's own; the container keeps no checksum per piece.
+              One checked before each piece is sent is a later change,
+              if the Chief asks for it.
+          (h) What this takes from the services read above is their way
+              of sending: once, with a checksum of the whole that its
+              reader holds. Here that checksum is the address itself,
+              the SHA-256 of the bytes, so a client that hashes what
+              arrived has checked it. A read that fails on the way is
+              answered as bytes that do not hash are.
+
+================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
 
@@ -1958,7 +2042,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
      an approved agent sorting what it saves,
      removing a place that holds things, a person moving a thread to
      another project, files and notes under the name rule and a file
-     replaced by one of its name
+     replaced by one of its name, a download read once and sent in
+     pieces
   5. egzos-handoff.txt
   6. egzos-build-plan-v1.2.txt
 
