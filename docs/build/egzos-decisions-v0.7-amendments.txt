@@ -2021,6 +2021,84 @@ AU. AMENDMENT — A DOWNLOAD IS READ ONCE AND SENT IN PIECES; A FILE LONGER THAN
               answered as bytes that do not hash are.
 
 ================================================================================
+AV. AMENDMENT — A COPY AND A MOVE OF A FILE, AND AN ITEM'S RENAME, KEEP THE
+    NAME RULE (the operator's reading of the Chief's words of 2026-12-02,
+    under §AT (c); rest.md §4, §4.1, §4.2, §4.4, §4.5, §4.6, §4.7;
+    events.md §1; Egzos/egzos#559)
+================================================================================
+
+[DECIDED] What this rests on, the Chief's words of 2026-12-02 (§AT): "files
+          2, notes 2", and of files: "when we suggest them to rename a file
+          that exists a similar file name for, we should also suggest to
+          replace that other file". §AT (c) left a copy, a move and a
+          rename of a file to a later change, which says how. This is it.
+
+[NOTE]    2026-12-02, the operator: what was read first, from each company's
+          own pages that day. Google Drive keys a file by its id ("A
+          unique, opaque ID for each file"; developers.google.com/workspace/
+          drive/api/guides/about-files); on an upload of a name that is
+          there it keeps a revision and offers "Keep both files"
+          (support.google.com/drive/answer/2424368); its pages read that
+          day do not say what a move or a rename onto a taken name does.
+          Finder, merging two folders of one name: "If the folders contain
+          different versions of identically named files, the only options
+          are Stop or Replace" (support.apple.com/guide/mac-help/
+          organize-files-with-folders-mh26885/mac). Dropbox's copy takes
+          "autorename", to rename "If there's a conflict". iCloud Drive's
+          pages read that day said nothing of it.
+
+[NOTE]    2026-12-02, the operator: readings, each a1p, the Chief's to veto.
+          Not running: each until its code lands (rest.md §4.4, §4.5).
+
+          (a) A move or a copy of a file into a place where a file its
+              caller is shown has its name, as §AT (a) and (b) say, moves
+              or copies nothing, and answers as a save does (§AT (d)).
+              A move into the place the item is already in is not
+              checked: names shared before the rule stay (§AT (l)).
+          (b) A person may ask it to replace that file, by its id, as at a
+              save (§AT (e), (f)): the move or the copy and the removal in
+              one atomic step. A copy never replaces its own source.
+          (c) A copy takes another name, as a save's item does (§AT (j)).
+              A move does not: a move under another name is a rename,
+              which keeps its own rule and its confirm (§AK).
+          (d) An agent's move or copy, silent or parked, is held to the
+              rule, and no replace is offered to it: an agent's one
+              removal stays inside a save (§AT (g)).
+          (e) The approve of a parked move or copy is held to the rule
+              against the files its approver is shown, before the confirm
+              is concluded and again where it is carried out. A taken name
+              leaves the proposal open; the approver may name the file to
+              replace, which the confirm shows and is bound to.
+          (f) A note copied into a place where a note its caller is
+              shown has its title: the new copy gets the number a save
+              gives (§AT (k)), and is never refused; a copy is a new item,
+              as a save's is. A moved note keeps its title: nothing is
+              renamed by the container (§AT (l)), an agent renames
+              nothing (§AO (1)), and a verified or promoted item's rename
+              takes the confirm (§AK). This amends rest.md §4.4's "an item
+              moved or copied into the place, are not held to it" for a
+              copy only.
+          (g) An item's rename (§AK) is held to the rule: a file's rename
+              onto a taken name is refused as a save is, with the same
+              offer to replace; a note's rename onto a taken title gets
+              the number.
+          (h) `egzoscore mv` refuses a taken name in one plain line, and
+              its `--replace` replaces as `egzoscore add --replace` does
+              on a move that lands at once. A move that would park takes
+              no replace (a proposal binds none): its `--replace` is
+              refused before anything moves.
+          (i) The confirm of a move, a copy or an approve is bound to the
+              file it replaces, or to there being none, and a copy's to
+              its name as given; an item's rename to its name as given
+              and the file it replaces. The lifeboat's and the terminal's
+              approve of a proposal is bound, as every confirm on an item
+              is (§AK), to each item's version, scope and trust status as
+              the page that armed it read them.
+          (j) A file without a name, and a note without a title, are
+              checked against nothing, as an item a capture puts in a
+              thread of its own is (§AT (k)).
+
+================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
 
@@ -2043,7 +2121,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
      removing a place that holds things, a person moving a thread to
      another project, files and notes under the name rule and a file
      replaced by one of its name, a download read once and sent in
-     pieces
+     pieces, a copy and a move of a file and an item's rename under
+     the name rule
   5. egzos-handoff.txt
   6. egzos-build-plan-v1.2.txt
 
