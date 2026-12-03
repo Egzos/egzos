@@ -1936,6 +1936,23 @@ AT. AMENDMENT — TWO FILES IN ONE PLACE MAY NOT HAVE THE SAME NAME, A TAKEN
           (m) An item's key stays what context-item.md §1 says it is. It
               is no name, and a save under one key replaces nothing.
 
+[NOTE]    2026-12-02, the operator: readings for the MCP tools and the
+          hold on (g); each is a1p, his to veto. (n) A tool's replace
+          and name are read with its other arguments before any
+          lookup, and a null is the argument left out, as for every
+          argument a tool takes as optional. (o) Until the Chief says
+          "agents may replace", no agent's save and no save through a
+          tool replaces a file: their taken name answers a null
+          replace, and the one replace that runs is a person's at the
+          routes and at the terminal; "agents rename" turns (g) and (h)
+          off for good. (p) A finish asked again for an upload already
+          written answers as before, whatever replace and name it
+          carries, and removes nothing. (q) (h) is read as holding a
+          person's sign-in at a tool to (g) and to (f) both, so that a
+          tool gives no one a removal their grant does not hold. (r)
+          The same agent registered again by the same person is the
+          same opener under (g).
+
 ================================================================================
 AU. AMENDMENT — A DOWNLOAD IS READ ONCE AND SENT IN PIECES; A FILE LONGER THAN
     ONE PIECE IS CHECKED AS IT IS SENT (the Chief, 2026-12-02; rest.md §6;
