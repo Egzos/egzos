@@ -310,9 +310,9 @@ spec's job).
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, running) | none; `context.fetch` on a refusal |
 | `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, running) | `upload.discard` |
-| `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen; for an agent's grant, an item it saved and a destination as §4.8 says, never parking a proposal (**decided**, v0.7 §AO; not running until its code lands) | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose`; for an agent's grant, `context.fetch` where it moves nothing (§4.8) |
-| `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen; never an agent's grant, which §3's refusal answers (**decided**, v0.7 §AO; not running until its code lands) | — (new: v0.7 §V) | as move, with `item.copy` |
-| `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzoscore trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale` |
+| `POST /v1/items/{id}/move` | move an item; the gate decides, and asks for the confirm inline when the audience widens (§4.2) | `organize`; `publish` to widen; for an agent's grant, an item it saved and a destination as §4.8 says, never parking a proposal (**decided**, v0.7 §AO; not running until its code lands) | `egzos mv` | `item.move` with `gate.pass.silent`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `item.move`; or `gate.propose`; for an agent's grant, `context.fetch` where it moves nothing (§4.8); where it replaces a file of its name (§4.4; not running), also that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` with a `409 name_taken` |
+| `POST /v1/items/{id}/copy` | copy an item; the same gate as move (§4.2) | `fetch` on the source; `remember` and `organize` on the destination; `publish` to widen; never an agent's grant, which §3's refusal answers (**decided**, v0.7 §AO; not running until its code lands) | — (new: v0.7 §V) | as move, with `item.copy`; where it replaces a file of its name (§4.4; not running), also that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` with a `409 name_taken` |
+| `POST /v1/pending/{proposal}/approve` | approve a parked proposal, with the confirm (§4.2) | an `interactive` principal that decides over it | `egzoscore trust approve` | `context.fetch` (first leg); `step_up`, then `approval.execute` or `approval.stale`; where its approve replaces a file of the name (§4.4; not running), that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` with a `409 name_taken` |
 | `POST /v1/pending/{proposal}/deny` | deny a parked proposal, with the confirm | as approve | `egzoscore trust deny` | `context.fetch` (first leg); `step_up`, `approval.deny` |
 | `POST /v1/items/{id}/promote` | promote an unverified item to verified, with the confirm | an `interactive` principal covering its scope | `egzos trust promote` | `context.fetch` (first leg); `step_up`, `approval.promote`; `blob.put` where a staged artifact's bytes are promoted (§4.4) |
 | `DELETE /v1/items/{id}` | tombstone an item: at once, or with the confirm where a person promoted it (below) | an `interactive` principal holding `organize` on its scope | `egzos rm` (new, beside it) | `item.tombstone`, with `details.staged_deleted` where it releases staged bytes, and `blob.delete` where an agent's kept file's bytes go to the place for deleted bytes (`storage.md` §4; running on sqlite, and on Postgres once the owner's schema step has run); a promoted item's: `context.fetch` (first leg), then `step_up` and `item.tombstone` |
@@ -320,7 +320,7 @@ spec's job).
 | `DELETE /v1/scopes/{id}` | remove a project or a thread: an empty one at once; one that holds things with the confirm, with every place and item in it (§4.8); with the confirm where another's access names it or a place under it (§4.8) | an `interactive` principal holding `organize` and `fetch` on it; for one that holds things, the one that made it (§4.8); where another's access names it or a place under it, also one who could end that access (§4.3, §4.8) | — (new: v0.7 §AO, §AP) | at once: `node.remove`; where it holds things or another's access names it or a place under it: `context.fetch` (first leg, and a `409` that carries `"removes"`), then `step_up`, `item.tombstone` for each item (and `blob.delete` where §4 says), `upload.discard` for each of the caller's uploads it discards, and `node.remove` for each place, the place itself last |
 | `POST /v1/scopes/{id}/keep` | keep a place an agent made as the person's own: `made_by` becomes null, `named_by` stays (§4.8) | an `interactive` principal holding `organize` and `fetch` on it | — (new: v0.7 §AO) | `node.keep`; `context.fetch` where there is nothing to keep (§4.8) |
 | `POST /v1/scopes/{id}/move` | move a thread into another project; its id, its name and what it holds stay, and only its parent changes; with the confirm where the move shows it to someone new (§4.2, §4.8) | an `interactive` principal holding `organize` and `fetch` on the thread and on the project, who made the thread; `publish` where the move widens (§4.8) | — (new: v0.7 §AS) | `gate.pass.silent` and `node.move`; or `context.fetch` (first leg), then `step_up`, `gate.pass.confirmed` and `node.move`; `context.fetch` where it moves nothing or answers `409 cannot_move` or `409 name_taken` (§4.8) |
-| `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename` |
+| `PATCH /v1/items/{id}` | rename an item: an artifact's file name, a text item's title; at once, or with the confirm where it is verified or a person promoted it (§4.5) | an `interactive` principal holding `organize` and `fetch` on its scope | — (new: #404) | `item.rename`; a verified or promoted item's: `context.fetch` (first leg), then `step_up` and `item.rename`; where it replaces a file of its new name (§4.5), that file's `item.tombstone`; `context.fetch` with a `409 name_taken` |
 | `PATCH /v1/scopes/{id}` | rename a project or a thread, with the confirm; its id stays (§4.5) | a person holding a provider token whose grant holds `admin` over `["*"]`, and `organize` and `fetch` on it; never a terminal's token | — (new: #404) | `context.fetch` (first leg), then `step_up` and `node.rename`; `context.fetch` where the name is the one it bears, or with `409 name_taken` (§4.5) |
 | `GET /v1/limits` | what this door serves, and its upload limits (§4.6) | any valid token | `egzos_limits` | `context.fetch` (`read: limits`) |
 | `GET /v1/pending` | unverified items and open proposals | an `interactive` principal | `egzoscore trust pending` | `context.fetch` |
@@ -479,9 +479,9 @@ the row does not name is `400` (§3).
 | `POST /v1/uploads/{id}/address` | — | `{"upload": <id>, "put_url", "put_expires_at"}` (§4.4 item 2a; running) |
 | `PUT /v1/uploads/{id}` | the raw bytes | `{"upload": <id>, "sha256"}` |
 | `DELETE /v1/uploads/{id}` | — | `{"result": "discarded"}` |
-| `POST /v1/items/{id}/move` | `{"to", "confirm"?}` | `{"result": "moved", "item": <item>}`, `{"result": "confirm", …}` (§4.2) or `{"result": "pending", "proposal": <id>}` |
-| `POST /v1/items/{id}/copy` | `{"to", "confirm"?}` | `{"result": "copied", "item": <item>}` (the new copy), `{"result": "confirm", …}` or `{"result": "pending", "proposal": <id>}` |
-| `POST /v1/pending/{proposal}/approve` | `{"confirm"?}` | `{"result": "confirm", …}` (§4.2), then `{"result": "executed", "item": <item>}` or `{"result": "stale"}` |
+| `POST /v1/items/{id}/move` | `{"to", "confirm"?}`, and `"replace"?` (§4.4, v0.7 §AV; not running) | `{"result": "moved", "item": <item>}`, `{"result": "confirm", …}` (§4.2; with `"replaces_file"` where `replace` counts) or `{"result": "pending", "proposal": <id>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
+| `POST /v1/items/{id}/copy` | `{"to", "confirm"?}`, and `"replace"?` and `"name"?` (§4.4, v0.7 §AV; not running) | `{"result": "copied", "item": <item>}` (the new copy), `{"result": "confirm", …}` (with `"replaces_file"`, `"copies_as"` where they count) or `{"result": "pending", "proposal": <id>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
+| `POST /v1/pending/{proposal}/approve` | `{"confirm"?}`, and `"replace"?` (§4.4, v0.7 §AV; not running) | `{"result": "confirm", …}` (§4.2), with `"replaces_file"` where `replace` counts, then `{"result": "executed", "item": <item>}` or `{"result": "stale"}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
 | `POST /v1/pending/{proposal}/deny` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "denied"}` |
 | `POST /v1/items/{id}/promote` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "promoted", "item": <item>}` |
 | `DELETE /v1/items/{id}` | `{"confirm"?}` | `{"result": "tombstoned"}`; a promoted item's: `{"result": "confirm", …, "tombstones"}` (§4.2) first |
@@ -489,7 +489,7 @@ the row does not name is `400` (§3).
 | `DELETE /v1/scopes/{id}` | `{"confirm"?}` | `{"result": "removed"}`; where it holds things or another's access names it or a place under it: `{"result": "confirm", …}` (§4.2) first, carrying `"removes"` where it holds things and `"revokes"` where access ends; `409` `{"error": "not_empty"}` to a caller that covers it where §4.8 does not let it go, with `"removes"` where the bound alone stops it (§4.8) |
 | `POST /v1/scopes/{id}/keep` | — | `{"node": <node>}`, the node as it now stands, kept or as it was (§4.8) |
 | `POST /v1/scopes/{id}/move` | `{"to", "confirm"?}` | `{"result": "moved", "node": <node>, "from", "loses"}`; where the move widens: `{"result": "confirm", …, "moves"}` (§4.2) first; `{"node": <node>}` where `to` is the thread's own parent; `409` `{"error": "cannot_move"}` to a caller that covers the thread and the project where §4.8 does not let it move, and `409` `{"error": "name_taken"}` where the project has a live thread of its name (§4.8; **a1p**, v0.7 §AS, running) |
-| `PATCH /v1/items/{id}` | `{"name", "confirm"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first |
+| `PATCH /v1/items/{id}` | `{"name", "confirm"?, "replace"?}` | `{"item": <item>}` (§4.5); a verified or promoted item's: `{"result": "confirm", …, "renames"}` (§4.2) first; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.5) |
 | `PATCH /v1/scopes/{id}` | `{"name", "confirm"?}` | `{"result": "confirm", …, "renames"}` (§4.2), then `{"node": <node>}` (§4.5) |
 | `GET /v1/limits` | — | `{"contract", "features", "upload_max_bytes", "inline_max_bytes", "uploads_held_max", "agent_uploads_held_max"}`, `"file_call_max_bytes"` and `"agent_kept_max_bytes"` (§4.6), and `"agent_places_max"`, `"agent_place_name_max"` and `"agent_item_moves_max"` (§4.6; **decided**, v0.7 §AO; not running until its code lands) |
 | `GET /v1/pending` | — | `{"items": [<item>], "proposals": [<proposal>]}` |
@@ -653,7 +653,14 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      quarantine and a tombstone (**a1p**, #305, running). A rename is served only where it moves
      the version too and every confirm on an item is bound to the three (§4.6). A place's rename
      is bound to the node's id, its name as the first leg read it and the body's new `name`, as
-     given (§4.5) (**a1p**; **running**). A place's removal is bound to the
+     given (§4.5) (**a1p**; **running**). An approve that names a file to replace, and a move or
+     copy's confirm that does, is bound to that id too; a copy's confirm is bound to the body's
+     `name` as given, or to there being none; an item's rename is bound to the body's new `name`
+     as given and to the `replace` (§4.4, §4.5; **a1p**, v0.7 §AV (i); not running). The
+     lifeboat's and the terminal's approve of a proposal (presence, `identity.md`) is bound the
+     same way to each item's `lifecycle.version`, `scope` and `trust.status` as the page that
+     armed it read them: changed, it is refused and the proposal stays open (**a1p**, v0.7 §AK,
+     §AV (i); not running). A place's removal is bound to the
      node's id, to the ids of every place and item the first leg found, each item's
      `lifecycle.version`, `scope` and `trust.status` as it read them, and the ids of every held or
      orphaned upload of the caller's that names them, and to the set of grants, registrations and
@@ -680,8 +687,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    fresh challenge and the act's first-leg fields as they now stand: the new `newly`, where the
    delta changed, and the act's own field where its first leg carries one: `tombstones`,
    `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, running
-   for a place), `removes` (**decided**, v0.7 §AP, **running**), or `moves` (**a1p**, v0.7 §AS,
-   **running**).
+   for a place), `removes` (**decided**, v0.7 §AP, **running**), `replaces_file` and `copies_as`
+   (**a1p**, v0.7 §AV; not running), or `moves` (**a1p**, v0.7 §AS, **running**).
    The ledger says which case it was; the response does not (`capabilities.md` §6 clause 3).
 5. **A challenge is single use and lives `step_up.window_seconds`, at least 60 seconds.** A proof
    that concludes spends its challenge whether it is confirmed or refused, as §6's grant is spent at
@@ -1512,7 +1519,8 @@ item 3, in §4.7's `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finis
 replaces the file the store names, where it is its caller's to replace; and a title's number,
 wherever a text item is saved into a place: `POST /v1/items`, `egzos_remember` and
 `egzoscore add`. **Not running** until their code lands: `replace` and `name` in a tool's
-arguments, so that no tool replaces a file yet.
+arguments, so that no tool replaces a file yet; and the rule on a move, a copy and an approve,
+with their `replace` and a copy's `name` (v0.7 §AV), and on an item's rename (§4.5).
 
 - **The same name.** A file's name is its item's `content.filename`. Two names are the same as
   §4 compares the names of two places (v0.7 §AQ (a)); a name is still kept as given.
@@ -1581,14 +1589,90 @@ arguments, so that no tool replaces a file yet.
   not running).
 - **More than one.** Where two or more files the caller is shown have the name, none is
   replaced, and `replace` is `null`.
-- **A copy, a move and a rename of a file** are not held to this rule by this change; a later
-  one says how each is (v0.7 §AT (c)), and until it runs each lands as it does today.
+- **A move and a copy of a file are held to it** (v0.7 §AV (a) to (e); **a1p**). Each path is
+  **not running** until its code lands, and until then lands as it did: a silent move or copy, one
+  that parks, and `egzoscore mv` (**not running**); a confirmed move or copy, with `replace` and a
+  copy's `name` (**not running**); the approve's refusal of a taken name where it is carried out,
+  at the door, the terminal and the lifeboat (**not running**); the approve's `replace`, and its
+  check on the first leg and before its challenge is concluded (**not running**). A move or a copy
+  of an artifact into a place where a file its caller is shown has its name, as above, moves or
+  copies nothing. The item moved is never counted against itself, and a move into the place the
+  item is already in is not checked at all (files that shared a name before this rule stay, v0.7
+  §AT (l)). An artifact without a `content.filename` that is a string is checked against nothing
+  (v0.7 §AV (j)). The check is made after every refusal its route gives today (§3's, the gate's,
+  `container.md` §6's order) and never before; on a silent pass in the atomic step that moves or
+  copies, read under its lock; on a move or copy that parks, in the step that parks it, so no
+  proposal is parked that its proposer is shown would meet a taken name; on a confirmed one, on
+  the first leg and again in the second leg's step, before its challenge is concluded, so a taken
+  name opens and spends no challenge and appends no `step_up`. Every check reads the target place
+  and the item by their ids under that lock, the place's coverage read again there, so a place
+  that its caller no longer covers answers §3's refusal, never the `409`. The answer is `409`,
+  §3's four headers and `{"error": "name_taken", "replace"}` as at a save, and appends §4's probe.
+  - `"replace": <id>` in the body counts as at a save, for a person: the one file the caller is
+    shown under that name, one they could remove at once. The move or the copy and that file's
+    removal are one atomic step: the item is moved, or the copy written, then the file removed as
+    `DELETE /v1/items/{id}` removes one that goes at once (its `item.tombstone` carries
+    `replaced_by`, the moved item's or the new copy's id; staged bytes released; an agent's kept
+    file's bytes sent to the place for deleted bytes unless the moved or new item has the same
+    bytes); both, or neither. `item.move` or `item.copy` then carries `replaces`, the removed
+    item's id. A copy never replaces its own source: where the file that has the name is the
+    source, `replace` is `null` and a `replace` naming it is answered as a copy without one. On a
+    move or copy that takes the confirm, a `replace` that counts is named by the first leg,
+    `"replaces_file": {"item", "name"}`, the name untrusted display data, and its `context.fetch`
+    carries the same as `details.replaces_file`; the challenge is bound to it (§4.2 item 3), so a
+    second leg that names another, or none, concludes `mismatch`.
+  - A copy takes `"name"`, an item's name as §4.5 holds an item's new name (`400` otherwise,
+    before any lookup): the copy is written under it, as an artifact's `content.filename`, or a
+    text item's `content.auto_title` with `content.title_engine` `person`; the source keeps its
+    own. `name` counts only from an `interactive` principal, and only on a copy that lands at once
+    or with the confirm: from a `client` principal it is §3's `400`, before any lookup, so a parked
+    proposal never carries a name its manifest does not cover (`container.md` §6). On a copy that
+    takes the confirm, the first leg names the name the copy will bear, `"copies_as"` (untrusted
+    display data; for a text item the title with its number), and the challenge is bound to the
+    body's `name` as given, so a second leg with another `name`, or none, concludes `mismatch`.
+    A move takes no `name` (§3's `400`): a move under another name is a rename (§4.5), with its
+    own confirm.
+  - The rule is held against a mover that holds `organize` and not `remember` too: the files it
+    is shown there are counted as for any caller (a caller without `fetch` there is shown none).
+  - A `client` principal's move or copy, silent or parked, is held to the rule, and its `replace`
+    never counts: its answer says `"replace": null`, and a `replace` it sends is answered as a move
+    or copy without one. An agent's one removal is made only inside a save (above). A proposal
+    parks no replace for anyone: a person's move that parks (a terminal's) is held to the rule
+    with no replace offered.
+  - **The approve of a parked move or copy** is held to the rule against the files its approver
+    is shown in the proposal's target, as a move by that approver would be, for each item the
+    proposal names, after the route's own refusals and after the proposal's own staleness (a
+    proposal whose manifest, source or delta changed is answered `stale` as today, its names not
+    checked): on the first leg, and in the second leg's step before its challenge is concluded,
+    and again where `container.md` §6 carries it out, under the same lock, each item checked just
+    before it lands so a second item meets the first. A taken name answers the `409`, opens and
+    spends no challenge, and leaves the proposal `open`: its approver removes or renames the file
+    that has the name and approves again, or denies it. The approve's body takes `"replace":
+    <id>`, counting as a person's does above, and only where the proposal names one item; the
+    first leg then names it, `"replaces_file": {"item", "name"}`, the name untrusted display data,
+    and its `context.fetch` carries the same as `details.replaces_file`; the challenge is bound to
+    it (§4.2 item 3), so a second leg that names another, or none, concludes `mismatch`.
+  - `egzoscore mv` refuses a taken name in one plain line and moves nothing; `--replace` replaces
+    the file the store names, where it is its caller's to replace, as `egzoscore add --replace`
+    does, on a move that lands at once. On a move that would park, `--replace` is refused before
+    anything moves: "this move needs a yes, and a yes here takes no replace: remove the other file
+    first, or move it in the app". `egzoscore trust approve` and the lifeboat's approve page,
+    which take no `replace`, refuse a taken name as they refuse an act the engine will not carry
+    out: nothing moves, the proposal stays open, and the presence layer records the refusal
+    (`step_up` `closed`, reason `refused`), with the plain line "a file of that name is already
+    there; nothing was moved or copied".
+- **A rename of an item is held to it** as §4.5 says (v0.7 §AV (g)).
 - **A text item is never refused for its title.** Where the `content.auto_title` a save would
   write is the title of a text item its caller is shown in that place, compared as names are,
   the save writes that title with ` (2)` after it, or with the first number from 2 that leaves
   it free, the title shortened first where the whole would otherwise be longer than a title is
-  written. An item a capture puts in a thread of its own (§4.5) is held against nothing; a title
-  an engine writes later, and an item moved or copied into the place, are not held to it.
+  written. An item a capture puts in a thread of its own (§4.5) is held against nothing, and so
+  is a title an engine writes later, and a text item with no title. A text item COPIED into the
+  place, by a copy or an approved copy, gets the number in the same way: the copy is a new item,
+  as a save's is (v0.7 §AV (f); **a1p**; not running), and `item.copy` then carries
+  `auto_title`, the title as written. A text item MOVED into the place keeps its title and is not
+  held to it: nothing is renamed by the container (v0.7 §AT (l)). A person's rename of a text
+  item gets the number too (§4.5).
 
 **Nothing staged is deleted on a timer, and nothing staged goes untracked** (v0.7 §Z, amending R11's
 "30 days cold, then purge"). The place for deleted bytes is not staging, and holds only the bytes
@@ -1696,6 +1780,17 @@ refused as ambiguous (§3).
   writes nothing, moves no version, and appends one `context.fetch` whose `subject` is the item
   and whose `items` names it, as `GET /v1/items/{id}` does (§4.1 item 3), in place of
   `item.rename`: the answer serves the item, so the entry is a read of it and not a probe's.
+- **A taken name** (v0.7 §AV (g); **a1p**; not running). After every refusal above it and never
+  before, on the first leg and in the second leg's step before its challenge is concluded, so it
+  opens and spends no challenge: an artifact renamed to the name of another file its caller is
+  shown in its place, as §4.4 compares them, the item itself never counted, is not renamed, and
+  the door answers §4.4's `409` `{"error": "name_taken", "replace"}` with §4's probe. The body
+  takes `"replace": <id>`, counting as a person's save's does (§4.4): the rename and that file's
+  removal are one atomic step, `item.rename` then carries `replaces` and that file's
+  `item.tombstone` `replaced_by`. Where the rename takes the confirm, its first leg's `renames`
+  carries `replaces`, the id, and the challenge is bound to it. A text item renamed to the title
+  of another text item its caller is shown there gets §4.4's number, and the answer's item shows
+  the title as written.
 - **Absent, uncovered, tombstoned, quarantined, an unverified `rule` whatever its provenance
   (served only at `GET /v1/pending`), or without `organize` or `fetch`**: §3's refusal and §4's
   probe, the same for each.
@@ -1834,6 +1929,10 @@ word's code runs.
   it: a client that finds it shows a taken name as one and sends `replace` or another `name`,
   and on a door without it sends neither, which such a door answers `400`. It says nothing of
   §4.7's tools, whose arguments are their own (**a1p**, running).
+  `files.names.acts` (v0.7 §AV) is named once §4.4's rule runs on a move, a copy and an approve,
+  their `replace` and a copy's `name` with it: a client that finds it sends `replace` or a copy's
+  `name` there, and on a door without it sends neither, which such a door answers `400`; a client
+  that finds `items.rename` too knows a rename is held to the rule (**a1p**, not running).
   `agents.sort` (v0.7 §AO) is named only where `agents.places` and `scopes.remove` are, and only
   once every rule of §4.8 runs: an agent's grant makes places and moves items only as §4.8 says,
   under a `client_id` of `identity.md` §4's form; `<node>` carries `made_by` and `named_by`; an
@@ -1945,7 +2044,9 @@ force when the list is served. `egzos_places` serves `made_by` and `named_by` in
 §4.1 says. **decided** (v0.7 §AO; #479), and **not running** until their code lands.
 
 The first eleven are **running**; `egzos_make_place` and `egzos_move` are **decided** (v0.7 §AO)
-and **not running** until their code lands.
+and **not running** until their code lands. When `egzos_move` runs, a taken name answers
+`{"ok": false, "reason": "name_taken", "replace": null}`, its route's `409` (§4.4; v0.7 §AV (d));
+it takes no `replace` (**a1p**, not running).
 Where a file is saved in a place that serves verified items only
 (§4.4 item 3), `egzos_add_file`'s and `egzos_upload_finish`'s answers carry `"served": false`
 beside `status` (**running** for `egzos_add_file`; for `egzos_upload_finish`, running on sqlite,
