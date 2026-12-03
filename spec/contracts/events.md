@@ -46,7 +46,7 @@ drift a reader resolves by guessing.
 | `blob.put` | blob bytes are stored | running |
 | `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
 | `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch; for a file longer than one piece it is appended before the first byte is sent, and where the bytes then do not hash to their address a `context.fetch` with `check: 8` follows it (`rest.md` §6, v0.7 §AU; **a1p**) | running |
-| `item.move` | an item's scope changes | running |
+| `item.move` | an item's scope changes; where it replaced a file of its name, `replaces`, the removed item's id (`rest.md` §4.4, v0.7 §AV; **a1p**, not running) | running |
 | `gate.pass.silent` | a move with **zero** audience delta, carrying `audience_delta: none`; a move's entry carries `details.reset`, the ids of moved items it reset from `verified` to `unverified`, empty where none (`rest.md` §4.1 item 7; **a1p**, #121) | running |
 | `gate.propose` | a move with a nonzero audience delta is parked as a proposal | running |
 | `approval.promote` | an item is promoted to verified (human-only) | running |
@@ -57,7 +57,7 @@ drift a reader resolves by guessing.
 | `step_up` | a presence check concludes, whatever its `outcome` (the MVP tap, ahead of Phase 2.2) | running |
 | `token.mint` | a token is minted | running |
 | `token.revoke` | a token is revoked | running |
-| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351); where a save replaced it, `replaced_by`, the new item's id, and the entry's principal may then be `client`, the one tombstone an agent's save appends (`rest.md` §4.4, v0.7 §AT; **a1p**, not running while §4.4 holds an agent's replace) | running |
+| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351); where a save replaced it, or a move, a copy, an approve or a rename (v0.7 §AV; **a1p**, not running), `replaced_by`, the new item's id (after a move or a rename, the moved or renamed item's), and the entry's principal may then be `client`, the one tombstone an agent's save appends (`rest.md` §4.4, v0.7 §AT; **a1p**, not running while §4.4 holds an agent's replace) | running |
 | `blob.grant` | Trust mints a `BlobGrant` (**F5**; `rest.md` §6) | running |
 | `authz.login` | a login attempt at `/login` is evaluated (AS §12 row (a)) | decided, not running |
 | `authz.redeem` | a device-code redemption at `/device` is evaluated (row (b)) | decided, not running |
@@ -74,11 +74,11 @@ drift a reader resolves by guessing.
 | `identity.grant` | a user grant, an agent registration or a terminal registration is written, `kind: user · agent · terminal` (`terminal` from v0.7 §AJ, not running until its code lands), or a narrowing of the last admin grant is refused (`identity.md` §4) | running |
 | `identity.revoke` | a grant or registration is revoked, or the last admin grant's revoke is refused (`identity.md` §4) | running |
 | `gate.pass.confirmed` | a widening move or copy is confirmed inline by a person: `audience_delta`, and the `step_up`'s `seq` (`rest.md` §4.2) | running |
-| `item.copy` | a copy is made: `subject` the new item, `details.from` the source (`rest.md` §4.1, v0.7 §V) | running |
+| `item.copy` | a copy is made: `subject` the new item, `details.from` the source (`rest.md` §4.1, v0.7 §V); where it replaced a file of its name, `replaces`, the removed item's id, and where the new copy's title got a number or a person gave it a `name`, `auto_title` or `filename`, the name as written (`rest.md` §4.4, v0.7 §AV; **a1p**, not running) | running |
 | `identity.credential` | a confirm credential is added or removed, or the attempt is refused: `op: add · remove`, `outcome`, `reason` (`rest.md` §4.3); never key material | running |
 | `upload.put` | an upload's bytes arrive: `outcome: staged`, or `refused` with `reason: length · hash · already`, `too_many_uploads` where an agent's bytes, or bytes an address delivers after its upload's hour, meet its person's 16, and `stalled · too_many_transfers`, on `rest.md` §4.4 item 2's route and on item 2a's, and `receiving` on item 2's alone | running |
 | `upload.discard` | an upload no item was written from is discarded, with its staged bytes unless another upload holds them: `bytes_deleted`, whether it decided their deletion, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4.4, `storage.md` §3.6; **a1p**, #351) | running |
-| `blob.delete` | an agent's kept file no person promoted is removed, in the tombstone's atomic step, and its bytes are in the place for deleted bytes with their record, or, where a place's removal removed it, its address recorded there for the pass to copy after the step; that copy appends nothing, and bytes found missing then are said in the record alone (**a1p** (#482)); the later deletion of its copy in the promoted store appends nothing, and the address may still resolve where a later write holds it. `subject` the `sha256`, `scope` the item's; `details`: `item`, `tombstone` (the `item.tombstone`'s `seq`), `purge_after` (UTC, 30 days after the removal; a later removal of the same address moves it) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run) | running |
+| `blob.delete` | an agent's kept file no person promoted is removed (once v0.7 §AW runs, also a file the remover saved, `storage.md` §4; **not running**), in the tombstone's atomic step, and its bytes are in the place for deleted bytes with their record, or, where a place's removal removed it, its address recorded there for the pass to copy after the step; that copy appends nothing, and bytes found missing then are said in the record alone (**a1p** (#482)); the later deletion of its copy in the promoted store appends nothing, and the address may still resolve where a later write holds it. `subject` the `sha256`, `scope` the item's; `details`: `item`, `tombstone` (the `item.tombstone`'s `seq`), `purge_after` (UTC, 30 days after the removal; a later removal of the same address moves it), and `first_run` (true where the first run recorded a removal made before v0.7 §AW, `storage.md` §4; **a1p**, not running) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run) | running |
 | `node.remove` | a person removes an empty place at once (`rest.md` §4.8, v0.7 §AO): `subject` the node, `scope` its parent; `details`: `type`, `name`, `made_by` (null where no agent's grant made it). Where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first: **running** where it held things, and **decided, not running** where another's access named it until its code lands | running |
 | `node.move` | a person moves a thread into another project (`rest.md` §4.8, v0.7 §AS; **a1p**): `subject` the node, `scope` its new parent; `details`: `type`, `name`, `from`, the parent it left, and `to`, the parent it now has; a `name` is untrusted display data, as `node.create`'s is | running |
 | `node.rename` | a person renames a project or a thread (`rest.md` §4.5, v0.7 §AK; **a1p**), in the second leg's atomic step after its `step_up`: `subject` the node, `scope` its parent; `details`: `type`, `from`, the name as it stood, and `name`, the new one; both are untrusted display data, as `node.create`'s name is. The store appends it; `PATCH /v1/scopes/{id}` serves the rename | running |
@@ -98,7 +98,7 @@ does, and an append under one is rejected as any unlisted name is:
 
 | name | appended when | `subject` · `scope` · `details` |
 |---|---|---|
-| `item.rename` | a person renames an item | the item · its scope · `kind`, `field` (`filename` · `title`), `from`, `name` |
+| `item.rename` | a person renames an item | the item · its scope · `kind`, `field` (`filename` · `title`), `from`, `name`, and `replaces` where it replaced a file (v0.7 §AV) |
 
 A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
 them.
@@ -189,7 +189,9 @@ the value in `details`. [0.3 · 40]
   One exception to "who acted": `blob.purge` names the `actor` and `principal` of the `blob.delete`
   it finishes, whose removal it carries out, not an act of theirs at its own `ts`, and never a
   `for` or a `terminal`, since the pass runs in no request (§1; v0.7 §AN; **a1p**; running on
-  sqlite, and on Postgres once the owner's schema step has run).
+  sqlite, and on Postgres once the owner's schema step has run). So does a `blob.delete` with
+  `details.first_run`: it names the `actor` and `principal` of the `item.tombstone` it records, an
+  act of theirs before its own `ts` (v0.7 §AW; **a1p**; not running).
 - `subject` — the id the event is about (item, node, token, proposal, or a blob's `sha256`).
 - `scope` — the container the event happened in; nullable.
 - `details` — event-specific, open. A reader MUST tolerate unknown keys here.

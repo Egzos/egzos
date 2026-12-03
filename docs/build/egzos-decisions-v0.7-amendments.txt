@@ -2038,6 +2038,153 @@ AU. AMENDMENT — A DOWNLOAD IS READ ONCE AND SENT IN PIECES; A FILE LONGER THAN
               answered as bytes that do not hash are.
 
 ================================================================================
+AV. AMENDMENT — A COPY AND A MOVE OF A FILE, AND AN ITEM'S RENAME, KEEP THE
+    NAME RULE (the operator's reading of the Chief's words of 2026-12-02,
+    under §AT (c); rest.md §4, §4.1, §4.2, §4.4, §4.5, §4.6, §4.7;
+    events.md §1; Egzos/egzos#559)
+================================================================================
+
+[DECIDED] What this rests on, the Chief's words of 2026-12-02 (§AT): "files
+          2, notes 2", and of files: "when we suggest them to rename a file
+          that exists a similar file name for, we should also suggest to
+          replace that other file". §AT (c) left a copy, a move and a
+          rename of a file to a later change, which says how. This is it.
+
+[NOTE]    2026-12-02, the operator: what was read first, from each company's
+          own pages that day. Google Drive keys a file by its id ("A
+          unique, opaque ID for each file"; developers.google.com/workspace/
+          drive/api/guides/about-files); on an upload of a name that is
+          there it keeps a revision and offers "Keep both files"
+          (support.google.com/drive/answer/2424368); its pages read that
+          day do not say what a move or a rename onto a taken name does.
+          Finder, merging two folders of one name: "If the folders contain
+          different versions of identically named files, the only options
+          are Stop or Replace" (support.apple.com/guide/mac-help/
+          organize-files-with-folders-mh26885/mac). Dropbox's copy takes
+          "autorename", to rename "If there's a conflict". iCloud Drive's
+          pages read that day said nothing of it.
+
+[NOTE]    2026-12-02, the operator: readings, each a1p, the Chief's to veto.
+          Not running: each until its code lands (rest.md §4.4, §4.5).
+
+          (a) A move or a copy of a file into a place where a file its
+              caller is shown has its name, as §AT (a) and (b) say, moves
+              or copies nothing, and answers as a save does (§AT (d)).
+              A move into the place the item is already in is not
+              checked: names shared before the rule stay (§AT (l)).
+          (b) A person may ask it to replace that file, by its id, as at a
+              save (§AT (e), (f)): the move or the copy and the removal in
+              one atomic step. A copy never replaces its own source.
+          (c) A copy takes another name, as a save's item does (§AT (j)).
+              A move does not: a move under another name is a rename,
+              which keeps its own rule and its confirm (§AK).
+          (d) An agent's move or copy, silent or parked, is held to the
+              rule, and no replace is offered to it: an agent's one
+              removal stays inside a save (§AT (g)).
+          (e) The approve of a parked move or copy is held to the rule
+              against the files its approver is shown, before the confirm
+              is concluded and again where it is carried out. A taken name
+              leaves the proposal open; the approver may name the file to
+              replace, which the confirm shows and is bound to.
+          (f) A note copied into a place where a note its caller is
+              shown has its title: the new copy gets the number a save
+              gives (§AT (k)), and is never refused; a copy is a new item,
+              as a save's is. A moved note keeps its title: nothing is
+              renamed by the container (§AT (l)), an agent renames
+              nothing (§AO (1)), and a verified or promoted item's rename
+              takes the confirm (§AK). This amends rest.md §4.4's "an item
+              moved or copied into the place, are not held to it" for a
+              copy only.
+          (g) An item's rename (§AK) is held to the rule: a file's rename
+              onto a taken name is refused as a save is, with the same
+              offer to replace; a note's rename onto a taken title gets
+              the number.
+          (h) `egzoscore mv` refuses a taken name in one plain line, and
+              its `--replace` replaces as `egzoscore add --replace` does
+              on a move that lands at once. A move that would park takes
+              no replace (a proposal binds none): its `--replace` is
+              refused before anything moves.
+          (i) The confirm of a move, a copy or an approve is bound to the
+              file it replaces, or to there being none, and a copy's to
+              its name as given; an item's rename to its name as given
+              and the file it replaces. The lifeboat's and the terminal's
+              approve of a proposal is bound, as every confirm on an item
+              is (§AK), to each item's version, scope and trust status as
+              the page that armed it read them.
+          (j) A file without a name, and a note without a title, are
+              checked against nothing, as an item a capture puts in a
+              thread of its own is (§AT (k)).
+
+================================================================================
+AW. AMENDMENT — YOUR OWN REMOVED FILES ARE ERASED FOR GOOD 30 DAYS LATER
+    (the Chief, 2026-12-02; amends [0.3 · 44] and §AN (2)'s "only these
+    agent files, for now"; storage.md §3.8, §4; rest.md §4, §4.4, §4.8;
+    events.md §1, §2; container.md §8)
+================================================================================
+
+[DECIDED] Decided by the Chief on 2026-12-02. Recorded by the operator,
+          enacted by the merge of the contract change; the Chief may
+          veto by reverting.
+
+          The question as put to him: "Your own deleted files: kept
+          forever, or erased for good after 30 days? [...] Say "purge
+          after 30 days" and your own deleted files are erased for good
+          30 days after you delete them: storage stops growing with what
+          you threw away, and after those 30 days nobody can get one
+          back, me included." His words, about 16:50 Pacific: "Purge
+          after 30 days." What is decided: a file a person saved and
+          that person removes. Every clause the contracts carry for it
+          is not running until its code lands.
+
+[NOTE]    2026-12-02, the operator: what was read first, from Google's
+          own pages that day. Drive: "Files you move to the Trash are
+          deleted forever after 30 days", and "If you're not the owner
+          of a file, you won't be able to delete it"
+          (support.google.com/drive/answer/2375102). When Drive began
+          this in 2020: "Any files already in a user's trash on October
+          13, 2020 will remain there for 30 days"
+          (workspaceupdates.googleblog.com/2020/09/
+          drive-trash-auto-delete-30-days.html).
+
+[NOTE]    2026-12-02, the operator: the reach, each reading a1p, his to
+          veto; (a), (b), (c), (i) and (j) each name the words of his
+          that would turn them.
+          (a) "A file a person saved" is read from its making entry: the
+              person as its actor, the container's own "self" on a home
+              container, or the person an agent acted for. So his
+              agent's file he approved is covered. "keep approved ones"
+              = a file anyone approved keeps its bytes after it is
+              removed.
+          (b) A file someone else saved keeps its bytes, and its removed
+              item holds them. "erase others' files too" = a file is
+              erased 30 days after anyone with the right removes it,
+              whoever saved it.
+          (c) A file removed before the rule starts its 30 days when the
+              rule first runs on that container, as Drive did in 2020.
+              "erase the old ones now" = at the first run, files removed
+              more than 30 days before are erased at once. Agents' files
+              already on their 30 days keep them. The first run is done
+              once, recorded in a record of its own, never by reading
+              every item at every open.
+          (d) A replaced file (§AT (e)) is a removed file.
+          (e) Every removal records its bytes not copied; the pass
+              copies them after the step, as a place's removal does.
+          (f) At the purge a removed item's own copy of the bytes
+              (content.inline) goes too. Names, titles and the chain's
+              entries stay.
+          (g) Staged bytes keep §Z. The 30 days stay fixed (§AN).
+          (h) Nothing new in the database's schema: the records of §AN
+              carry it.
+          (i) Every file a place's removal tombstones now counts toward
+              its bound on files (rest.md §4.8), so a place of more than
+              500 files no longer goes in one removal. "raise the bound"
+              = the operator measures again and raises it.
+          (j) A place from which a person removed a file of theirs in
+              the last 30 days is not empty by §AO's words, so its
+              removal takes the confirm. "empty means no live files" =
+              a place whose only things are removed files goes at once.
+
+================================================================================
 SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
 ================================================================================
 
@@ -2060,7 +2207,8 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
      removing a place that holds things, a person moving a thread to
      another project, files and notes under the name rule and a file
      replaced by one of its name, a download read once and sent in
-     pieces
+     pieces, a copy and a move of a file and an item's rename under
+     the name rule, a person's own removed files erased 30 days later
   5. egzos-handoff.txt
   6. egzos-build-plan-v1.2.txt
 
@@ -2081,7 +2229,9 @@ SOURCE-OF-RECORD INDEX & OPEN QUESTIONS (v0.7 state)
   siblings, settled for threads and projects in §AQ, a move included,
   §AS; removing a place that still holds things is settled in §AP);
   §AS's six (the operator's bindings (a) to (f), put to the Chief on
-  2026-11-30; not yet answered).
+  2026-11-30; not yet answered); §AW's five (readings (a), (b), (c),
+  (i) and (j), each with the words that would turn it; not yet
+  answered).
 
 ================================================================================
 END OF v0.7 AMENDMENT SET
