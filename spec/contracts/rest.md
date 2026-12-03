@@ -1820,7 +1820,9 @@ refused as ambiguous (§3).
   the title as written.
 - **Absent, uncovered, tombstoned, quarantined, an unverified `rule` whatever its provenance
   (served only at `GET /v1/pending`), or without `organize` or `fetch`**: §3's refusal and §4's
-  probe, the same for each.
+  probe, the same for each. So is an item `GET /v1/items/{id}` does not serve its caller (§3's
+  list), as the grant stands in the step (**a1p**): a name is given by someone who reads what it
+  names, and the answer carries the item.
 
 **Renaming a place: the container's admin's act, behind the confirm.** `PATCH /v1/scopes/{id}`
 with `{"name", "confirm"?}` → `{"node": <node>}`. The place is a `project` or a `thread`
@@ -2574,8 +2576,8 @@ routes they mirror append.
 `seq`), §4.3's `identity.grant`, `identity.revoke` and `identity.credential`, and §4.4's `upload.put`
 and `upload.discard` are this door's. Like `identity.md`'s, they enter `events.md` §1 and `_types.py`
 with the code that appends them, because the conformance tests pin that table to running code. **a1p.**
-So do §4.5's `item.rename`, named meanwhile beneath `events.md` §1's table, and `node.rename`,
-which has entered the table with the store's rename of a place (v0.7 §AK); `storage.md` §4's
+So do §4.5's `node.rename`, which has entered the table with the store's rename of a place, and
+its `item.rename`, which has entered it with the store's rename of an item (v0.7 §AK); `storage.md` §4's
 `blob.delete` has entered with the move, and its `blob.purge` (v0.7 §AN) with the pass.
 
 ## 6 · `BlobGrant` — issue and redemption

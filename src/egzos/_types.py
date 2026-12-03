@@ -293,6 +293,7 @@ Event = Literal[
     "blob.rotate",
     "node.move",
     "node.rename",
+    "item.rename",
 ]
 #: An append whose event name is not here MUST be rejected. `approval.stale` is a TOCTOU refusal,
 #: split from a human `approval.deny` (freeze item 39); `step_up` runs (the MVP tap, ahead of 2.2);
@@ -308,7 +309,8 @@ Event = Literal[
 #: record; `blob.delete` is storage.md §4's, running with the move to the place for deleted bytes,
 #: and `blob.purge` with the pass that deletes them for good; `node.remove` is rest.md §4.8's,
 #: running with the removal of an empty place; `node.move` is its move of a thread, running with
-#: `POST /v1/scopes/{id}/move`; `node.rename` is §4.5's rename of a place, appended by the store.
+#: `POST /v1/scopes/{id}/move`; `node.rename` is §4.5's rename of a place, appended by the store,
+#: and `item.rename` its rename of an item, appended by the store too.
 #: events.md §1 says the same thing from the contract's side.
 EVENTS: tuple[Event, ...] = get_args(Event)
 

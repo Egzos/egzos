@@ -11,8 +11,8 @@ and `::test_reads_are_audited`.
 
 ## 1 · The vocabulary
 
-An appended event whose name is not in this list MUST be rejected. **Forty-four names are listed
-below**: thirty-five **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
+An appended event whose name is not in this list MUST be rejected. **Forty-five names are listed
+below**: thirty-six **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
 `authz.refuse`, `authz.reject`, `authz.render`, `authz.tally`, `authz.revoke_refuse` and
 `authz.grant`) are **decided, not running** — by the 0.3 freeze for the container's authorization
 server (`authorization-server.md` §5, §9.3, §11.9 and §12; [0.3 · 29, 31, 33, 36], #140, #144),
@@ -27,11 +27,12 @@ v0.7 §V); `identity.credential` runs with the confirm's credentials (`rest.md` 
 runs with the move to the place for deleted bytes, and `blob.purge` with its pass (`storage.md` §4);
 `node.remove` runs with the removal of an empty place (`rest.md` §4.8, v0.7 §AO);
 `blob.rotate` runs with the owner's rotation of the grant key (`rest.md` §6); `node.move`
-runs with the move of a thread (`rest.md` §4.8, v0.7 §AS; **a1p**); and `node.rename` runs with
-the rename of a place that `PATCH /v1/scopes/{id}` serves (`rest.md` §4.5, v0.7 §AK; **a1p**). The
-typed vocabulary in this repository — `_types.py`'s `Event`, and the `EVENTS` tuple derived from it
-— carries **all forty-four**, the nine included: `AuditEntry.event` is typed `Event`, and each
-emitter needs its member on the day it lands. So a validator written against `EVENTS` accepts an append
+runs with the move of a thread (`rest.md` §4.8, v0.7 §AS; **a1p**); `node.rename` runs with
+the rename of a place that `PATCH /v1/scopes/{id}` serves (`rest.md` §4.5, v0.7 §AK; **a1p**); and
+`item.rename` runs with the store's rename of an item (`rest.md` §4.5, v0.7 §AK, §AV; **a1p**),
+which no door serves yet. The typed vocabulary in this repository — `_types.py`'s `Event`, and the
+`EVENTS` tuple derived from it — carries **all forty-five**, the nine included: `AuditEntry.event`
+is typed `Event`, and each emitter needs its member on the day it lands. So a validator written against `EVENTS` accepts an append
 under any of the nine today, and **nothing in this tree rejects one** — what is not running is the
 *emitter*: no code path serves an AS page or registers a client, so no such entry is ever
 produced. `ledger.py` imports this tuple rather than restating it. Counted here
@@ -82,6 +83,7 @@ drift a reader resolves by guessing.
 | `node.remove` | a person removes an empty place at once (`rest.md` §4.8, v0.7 §AO): `subject` the node, `scope` its parent; `details`: `type`, `name`, `made_by` (null where no agent's grant made it). Where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first: **running** where it held things, and **decided, not running** where another's access named it until its code lands | running |
 | `node.move` | a person moves a thread into another project (`rest.md` §4.8, v0.7 §AS; **a1p**): `subject` the node, `scope` its new parent; `details`: `type`, `name`, `from`, the parent it left, and `to`, the parent it now has; a `name` is untrusted display data, as `node.create`'s is | running |
 | `node.rename` | a person renames a project or a thread (`rest.md` §4.5, v0.7 §AK; **a1p**), in the second leg's atomic step after its `step_up`: `subject` the node, `scope` its parent; `details`: `type`, `from`, the name as it stood, and `name`, the new one; both are untrusted display data, as `node.create`'s name is. The store appends it; `PATCH /v1/scopes/{id}` serves the rename | running |
+| `item.rename` | a person renames an item (`rest.md` §4.5, v0.7 §AK, §AV; **a1p**): at once, or in the second leg's atomic step after its `step_up` where the item is verified or a person promoted it: `subject` the item, `scope` its scope; `details`: `kind`, `field` (`filename` · `title`), `from`, the name as it stood, `name`, the new one as written, and `replaces` where it replaced a file of that name (that file's `item.tombstone` then carries `replaced_by`); a `from` and a `name` are untrusted display data, as `node.create`'s name is. The store appends it; no door serves the rename yet | running |
 | `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT, and bytes that never reached it are deleted from the promoted store in its block where nothing holds the address (**a1p** (#482)). `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open and while the REST door or the lifeboat runs) | running |
 | `blob.rotate` | the owner replaces the grant key from the command line (`rest.md` §6): every grant and upload address minted under the old key fails its check from then on; `subject` and `scope` null, no `details`, and no key material | running |
 
@@ -90,18 +92,6 @@ drift a reader resolves by guessing.
 `blob.delete` it finishes, which is no act of theirs at its `ts` (§2). Neither entry holds bytes,
 and the chain verifies the same once the bytes are gone (§3, §4 invariant 4): what it then says of
 the address is that it was stored, by whom it was removed, and when it was deleted.
-
-**Entering with their code** (`rest.md` §4.5, v0.7 §AK; **a1p**, not
-running). These join the table above, its count and `_types.py`'s `Event` together, on the day
-code appends them (`node.rename` joined it with the store's rename of a place); until then no code
-does, and an append under one is rejected as any unlisted name is:
-
-| name | appended when | `subject` · `scope` · `details` |
-|---|---|---|
-| `item.rename` | a person renames an item | the item · its scope · `kind`, `field` (`filename` · `title`), `from`, `name`, and `replaces` where it replaced a file (v0.7 §AV) |
-
-A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
-them.
 
 **Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**). Each joins the table above, its count and `_types.py`'s `Event` together, on the day code appends it (`node.remove`
 joined it with the removal of an empty place):
