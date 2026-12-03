@@ -111,6 +111,137 @@ def agent_file(backend: Any, item: ContextItem, naming: Mapping[str, ContextItem
     return False
 
 
+#: The first run's own record (storage.md §3.8, v0.7 §AW), at an address no bytes have.
+MARK = "0" * 64
+#: The entries a file is made by, its maker read from the earliest (storage.md §4, v0.7 §AW).
+MADE = ("item.add", "item.copy")
+
+
+def ruled(backend: Any) -> str:
+    """How far v0.7 §AW's first run has got on this container, from its own record at `MARK`:
+    "not run" where there is none, "done" where it says so, else "running". Raises what the read
+    raises."""
+    record = backend.get_deleted(MARK)
+    if record is None:
+        return "not run"
+    return "done" if record.get("first_run") == "done" else "running"
+
+
+def made_by(entry: Mapping[str, Any] | None, subject: str) -> str | None:
+    """Who saved `subject`, from its making entry (`item.add` or `item.copy`) alone (storage.md
+    §4, v0.7 §AW): its `actor` where its principal is `interactive`, the container's own `self`
+    included, or, for an agent's entry, the person in its `details.for`. Any other entry, an entry
+    about another subject and no entry: None, which is no one."""
+    if not isinstance(entry, Mapping) or entry.get("event") not in MADE \
+            or entry.get("subject") != subject:
+        return None
+    actor, details = entry.get("actor"), entry.get("details")
+    if entry.get("principal") == "interactive":
+        return actor if isinstance(actor, str) and actor else None
+    person = details.get("for") if isinstance(details, Mapping) else None
+    if (entry.get("principal") == "client" and isinstance(actor, str)
+            and actor.startswith("agent:") and isinstance(person, str) and person):
+        return person
+    return None
+
+
+def approved_chain(item: ContextItem, naming: Mapping[str, ContextItem]) -> bool:
+    """Whether a person approved `item` or an item its chain of sources reaches within `naming`
+    (`derived_from`); a chain that comes back on itself reads as approved, so "keep approved
+    ones" keeps it."""
+    seen: set[str] = set()
+    at: ContextItem | None = item
+    while at is not None:
+        if at.id in seen or at.provenance.get("approved_by"):
+            return True
+        seen.add(at.id)
+        at = naming.get(at.provenance.get("derived_from") or "")
+    return False
+
+
+def kept_why(item: ContextItem, naming: Mapping[str, ContextItem],
+             made: Mapping[str, Any] | None, tombstone: Mapping[str, Any] | None, *,
+             keep_approved: bool = False, erase_others: bool = False) -> str | None:
+    """Why v0.7 §AW's rule does not cover `item`, a removed file that is not an agent's kept file
+    (storage.md §4), or None where it covers it: "approved" under "keep approved ones" where a
+    person approved it or its chain; "unread" where its making entry (`made`) or its newest
+    `item.tombstone` (`tombstone`) is not there; "someone_else" where the remover, that entry's
+    actor, is not who saved it (`made_by`). Under "erase others' files too" who saved it is not
+    asked."""
+    if keep_approved and approved_chain(item, naming):
+        return "approved"
+    remover = tombstone.get("actor") if isinstance(tombstone, Mapping) else None
+    if not isinstance(remover, str) or not remover:
+        return "unread"
+    if erase_others:
+        return None
+    if not isinstance(made, Mapping):
+        return "unread"
+    return None if made_by(made, item.id) == remover else "someone_else"
+
+
+def staged_chain(item: ContextItem, every: Mapping[str, ContextItem],
+                 records: Mapping[str, Mapping[str, Any]]) -> bool | None:
+    """Whether `item`'s bytes are staged, as `Uploads._staged_at` walks a live item, a removed
+    one included: back along `derived_from` within `every`, False at the first item a person
+    promoted (verified, or approved once), else answered by the first item with an upload record
+    (`records`, by item id), staged where that record was not promoted; False where the walk ends
+    with neither. None where the chain comes back on itself: nothing is decided on it."""
+    seen: set[str] = set()
+    at: ContextItem | None = item
+    while at is not None:
+        if at.id in seen:
+            return None
+        seen.add(at.id)
+        if at.status == "verified" or at.provenance.get("approved_by"):
+            return False
+        if at.id in records:
+            return not records[at.id].get("promoted")
+        at = every.get(at.provenance.get("derived_from") or "")
+    return False
+
+
+def old_files(naming: Mapping[str, ContextItem], staged: set[str] | frozenset[str],
+              agent: set[str] | frozenset[str]) -> list[ContextItem]:
+    """The removed files naming an address that the rule before v0.7 §AW kept for ever: removed
+    artifacts neither staged nor an agent's kept file, by id."""
+    return sorted((i for i in naming.values() if i.kind == "artifact"
+                   and i.lifecycle.get("tombstoned") and i.id not in staged
+                   and i.id not in agent), key=lambda i: i.id)
+
+
+def latest(files: list[ContextItem]) -> ContextItem:
+    """The latest removed of `files`, by its removal time (`lifecycle.updated_at`), then by id."""
+    return max(files, key=lambda i: (str(i.lifecycle.get("updated_at") or ""), i.id))
+
+
+def first_run_decision(naming: Mapping[str, ContextItem], staged: set[str] | frozenset[str],
+                       agent: set[str] | frozenset[str], kept: Mapping[str, str],
+                       record: Mapping[str, Any] | None, mark_delete: int | None, since: str,
+                       tombstones: Mapping[str, Any]) -> str:
+    """What v0.7 §AW's first run does with one address (storage.md §4), the first that applies:
+    "held" where a live item names it; "agent_only" where every removed file naming it is staged
+    or an agent's kept file, its record left exactly as it is; "kept:<why>" where a removed file
+    the old rule kept is not covered (`kept`, by id: `kept_why`); "waiting" where its record was
+    written after the first run's own record (`delete` past `mark_delete`); "waiting", or
+    "unsettle" where that record is settled and copied, where a record not purged waits at least
+    until 30 days after `since`; else "record", or "kept:unread" where the latest removal's
+    `item.tombstone` is not in `tombstones`. Pure: every input read by its caller."""
+    if any(not i.lifecycle.get("tombstoned") for i in naming.values()):
+        return "held"
+    old = old_files(naming, staged, agent)
+    if not old:
+        return "agent_only"
+    why = next((kept[i.id] for i in old if i.id in kept), None)
+    if why is not None:
+        return f"kept:{why}"
+    if record is not None and mark_delete is not None and record.get("delete", -1) > mark_delete:
+        return "waiting"
+    if record is not None and not record["purged"] and record["purge_after"] >= purge_after(since):
+        return "unsettle" if record["settled"] and copied(record) else "waiting"
+    return "record" if latest(old).id in tombstones else "kept:unread"
+
+
 def _naming(backend: Any, sha: str) -> dict[str, ContextItem]:
     return {i.id: i for i in _lookup(backend.items_naming, sha)}
 
