@@ -28,7 +28,7 @@ from egzos._term import safe
 from egzos._types import CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY, StorageBusy
 from egzos.backends.base import malformed
 from egzos.confirm import item_binding
-from egzos.container import OWNER, Container, HomeBindingError
+from egzos.container import OWNER, Container, HomeBindingError, default_home
 from egzos.identity import ConfigError, LastAdmin
 from egzos.model import ContextItem, Node
 from egzos.serving import without_lossy_inline
@@ -54,6 +54,7 @@ config_app = typer.Typer(help="Config: the container's settings (container.md §
 credential_app = typer.Typer(help="Credentials: the Face ID / Touch ID keys people confirm with.")
 grant_app = typer.Typer(help="Grants: people who sign in at your provider and may use this.")
 blob_app = typer.Typer(help="Blobs: the key that signs download grants and upload addresses.")
+deleted_app = typer.Typer(help="Deleted files: what the 30-day erase would record (v0.7 §AW).")
 app.add_typer(trust_app, name="trust")
 app.add_typer(audit_app, name="audit")
 app.add_typer(token_app, name="token")
@@ -61,6 +62,7 @@ app.add_typer(config_app, name="config")
 app.add_typer(grant_app, name="grant")
 app.add_typer(credential_app, name="credential")
 app.add_typer(blob_app, name="blob")
+app.add_typer(deleted_app, name="deleted")
 
 _state: dict[str, Any] = {"json": False}
 
@@ -1026,6 +1028,22 @@ def audit_verify():
     )
     if not result["ok"]:
         raise typer.Exit(1)
+
+
+# -- deleted ----------------------------------------------------------------------------------
+@deleted_app.command("count")
+def deleted_count():
+    """How many removed files, and how many of their bytes, v0.7 §AW's first run would record, and
+    what each of the owner's words would change (storage.md §4). Reads only: it opens no
+    container, writes nothing and appends nothing, so it runs before a deploy, on the home's own
+    database or a copy of it."""
+    from egzos import census
+
+    try:
+        answer = census.count(default_home())
+    except census.Refused as e:  # by kind alone, never a path or a driver's message
+        _fail(str(e), 2)
+    _out(answer, census.lines(answer))
 
 
 # -- serve ------------------------------------------------------------------------------------

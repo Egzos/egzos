@@ -589,7 +589,7 @@ and how a container names its own.
   startup option after the ones the variable names or, where it names none, the environment's
   (`PGOPTIONS`; a service file's are not read); the home's binding is read and never rewritten
   by it; and it is handed the backend alone, never the connection string. **a1p** (v0.7 §AW);
-  running on postgres, with no caller yet.
+  running on postgres: the count (§4) is its caller.
 
   The operator restores the home, or rebinds it on the host, an act whose shape enters with its
   code (`TODO(a1p)`, #283, with the hosted home's provisioning). What the binding cannot catch is
@@ -684,7 +684,8 @@ tombstone_entries(item_ids)                      -> dict[str, AuditEntry] # each
   `subject` and `seq`, as `copy_entries` reads it, each item's newest entry whose `subject` is that
   exact item and whose event is `item.tombstone`; an item with none is not in the map. Both raise
   `NotIndexed` where `deleted_ready` is False, and no schema step adds anything for them (v0.7 §AW).
-  **a1p**; **not running**: no caller reads them yet.
+  **a1p**; **not running**: only the count (§4) reads them yet, on Postgres; the first run does
+  not.
 - **`put_deleted_all` writes what `put_deleted` writes for each record**, in their order, as
   `put_items` does for `put` (§2): an address given twice is written once, as its last, and a
   record `put_deleted` refuses is refused for the whole call, before anything is written. On
@@ -1051,7 +1052,20 @@ store*, whoever's act put them there (the store's `promote` keeps its name).
   removed files and how many of their bytes the first run would record, and the parts "keep
   approved ones", "erase the old ones now" and "erase others' files too" would change, from the
   database alone: it opens no container, writes nothing and appends nothing, so it can be run
-  before a deploy on the container's own home or a copy of it. **a1p** (v0.7 §AW); **not running**.
+  before a deploy on the container's own home or a copy of it. It opens sqlite's file in its
+  read-only mode (sqlite itself makes the `-wal` and `-shm` files beside it, as any reader of the
+  file does; the database's own bytes stay as they were) and Postgres in a session whose
+  transactions are read-only, and decides each address as the first run does. A named database
+  is read only where the container at that home would open it: the count opens it as §3.7's
+  reader does, so every stop of the open is made, the object store's too, in its words, and the
+  home's binding is read and never written. Read-only is asked for at the start and read back
+  on the first connection, and a session that did not open read-only is read no further; a
+  later connection is opened by the same string and checked for the binding. The count sends
+  reads alone: the session is a second guard, never the only one. It is the
+  operator's tool on the substrate and no read through a door: whoever can run it holds the home
+  and could read the database itself, it serves no caller the container knows, and it answers
+  counts alone, with no id, no name and no content; so it appends nothing, as a read of the
+  database itself appends nothing. **a1p** (v0.7 §AW); **running**.
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.
