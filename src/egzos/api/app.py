@@ -81,6 +81,7 @@ from egzos.places import REMOVABLE, Unremoved, children, place, remove_all, surv
 from egzos.places import move as move_thread
 from egzos.places import remove as remove_node
 from egzos.places import rename as rename_node
+from egzos.renames import rename as rename_one
 from egzos.serving import FEATURES as FEATURES  # the words §4.6 names, read here too
 from egzos.serving import limits as limits_of
 from egzos.serving import readable, without_lossy_inline
@@ -1540,6 +1541,49 @@ def create_app(
                 return _json(200, {"node": d.node(found["node"])})
             # a first leg, or a fresh one with `renames` as it now stands (§4.2 item 4)
             return first_leg(token, act="rename", subject=node_id, destination=found["binding"],
+                             delta=[], origin=origin, renames=found["renames"])
+
+    @app.patch("/v1/items/{item_id}")
+    async def rename_item(request: Request, item_id: str):
+        token: Token = request.state.token
+        origin = origin_of(request)
+        _only(request.query_params, set())
+        if (token.principal != "interactive" or not token.has("organize")
+                or not token.has("fetch")):
+            d.probe(token, item_id)  # one who may not act here never makes the door read a body
+            return refusal()
+        body = await _object(request, {"name", "confirm", "replace"}, {"name"})
+        name = body["name"]
+        if not valid_filename(name):  # §4.5: an item's name keeps an upload name's rule
+            raise Invalid
+        replace = _str(body["replace"], limit=64) if "replace" in body else None
+        proof = presented(body)
+
+        def conclude(found: dict[str, Any]) -> str | None:
+            assert proof is not None
+            return c.confirm.conclude(token, proof, act="rename", subject=item_id,
+                                      destination=found["binding"], delta=[], origin=origin)
+
+        result, found = rename_one(c, token, item_id, name, replace,
+                                   conclude=None if proof is None else conclude)
+        if result in ("absent", "name_taken"):
+            d.probe(token, item_id)  # a taken name only after every refusal (§4.5)
+            if result == "absent":
+                return refusal()
+            assert found is not None
+            return _json(409, {"error": "name_taken", "replace": found["replace"]})
+        assert found is not None
+        item = found["item"]
+        if result == "renamed":
+            return _json(200, {"item": without_lossy_inline(item.to_dict())})
+        with c.backend.atomic():
+            if result == "same":  # nothing written: a read of the item (§4.5)
+                c.ledger.append("context.fetch", actor=token.owner, principal=token.principal,
+                                client=token.client, subject=item.id, scope=item.scope,
+                                items=[item.id], layers=[item.scope], withheld=0)
+                return _json(200, {"item": without_lossy_inline(item.to_dict())})
+            # a first leg, or a fresh one with `renames` as it now stands (§4.2 item 4)
+            return first_leg(token, act="rename", subject=item_id, destination=found["binding"],
                              delta=[], origin=origin, renames=found["renames"])
 
     @app.post("/v1/items/{item_id}/promote")

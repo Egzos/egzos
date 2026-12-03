@@ -226,4 +226,4 @@ def test_the_limits_name_the_rename_whatever_the_store_answers_of_who_made_a_pla
         c, monkeypatch, ready):
     monkeypatch.setattr(c.backend, "deleted_ready", lambda role=None: ready)
     assert "scopes.rename" in t.DOOR_FEATURES and "scopes.rename" in in_force(c)["features"]
-    assert "items.rename" not in in_force(c)["features"]
+    assert "items.rename" in in_force(c)["features"]
