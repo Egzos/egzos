@@ -119,6 +119,19 @@ def test_first_run_decision_held_agent_only_and_kept():
     assert _decide([_gone("f")], kept={"f": "someone_else"}) == "kept:someone_else"
 
 
+def test_a_removed_item_that_is_not_a_file_goes_on_holding_its_address():
+    """storage.md §4: only a file is covered, so a removed item of another kind that names the
+    address holds it, whatever else names it; staged, or an agent's, it holds nothing here."""
+    note = tombstoned(ContextItem(
+        id="n", kind="memory", scope="s", trust={"status": "unverified"},
+        content={"sha256": SHA, "size": 3, "mime": "text/plain"}, provenance={},
+        lifecycle={"created_at": T0, "version": 1}), "2026-11-02T00:00:00Z")
+    assert _decide([_gone("f"), note]) == "held"
+    assert _decide([note]) == "held"
+    assert _decide([_gone("f"), note], staged={"n"}) == _decide([_gone("f"), note], agent={"n"}) \
+        == "record"
+
+
 def test_first_run_decision_waiting_unsettle_and_record():
     assert _decide([_gone("f")]) == "record"
     assert _decide([_gone("f")], record=_record(purged=True)) == "record"
