@@ -217,8 +217,9 @@ def test_a_read_that_fails_leaves_no_error_behind_the_counts_own(c, monkeypatch)
         raise RuntimeError("password=not-it")
 
     monkeypatch.setattr(census, "_count", fail)
-    with pytest.raises(census.Refused, match=r"^the database could not be read \(RuntimeError\)$") as r:
+    with pytest.raises(census.Refused) as r:
         census.count(c.home)
+    assert str(r.value) == "the database could not be read (RuntimeError)"
     shown = "".join(traceback.TracebackException(
         type(r.value), r.value, r.value.__traceback__, capture_locals=True).format())
     assert r.value.__cause__ is None and r.value.__context__ is None and "not-it" not in shown
