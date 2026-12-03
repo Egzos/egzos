@@ -582,6 +582,15 @@ and how a container names its own.
     that fails, or finds a chain the process was never given to check, stops its use of the
     database for good, and a clean close records nothing. **a1p** (#420), running on postgres.
 
+  A reader that is not the container (§4, the count before v0.7 §AW's first run) opens the named
+  database through these same checks, the object store's among them, each stop in the same words,
+  and is bound for its later connections as an open is; on a database that holds no chain, with
+  no binding in its home, it reads an empty one, as an open would make one there. It adds its own
+  startup option after the ones the variable names or, where it names none, the environment's
+  (`PGOPTIONS`; a service file's are not read); the home's binding is read and never rewritten
+  by it; and it is handed the backend alone, never the connection string. **a1p** (v0.7 §AW);
+  running on postgres, with no caller yet.
+
   The operator restores the home, or rebinds it on the host, an act whose shape enters with its
   code (`TODO(a1p)`, #283, with the hosted home's provisioning). What the binding cannot catch is
   stated as plainly: a rollback to a point after the newest entry the home recorded, and a rollback
