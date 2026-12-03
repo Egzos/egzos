@@ -240,6 +240,7 @@ def test_a_quarantined_file_and_a_removed_one_hold_no_name(c, door):
 
 
 def test_an_agent_replaces_only_the_file_its_own_upload_wrote(c, door):
+    c.uploads.agents_replace = True  # rest.md §4.4: what runs once the hold is lifted
     one, two = _mint(c), _mint(c)
     mine = _save(door, one, c.plans.id, "notes.md")
     # Another agent is shown the file, and may not replace it, asked or not.
@@ -263,6 +264,7 @@ def test_an_agent_replaces_only_the_file_its_own_upload_wrote(c, door):
 
 @pytest.mark.parametrize("act", ["promoted", "moved", "copied"])
 def test_only_a_persons_promoting_an_agents_file_ends_its_replace(c, door, act):
+    c.uploads.agents_replace = True  # rest.md §4.4: what runs once the hold is lifted
     one = _mint(c)
     mine = _save(door, one, c.plans.id, "notes.md")
     if act == "promoted":
@@ -280,6 +282,7 @@ def test_only_a_persons_promoting_an_agents_file_ends_its_replace(c, door, act):
 
 
 def test_an_agents_replaced_bytes_go_to_the_place_for_deleted_bytes_unless_the_new_file_has_them(c):
+    c.uploads.agents_replace = True  # rest.md §4.4: what runs once the hold is lifted
     agent = c.agent()
     old = _add(c, agent, "state.bin", b"first")
     seq = _seq(c)
@@ -295,6 +298,7 @@ def test_an_agents_replaced_bytes_go_to_the_place_for_deleted_bytes_unless_the_n
 
 def test_a_tool_replaces_only_what_its_callers_own_upload_wrote_whoever_calls_it(c):
     """A save through a tool is held to the agent's rule (`own`), a person's included."""
+    c.uploads.agents_replace = True  # rest.md §4.4: what runs once the hold is lifted
     theirs = _add(c, c.agent(), "plan.md", ONE)
     with pytest.raises(FileNameTaken) as refused:
         _add(c, c.owner, "plan.md", TWO, replace=theirs.id, own=True)

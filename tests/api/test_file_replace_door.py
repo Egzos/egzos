@@ -94,6 +94,7 @@ def test_a_save_refused_at_its_item_goes_on_under_another_name(c, door):
 
 
 def test_an_agent_replaces_its_own_file_at_the_door_and_no_other(c, door):
+    c.uploads.agents_replace = True  # rest.md §4.4: what runs once the hold is lifted
     one, two = _mint(c), _mint(c)
     mine = _save(door, one, c.plans.id, "notes.md")
     r = _open(door, two, c.plans.id, "notes.md", replace=mine)
@@ -107,6 +108,7 @@ def test_an_agent_replaces_its_own_file_at_the_door_and_no_other(c, door):
 
 
 def test_what_an_agents_own_save_replaced_counts_toward_its_bound_for_thirty_days(c):
+    c.uploads.agents_replace = True  # rest.md §4.4: what runs once the hold is lifted
     now = [c.uploads.clock()]
     c.uploads.clock = lambda: now[0]
     agent = c.agent()
