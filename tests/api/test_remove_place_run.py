@@ -21,7 +21,7 @@ NAMES = itertools.count()
 _make, _save, _rm, _yes, _events = holds._make, holds._save, holds._rm, holds._yes, holds._events
 
 
-def _file(door, headers, scope, data, *, copy=False):
+def _file(door, headers, scope, data, *, copy=None):
     sha = hashlib.sha256(data).hexdigest()
     uid = door.post("/v1/uploads", headers=headers, json={
         "scope": scope, "name": f"f{next(NAMES)}.txt", "mime": "text/plain", "size": len(data),
@@ -30,7 +30,7 @@ def _file(door, headers, scope, data, *, copy=False):
     item = door.post("/v1/items", headers=headers, json={"upload": uid, "scope": scope,
                                                           "kind": "artifact"}).json()["item"]
     if copy:
-        r = door.post(f"/v1/items/{item['id']}/copy", headers=headers, json={"to": scope})
+        r = door.post(f"/v1/items/{item['id']}/copy", headers=headers, json={"to": copy})
         assert r.status_code == 200, r.text
     return sha
 
@@ -46,7 +46,8 @@ def _mixed(c, door, alice, sign, monkeypatch, name):
     with monkeypatch.context() as m:  # written as before agents' files were kept: staged
         m.setattr(c.backend, "deleted_ready", lambda *a: False)
         c.uploads.place = None
-        shas["staged"] = _file(door, agent, top, b"staged " + name.encode(), copy=True)
+        shas["staged"] = _file(door, agent, top, b"staged " + name.encode(),
+                               copy=_make(door, alice, "copies", parent=top))  # §4.4: a name
     c.uploads.place = None
     return c.backend.get_node(top), {v: k for k, v in shas.items()}
 

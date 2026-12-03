@@ -466,16 +466,35 @@ def mk(
 def mv(
     item: str = typer.Argument(..., help="Item id or %n"),
     to: str = typer.Argument(..., help="Target scope"),
+    replace: bool = typer.Option(
+        False, "--replace", help="Replace the file of that name there, where it is yours to."
+    ),
 ):
-    """Move an item. Inward = instant. Outward = the gate: resolved audience, then a human yes."""
+    """Move an item. Inward = instant. Outward = the gate: resolved audience, then a human yes.
+    A file whose name a file there already has moves nothing (rest.md §4.4)."""
     c = _container()
     token = c.require_token()
     it = _item_ref(c, item)
     target = _scope_or(c, to, None)
     try:
-        r = c.trust.move(it, target, token=token, actor=OWNER)
+        if replace and c.trust.gate(it, target, token=token)[1]:
+            # A move that parks waits for a yes, and a proposal carries no replace.
+            _out({"error": "replace_needs_app"}, "this move needs a yes, and a yes here takes no "
+                 "replace: remove the other file first, or move it in the app")
+            raise typer.Exit(1)
+        try:
+            r = c.trust.move(it, target, token=token, actor=OWNER)
+        except FileNameTaken as taken:  # the file a move could replace, by its id
+            if not (replace and taken.replace):
+                raise
+            r = c.trust.move(it, target, token=token, actor=OWNER, replace=taken.replace)
     except TrustError as e:
         _fail(str(e))
+    except FileNameTaken as taken:  # two files in one place do not have the same name
+        _out({"error": "name_taken", "replace": taken.replace},
+             f"a file named {it.content.get('filename')!r} is already there; nothing was moved"
+             + (" (pass --replace to replace it)" if taken.replace and not replace else ""))
+        raise typer.Exit(1) from None
     if r["moved"]:
         _out(r, f"moved → {c.nodes.path(target)}  (audience delta: none — silent gate pass logged)")
     else:

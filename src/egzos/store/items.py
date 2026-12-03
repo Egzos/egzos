@@ -10,7 +10,7 @@ auto-created, auto-titled thread inside the inbox.
 from __future__ import annotations
 
 import mimetypes
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -252,42 +252,47 @@ class Store:
                 self.replaced(token, old, item)  # after the new one: it holds its bytes
         return item
 
-    def numbered(self, token: Token, node: Node, title: str) -> str:
+    def numbered(self, token: Token, node: Node, title: str, but: str | None = None,
+                 also: Collection[str] = ()) -> str:
         """`title` as a save writes it in `node`: as it is where no text item `token` is shown
         there has it, compared as names are (`name_key`); else with ` (2)` after it, or the
         first number from 2 that leaves it free, cut first where the whole would pass
-        `TITLE_KEEP` (rest.md §4.4). A caller shown nothing there keeps its title."""
+        `TITLE_KEEP` (rest.md §4.4). A caller shown nothing there keeps its title. The item
+        `but` is not counted; the keys in `also` count as taken (titles an act writes beside)."""
         read = self.read
         if read is None:
             return title
         titled: dict[str, list[ContextItem]] = {}
         for i in self.backend.query([node.id], kinds=BODY_KINDS):
-            if isinstance(has := i.content.get("auto_title"), str):
+            if i.id != but and isinstance(has := i.content.get("auto_title"), str):
                 titled.setdefault(name_key(has), []).append(i)
 
         def taken(candidate: str) -> bool:
-            return any(read(token, i, node) for i in titled.get(name_key(candidate), ()))
+            return name_key(candidate) in also or any(
+                read(token, i, node) for i in titled.get(name_key(candidate), ()))
 
         if not taken(title):
             return title
-        for n in range(2, len(titled) + 3):  # one of that many candidates is free
+        for n in range(2, len(titled) + len(also) + 3):  # one of that many candidates is free
             tail = f" ({n})"
             candidate = title[:TITLE_KEEP - len(tail)].rstrip() + tail
             if not taken(candidate):
                 return candidate
         return title
 
-    def named(self, token: Token, node: Node, name: str) -> list[ContextItem]:
+    def named(self, token: Token, node: Node, name: str,
+              but: str | None = None) -> list[ContextItem]:
         """The files `token` is shown in `node` that have `name`, as the names of two places are
         compared (`name_key`): the live artifacts whose scope it is that a read of one item
         serves that token (`read`: never a quarantined one, and none without `fetch` there). A
-        file its caller is not shown is not counted: no answer tells of one (rest.md §4.4)."""
+        file its caller is not shown is not counted: no answer tells of one (rest.md §4.4). The
+        item `but`, one being moved, is never counted against itself."""
         read = self.read
         if read is None:
             return []
         key = name_key(name)
         return [i for i in self.backend.query([node.id], kinds=["artifact"])
-                if isinstance(held := i.content.get("filename"), str)
+                if i.id != but and isinstance(held := i.content.get("filename"), str)
                 and name_key(held) == key and read(token, i, node)]
 
     # -- read -----------------------------------------------------------------------------

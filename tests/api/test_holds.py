@@ -21,7 +21,7 @@ from egzos.store import deleted
 from egzos.store.deleted import agent_file, deletable, held
 
 c, door, sign, places = at_door.c, at_door.door, at_door.sign, at_door.places
-_confirmed, _copy = at_door._confirmed, at_door._copy
+_confirmed, _copy, KW = at_door._confirmed, at_door._copy, at_door.KW
 
 DATA = b"an agent's file\n"
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -42,6 +42,13 @@ def _file(c, door, headers, scope, *, keep=False):
     item_id = item.json()["item"]["id"]
     assert not keep or c.backend.upload_of(item_id)["promoted"] is True
     return item_id
+
+
+def _apart(c, place):
+    """A thread of its own under `place`, for one copy: two files in one place do not have the
+    same name (rest.md §4.4), and a copy keeps its source's."""
+    parent = c.backend.get_node(getattr(place, "id", place))
+    return c.nodes.create("thread", f"t{next(NAMES)}", parent, token=c.owner, **KW).id
 
 
 def _naming(c):
@@ -89,19 +96,19 @@ def _case(name, c, door, sign, places, older_agent_file):
     if name == "an agent's kept file a person promoted":
         _confirmed(door, f"/v1/items/{kept}/promote", alice)
         return kept
-    copy = _copy(door, agent, kept, a.id)["item"]["id"]
+    copy = _copy(door, agent, kept, _apart(c, a.id))["item"]["id"]
     if name == "an agent's copy of it":
         return copy
     if name == "an agent's copy of it after a person promoted it":
         _confirmed(door, f"/v1/items/{kept}/promote", alice)
         return copy
     if name == "a person's copy of an agent's copy of it":
-        return _copy(door, alice, copy, a.id)["item"]["id"]
-    persons = _copy(door, alice, kept, a.id)["item"]["id"]
+        return _copy(door, alice, copy, _apart(c, a.id))["item"]["id"]
+    persons = _copy(door, alice, kept, _apart(c, a.id))["item"]["id"]
     if name == "a person's copy of it":
         return persons
     if name == "an agent's copy of a person's copy of it":
-        return _copy(door, agent, persons, a.id)["item"]["id"]
+        return _copy(door, agent, persons, _apart(c, a.id))["item"]["id"]
     parked = _copy(door, agent, kept, b.id)  # it widens, so a person approves it
     return _confirmed(door, f"/v1/pending/{parked['proposal']}/approve", alice)["item"]["id"]
 
@@ -129,7 +136,7 @@ def test_a_removed_file_is_an_agents_where_an_agent_kept_or_copied_it_and_no_per
 def test_a_copy_with_no_entry_of_its_own_or_whose_chain_leaves_the_set_or_loops_is_no_agents(
         c, door, sign, places, shape):
     kept = _file(c, door, sign("helper"), places[0].id, keep=True)
-    made = _copy(door, sign("helper"), kept, places[0].id)["item"]["id"]
+    made = _copy(door, sign("helper"), kept, _apart(c, places[0].id))["item"]["id"]
     item = _naming(c)[made]
     if shape == "no copy entry":  # an item naming a source, which no copy of the door made
         item = ContextItem.from_dict({**item.to_dict(), "id": "i-hand"})
@@ -150,7 +157,7 @@ def test_only_items_hold_an_address_and_a_removed_agents_file_holds_nothing(
         c, door, sign, places):
     a, _, _ = places
     kept = _file(c, door, sign("helper"), a.id, keep=True)
-    copy = _copy(door, sign("helper"), kept, a.id)["item"]["id"]
+    copy = _copy(door, sign("helper"), kept, _apart(c, a.id))["item"]["id"]
     assert held(c.backend, SHA, but=kept) is True  # a live copy
     _remove(door, sign, copy)
     assert held(c.backend, SHA, but=kept) is False and held(c.backend, SHA) is True
@@ -173,8 +180,8 @@ def test_the_move_asks_of_the_removed_artifact_and_reads_only_the_places_lookups
         c, door, sign, places, monkeypatch):
     a = places[0].id
     kept = _file(c, door, sign("helper"), a, keep=True)
-    copy = _copy(door, sign("helper"), kept, a)["item"]["id"]
-    again = _copy(door, sign("helper"), copy, a)["item"]["id"]
+    copy = _copy(door, sign("helper"), kept, _apart(c, a))["item"]["id"]
+    again = _copy(door, sign("helper"), copy, _apart(c, a))["item"]["id"]
     _remove(door, sign, kept, copy, again)
     item, reads, upload_of = _naming(c)[again], [], c.backend.upload_of
     monkeypatch.setattr(c.backend, "upload_of", lambda i: reads.append(i) or upload_of(i))
@@ -195,7 +202,7 @@ def test_a_lookup_that_fails_keeps_the_bytes_and_is_logged_once_by_its_kind_alon
         c, door, sign, places, caplog, monkeypatch, fails):
     a, _, _ = places
     kept = _file(c, door, sign("helper"), a.id, keep=True)
-    copy = _copy(door, sign("helper"), kept, a.id)["item"]["id"]
+    copy = _copy(door, sign("helper"), kept, _apart(c, a.id))["item"]["id"]
     _remove(door, sign, kept, copy)
     item = _naming(c)[copy]
     assert deletable(c.backend, SHA, removing=item) is True
