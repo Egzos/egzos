@@ -645,10 +645,12 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    challenge, at most one proceeds past it, as §6's grant spend:
    - finds the challenge live, unspent and **bound to this request**: the same principal (the
      `Token.id`, or the provider token's `sub` and `client_id`), the same act, subject and destination,
-     and the same audience delta, recomputed now; and, **a1p** (v0.7 §AK, not running), on an act on
-     an item (a promote, a tombstone or a rename that takes the confirm, a move or copy's confirm,
-     and an approve, for each item its proposal names), the item's `lifecycle.version`, `scope`
-     and `trust.status`, each as the first leg read it: a second leg that finds any of the three
+     and the same audience delta, recomputed now; and, **a1p** (v0.7 §AK; **running** for a
+     promote, a tombstone that takes the confirm, a move or copy's confirm and an approve, and not
+     running for a rename until its code lands), on an act on an item (a promote, a tombstone or a
+     rename that takes the confirm, a move or copy's confirm, and an approve, for each item its
+     proposal names), the item's `lifecycle.version`, `scope` and `trust.status`, each as the
+     first leg read it: a second leg that finds any of the three
      changed concludes `mismatch` and changes nothing, and the person asks again and sees the item
      as it now is. An approve that passes this still meets `container.md` §6's manifest check,
      which binds the items' ids, the target and the audience, and not an item's name. Each act
@@ -667,7 +669,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      lifeboat's and the terminal's approve of a proposal (presence, `identity.md`) is bound the
      same way to each item's `lifecycle.version`, `scope` and `trust.status` as the page that
      armed it read them: changed, it is refused and the proposal stays open (**a1p**, v0.7 §AK,
-     §AV (i); not running). A place's removal is bound to the
+     §AV (i); **running**). A place's removal is bound to the
      node's id, to the ids of every place and item the first leg found, each item's
      `lifecycle.version`, `scope` and `trust.status` as it read them, and the ids of every held or
      orphaned upload of the caller's that names them, and to the set of grants, registrations and

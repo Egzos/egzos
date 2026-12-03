@@ -37,6 +37,7 @@ from egzos._types import (
     UploadRecord,
 )
 from egzos.backends.base import Backend, mutated
+from egzos.confirm import item_binding
 from egzos.ledger import Ledger
 from egzos.model import RING_RANK, ROLE_BUNDLES, ContextItem, Node, Token, canonical, now_iso
 from egzos.store.blobs import ADDRESS_QUERY, _is_digest
@@ -738,7 +739,12 @@ class TrustEngine:
             )
         return {"moved": False, "gate": "pending", "proposal": proposal}
 
-    def execute(self, proposal_id: str, *, token: Token, actor: str) -> dict[str, Any]:
+    def execute(self, proposal_id: str, *, token: Token, actor: str,
+                bound: str | None = None) -> dict[str, Any]:
+        """Carry out an open proposal. `bound`, where a presence page gives it, is the
+        `item_binding` of the proposal's items as the page that armed it read them (rest.md §4.2
+        item 3): read otherwise under the lock, the act is refused before anything is written and
+        the proposal stays open."""
         self._human_only(token, "gate.confirm")
         p = self.backend.get_proposal(proposal_id)
         if not p or p["status"] != "open" or not self.decides_over(token, p):
@@ -756,6 +762,8 @@ class TrustEngine:
             if not to:
                 raise TrustError("target scope no longer exists")
             items = [self.backend.get(x) for x in p["items"]]
+            if bound is not None and item_binding(p["items"], self.backend.get) != bound:
+                raise TrustError("changed since it was armed")
             if any(i and i.status == "quarantined" for i in items):
                 # Quarantined after it was parked: the manifest still matches, but a manifest
                 # holding a quarantined item cannot be approved (step-up spec §11, R5). The

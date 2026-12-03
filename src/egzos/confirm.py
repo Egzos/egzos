@@ -29,7 +29,7 @@ import hashlib
 import json
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -52,7 +52,7 @@ from egzos._ids import ulid
 from egzos._types import ConfirmChallenge, ConfirmCredential, ConfirmState
 from egzos.identity import SKEW_SECONDS
 from egzos.ledger import Ledger
-from egzos.model import Token, now_iso
+from egzos.model import ContextItem, Token, now_iso
 
 #: rest.md §4.2 item 5: a challenge lives `step_up.window_seconds`, never less than this.
 MIN_CHALLENGE_SECONDS = 60
@@ -70,6 +70,23 @@ RP_NAME = "egzos"
 ADD_REASONS = {"button_off": "button_refused", "assertion": "no_proof"}
 REMOVE_REASONS = {"button_off": "button_refused", "assertion": "assertion"}
 CREDENTIAL_NAME_MAX = 64
+
+
+def item_binding(ids: Sequence[str], lookup: Callable[[str], ContextItem | None],
+                 **extra: str | None) -> str:
+    """What a confirm on items is bound to (rest.md §4.2 item 3): each item's id, its
+    `lifecycle.version`, `scope` and `trust.status` as `lookup` reads them now, in the order
+    given (an item `lookup` does not find binds its id alone), and every `extra` that is not
+    None. A second leg that reads any of them changed computes another digest, which concludes
+    `mismatch` as a differing destination does."""
+    items = []
+    for x in ids:
+        item = lookup(x)
+        items.append({"id": x, "version": item.lifecycle.get("version") if item else None,
+                      "scope": item.scope if item else None,
+                      "status": item.status if item else None})
+    bound = {"items": items, **{k: v for k, v in extra.items() if v is not None}}
+    return hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()
 
 
 def _iso(ts: float) -> str:

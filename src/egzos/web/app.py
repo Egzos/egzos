@@ -61,6 +61,7 @@ from egzos.authz.presence import (
 )
 from egzos.authz.values import same as _same
 from egzos.backends.base import malformed
+from egzos.confirm import item_binding
 from egzos.container import OWNER, Container, passing
 from egzos.model import Node
 from egzos.serving import exact_inline
@@ -372,11 +373,13 @@ class Lifeboat:
 
     # -- the decision, shared by the pending page and the lifeboat-hosted tap ---------------------
     def decide(self, act: dict[str, Any], outcome: str, *, windowed: bool, via: str,
-               version: object = None, shown: int | None = None) -> tuple[str, str]:
+               version: object = None, shown: int | None = None,
+               bound: str | None = None) -> tuple[str, str]:
         """Perform the decision; returns (state, text): the state is what actually happened —
         approved, denied, or invalid for a refusal — so a refusal never reads as a success. A
         promote carries the version that was armed, and an item changed since is refused: the
-        act is the one the person saw (tap spec §2.5)."""
+        act is the one the person saw (tap spec §2.5). A proposal's approve carries `bound`, its
+        items as the armed page read them (rest.md §4.2 item 3), and is refused the same way."""
         token = self.token()
         at = time.strftime("%H:%M:%S")
         closes = self.presence.record(act, via=via, outcome=outcome, windowed=windowed,
@@ -391,7 +394,7 @@ class Lifeboat:
             if outcome not in ("approved", "window"):
                 return "invalid", t("tap.invalid")
             if act["kind"] == "proposal":
-                p = self.c.trust.execute(act["subject"], token=token, actor=OWNER)
+                p = self.c.trust.execute(act["subject"], token=token, actor=OWNER, bound=bound)
                 landed = {i.status for i in (self.c.backend.get(x) for x in p["items"]) if i}
                 trust = ", ".join(sorted(landed)) or "unverified"
                 if closes:
@@ -427,12 +430,21 @@ class Lifeboat:
                 del self.taps[token]
 
 
+def proposal_items(c: Container, pid: str) -> str:
+    """Each item the proposal names, its version, scope and trust status as they read now
+    (rest.md §4.2 item 3): what the approve an arm leads to is bound to."""
+    p = c.backend.get_proposal(pid)
+    return item_binding(p["items"] if p else [], c.backend.get)
+
+
 def proposal_state(c: Container, pid: str) -> str:
-    """A digest of the proposal as the page shows it, its paths as its ids stand (rest.md §4.5):
-    what a pending arm is bound to, so a rename between the presses re-arms."""
+    """A digest of the proposal as the page shows it, its paths as its ids stand (rest.md §4.5),
+    and its items as they read (`proposal_items`): what a pending arm is bound to, so a rename
+    between the presses, or any item changed, re-arms."""
     p = c.backend.get_proposal(pid)
     p = c.trust.proposal_now(p) if p else {}
-    return hashlib.sha256(json.dumps(p, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    shown = {"proposal": p, "items": proposal_items(c, pid)}
+    return hashlib.sha256(json.dumps(shown, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def who_wrote(item) -> str:
@@ -934,6 +946,7 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         # The arm binds to the proposal as it stands: any change between the presses (its items,
         # target or status) is a different state, and the confirm re-arms instead of acting.
         state = proposal_state(boat.c, pid)
+        bound = proposal_items(boat.c, pid)  # read with `state`: what the armed page showed
         if step == "deny":  # one press: deny is the safe direction
             try:
                 boat.outcomes[pid] = boat.decide(act, "denied", windowed=False, via="lifeboat")
@@ -960,7 +973,8 @@ def create_app(boat: Lifeboat, origin: str) -> FastAPI:
         ):
             try:
                 boat.outcomes[pid] = boat.decide(act, "approved", via="lifeboat", shown=shown,
-                                                 windowed=mode == "window" and shown > 0)
+                                                 windowed=mode == "window" and shown > 0,
+                                                 bound=bound)
             except StorageBusy:
                 raise  # the busy page: nothing was decided (rest.md §3)
             except Exception:  # noqa: BLE001 — the tap spec R9 error: decide recorded it
