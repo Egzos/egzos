@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     from egzos.container import Container
 
 #: rest.md §4.6: the words `GET /v1/limits` names, each only once its code runs here and every
-#: condition §4.6 sets for it holds. `items.rename` waits on its route; `scopes.rename` is
+#: condition §4.6 sets for it holds. `items.rename` is named with its route, which moves an
+#: item's version as it writes and whose confirm, like every confirm on an item, is bound to its
+#: version, scope and status (§4.2 item 3); `scopes.rename` is
 #: named with its route, since `GET /v1/pending` renders a proposal's paths from its ids (§4.5);
 #: `scopes.remove` and `scopes.move` are named only on a store that answers the entry that made
 #: a subject (§4.8); `grants.own` is named with the read it names, which lands after every rule
@@ -29,7 +31,7 @@ if TYPE_CHECKING:
 #: copy and an approve, their `replace` and a copy's `name`.
 FEATURES: tuple[DoorFeature, ...] = ("terminals.machine", "grants.own", "scopes.remove",
                                      "scopes.tree", "scopes.move", "scopes.rename",
-                                     "files.names", "files.names.acts")
+                                     "files.names", "files.names.acts", "items.rename")
 #: The words a store must answer the making entry for (§4.6, §4.8).
 BY_MAKER: frozenset[DoorFeature] = frozenset({"scopes.remove", "scopes.move"})
 

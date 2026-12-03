@@ -347,7 +347,8 @@ lands: until then it is §3's refusal, as a path no route declares. The row
 **running** (§4.1 item 5). The row
 `POST /v1/scopes/{id}/move`, its capability and its events included, is **a1p** (v0.7 §AS), and
 **running**. The row `PATCH /v1/scopes/{id}`, its capability and its events included, is **a1p**
-(v0.7 §AK), and **running** (§4.5). The row `PATCH /v1/items/{id}` is **not running** (§4.5).
+(v0.7 §AK), and **running** (§4.5). The row `PATCH /v1/items/{id}`, its capability and its
+events included, is **a1p** (v0.7 §AK, §AV), and **running** (§4.5).
 
 **Two projects or two threads beside each other never bear the same name.** That two threads may
 not, nor two projects, is **decided** (the Chief, 2026-11-30; v0.7 §AQ, #532); the rest of this
@@ -646,8 +647,8 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    - finds the challenge live, unspent and **bound to this request**: the same principal (the
      `Token.id`, or the provider token's `sub` and `client_id`), the same act, subject and destination,
      and the same audience delta, recomputed now; and, **a1p** (v0.7 §AK; **running** for a
-     promote, a tombstone that takes the confirm, a move or copy's confirm and an approve, and not
-     running for a rename until its code lands), on an act on an item (a promote, a tombstone or a
+     promote, a tombstone that takes the confirm, a move or copy's confirm, an approve and a
+     rename), on an act on an item (a promote, a tombstone or a
      rename that takes the confirm, a move or copy's confirm, and an approve, for each item its
      proposal names), the item's `lifecycle.version`, `scope` and `trust.status`, each as the
      first leg read it: a second leg that finds any of the three
@@ -666,7 +667,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
      bound to that id too, and a copy's to the body's `name` as given, or to there being none
      (§4.4; **a1p**, v0.7 §AV (i); **running**); an approve that names a file to replace is bound
      to that id too (§4.4; **a1p**, v0.7 §AV (i); **running**), and an item's rename to the
-     body's new `name` as given and to the `replace` (§4.5; **a1p**, v0.7 §AV (i); not running). The
+     body's new `name` as given and to the `replace` (§4.5; **a1p**, v0.7 §AV (i); **running**). The
      lifeboat's and the terminal's approve of a proposal (presence, `identity.md`) is bound the
      same way to each item's `lifecycle.version`, `scope` and `trust.status` as the page that
      armed it read them: changed, it is refused and the proposal stays open (**a1p**, v0.7 §AK,
@@ -697,7 +698,7 @@ and to every human-only act. **decided** (v0.7 §U); **a1p** the HTTP shape.
    fresh challenge and the act's first-leg fields as they now stand: the new `newly`, where the
    delta changed, and the act's own field where its first leg carries one: `tombstones`,
    `registers`, `signs_in` or `revokes` (**running**), `renames` (**a1p**, v0.7 §AK, running
-   for a place), `removes` (**decided**, v0.7 §AP, **running**), `replaces_file` and `copies_as`
+   for a place and an item), `removes` (**decided**, v0.7 §AP, **running**), `replaces_file` and `copies_as`
    (**a1p**, v0.7 §AV; **running**: `replaces_file` for a move, a copy and an approve,
    `copies_as` for a copy), or `moves` (**a1p**, v0.7 §AS, **running**).
    The ledger says which case it was; the response does not (`capabilities.md` §6 clause 3).
@@ -1274,7 +1275,7 @@ storage (v0.7 §S).
    **a1p**; running at an upload's open, in `egzos_add_file` and in `egzos_upload_open`): no character of category
    Cc, Zl or Zp and none with the Bidi_Control
    property, on every surface that sets an artifact's `content.filename`: an upload's open, the
-   MCP tools, and an item's rename (§4.5, **a1p**, not running), each answering a name that breaks
+   MCP tools, and an item's rename (§4.5, **a1p**, running), each answering a name that breaks
    it with §3's `400` before any lookup, or `invalid_request` in a tool. A name is display data
    only: no store uses it as a path or a key. Two files in one place do not have the same one
    (below, "Two files in one place do not have the same name"; v0.7 §AT; **running**). A name
@@ -1533,10 +1534,10 @@ is saved into a place: `POST /v1/items`, `egzos_remember` and `egzoscore add`; t
 or a copy that lands at once or parks, and at `egzoscore mv` with its `--replace`, and on one that
 takes the confirm, with `replace` and a copy's `name` in the body at the door, and on an approve,
 on its first leg, before its challenge is concluded and where it is carried out, with its `replace`
-(v0.7 §AV); and the hold below, so that no agent's save and no tool replaces a file. **Not
-running** until the Chief's word and their code: an agent's replace, so that nothing it replaced is
-counted (item 1), and `replace` in a tool's arguments. **Not running** until their code lands: the
-rule on an item's rename (§4.5).
+(v0.7 §AV); the rule on an item's rename, with its `replace` (§4.5); and the hold below, so that no
+agent's save and no tool replaces a file. **Not running** until the Chief's word and their code: an
+agent's replace, so that nothing it replaced is counted (item 1), and `replace` in a tool's
+arguments.
 
 - **The same name.** A file's name is its item's `content.filename`. Two names are the same as
   §4 compares the names of two places (v0.7 §AQ (a)); a name is still kept as given.
@@ -1738,9 +1739,8 @@ of removed files (`storage.md` §4, v0.7 §AN):
 
 **a1p**, every clause of this subsection (v0.7 §AK; #404). "A name's shape", "Renaming a place"
 and "A proposal is shown as its ids now stand" are **running**: `PATCH /v1/scopes/{id}` serves
-a place's rename and §4.6 names `scopes.rename`. "Renaming an item" is **not running** until its
-code lands: until then `PATCH /v1/items/{id}` is §3's refusal, as a path no route declares, and
-§4.6 does not name `items.rename`. The `{id}` in each path is an id, never a path tail, so §3's
+a place's rename and §4.6 names `scopes.rename`. "Renaming an item" is **running** too:
+`PATCH /v1/items/{id}` serves an item's rename and §4.6 names `items.rename`. The `{id}` in each path is an id, never a path tail, so §3's
 `ambiguous` never arises on these routes.
 
 **A name's shape.** A place's name, made or renamed on any surface (`NodeService.create` and the
@@ -1765,7 +1765,7 @@ is added on which type sits under which (v0.7 §AK). A tail naming two places th
 refused as ambiguous (§3).
 
 **Renaming an item: a person's act, as a tombstone is** (§4). `PATCH /v1/items/{id}` with
-`{"name", "confirm"?}` → `{"item": <item>}`.
+`{"name", "confirm"?, "replace"?}` → `{"item": <item>}`.
 
 - **Needs** an `interactive` principal holding `organize` and `fetch` where the item sits: the
   answer carries the item as stored, and a name is given by someone who reads what it names. A
@@ -1807,7 +1807,7 @@ refused as ambiguous (§3).
   writes nothing, moves no version, and appends one `context.fetch` whose `subject` is the item
   and whose `items` names it, as `GET /v1/items/{id}` does (§4.1 item 3), in place of
   `item.rename`: the answer serves the item, so the entry is a read of it and not a probe's.
-- **A taken name** (v0.7 §AV (g); **a1p**; not running). After every refusal above it and never
+- **A taken name** (v0.7 §AV (g); **a1p**; running). After every refusal above it and never
   before, on the first leg and in the second leg's step before its challenge is concluded, so it
   opens and spends no challenge: an artifact renamed to the name of another file its caller is
   shown in its place, as §4.4 compares them, the item itself never counted, is not renamed, and
@@ -1925,7 +1925,7 @@ word's code runs.
   not served without both. `scopes.rename` is named only where `GET /v1/pending` renders a
   proposal's paths from its ids as they stand (§4.5): the route is not served without it, so no
   proposal parked before a rename shows a name a place no longer bears. Both run, so this door
-  names `scopes.rename`, and not `items.rename` (**a1p**, running). A client ignores a word it
+  names `scopes.rename` and `items.rename` (**a1p**, running). A client ignores a word it
   does not know.
   `grants.own` (§4.3's `GET /v1/grant`) is named only once its code runs, and only where the door
   runs every rule §4.3 says lands with that read and keeps §4.5's rule on a place's name (v0.7
