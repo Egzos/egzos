@@ -65,3 +65,35 @@ def test_egzoscore_mv_replace_on_a_widening_move_is_refused_before_anything_move
         1, "a file named 'a.pdf' is already there; nothing was moved")
     c = Container(home)
     assert not c.backend.list_proposals() and c.store.get(there.id) is not None
+
+
+def test_egzoscore_trust_approve_refuses_a_taken_name_and_keeps_the_proposal_open(
+        home, tmp_path, capsys, monkeypatch):
+    from egzos.authz.presence import Presence
+
+    c = Container(home)
+    token = c.require_token()
+    root = c.nodes.user_root()
+    a, b = (c.nodes.create("project", n, root, token=token, **KW) for n in "ab")
+    c.identity.grant_user("bob", name="Bob", role="reader", scopes=[b.id], **KW)
+    (tmp_path / "a.pdf").write_bytes(b"one")
+    item = c.store.add(file=tmp_path / "a.pdf", scope=a, token=token, **KW)
+    agent = c.auth.mint(principal="client", owner=OWNER, client="bot", role="operator",
+                        scopes=["*"], actor=OWNER, by_principal="interactive")
+    pid = c.trust.move(item, b, token=agent, actor="bot")["proposal"]["id"]
+    c.store.add(file=tmp_path / "a.pdf", scope=b, token=token, **KW)  # after it was parked
+    c.close()
+
+    def require(self, act, *, decide=None, **kw):
+        decide("approved", False, None)
+        return "approved"
+
+    monkeypatch.setattr(Presence, "require", require)
+    code, out = _run(capsys, ["--json", "trust", "approve", pid])
+    assert (code, json.loads(out)) == (
+        1, {"error": "a file of that name is already there; nothing was moved or copied"})
+    after = Container(home)
+    assert after.backend.get_proposal(pid)["status"] == "open"
+    assert after.store.get(item.id).scope == a.id
+    step = [e["details"] for e in after.ledger.tail(20) if e["event"] == "step_up"][-1]
+    assert (step["outcome"], step["reason"]) == ("closed", "refused")

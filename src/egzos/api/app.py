@@ -105,7 +105,7 @@ from egzos.store.uploads import (
     valid_open,
 )
 from egzos.store.uploads import person_of as opener_of
-from egzos.trust import HumanOnly, TrustError
+from egzos.trust import ApproveNameTaken, HumanOnly, TrustError
 
 log = logging.getLogger(__name__)
 
@@ -1278,6 +1278,8 @@ def create_app(
                         else:
                             c.trust.deny(proposal_id, token=token, actor=token.owner)
                             outcome = "denied"
+                    except ApproveNameTaken:
+                        raise  # answered out of the block, so the confirm it spent rolls back
                     except TrustError as e:
                         current = c.backend.get_proposal(proposal_id)
                         if current is None or current["status"] != "stale":
@@ -1286,6 +1288,9 @@ def create_app(
         except (Refused, HumanOnly):
             d.probe(token, proposal_id)
             return refusal()
+        except ApproveNameTaken as e:  # §4.4: nothing moved, and the proposal stays open
+            d.probe(token, proposal_id)
+            return _json(409, {"error": "name_taken", "replace": e.replace})
         if outcome is None:
             return first_leg(
                 token, act=act, subject=proposal_id, destination=bound(), delta=widens,
