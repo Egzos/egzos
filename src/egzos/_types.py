@@ -241,7 +241,8 @@ CONTRACT_VERSION: str = "1.1"
 #: beyond the set as release 0.2.0 served it. A door names a word only once its code runs, and
 #: only where every condition §4.6 sets for it holds; a client ignores a word it does not know.
 DoorFeature = Literal["terminals.machine", "items.rename", "scopes.rename", "grants.own",
-                      "scopes.remove", "scopes.tree", "scopes.move", "files.names"]
+                      "scopes.remove", "scopes.tree", "scopes.move", "files.names",
+                      "files.names.acts"]
 DOOR_FEATURES: tuple[DoorFeature, ...] = get_args(DoorFeature)
 
 

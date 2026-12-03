@@ -1244,7 +1244,11 @@ def create_app(
         token: Token = request.state.token
         origin = origin_of(request)
         _only(request.query_params, set())
-        proof = presented(await optional_body(request))
+        # §4.4: an approve takes `replace`, a file's id; a denial takes none.
+        body = await _object(request, {"confirm"} | ({"replace"} if act == "approve" else set()),
+                             set(), optional=True)
+        replace = _str(body["replace"], limit=64) if "replace" in body else None
+        proof = presented(body)
         p = c.backend.get_proposal(proposal_id)
         if (token.principal != "interactive" or p is None or p["status"] != "open"
                 or not c.trust.decides_over(token, p)):
@@ -1254,26 +1258,48 @@ def create_app(
         # delta; a denial changes nobody's view (§4.2 item 1; a1r on #289).
         widens = list(p.get("audience_delta") or []) if act == "approve" else []
 
-        def bound() -> str | None:
-            # An approve is bound to each item the proposal names as it reads now (§4.2 item 3).
-            return item_binding(p["items"], c.store.get) if act == "approve" else None
+        def leg() -> tuple[str | None, dict[str, Any]]:
+            """Under the caller's lock: the names the approve meets (§4.4), and what the confirm
+            binds and the first leg shows: each item the proposal names as it reads now, and the
+            file it replaces (§4.2 item 3). A denial binds none of it."""
+            if act != "approve":
+                return None, {}
+            old = c.trust.approve_names(proposal_id, token, replace)
+            shown = {} if old is None else {
+                "replaces_file": {"item": old.id, "name": old.content.get("filename")}}
+            return item_binding(p["items"], c.store.get,
+                                replace=old.id if old else None), shown
 
         if proof is None:
-            return first_leg(
-                token, act=act, subject=proposal_id, destination=bound(), delta=widens,
-                origin=origin
-            )
+            try:
+                with c.backend.atomic():  # it only reads, under the lock a write would take
+                    bound, shown = leg()
+            except ApproveNameTaken as e:  # §4.4: a taken name opens no challenge
+                d.probe(token, proposal_id)
+                return _json(409, {"error": "name_taken", "replace": e.replace})
+            except TrustError:
+                d.probe(token, proposal_id)
+                return refusal()
+            return first_leg(token, act=act, subject=proposal_id, destination=bound,
+                             delta=widens, origin=origin, **shown)
         outcome: str | None = None
         result: dict[str, Any] = {}
         try:
             with c.backend.atomic():
+                try:  # the names before the challenge is concluded: a taken one spends nothing
+                    bound, shown = leg()
+                except ApproveNameTaken:
+                    raise
+                except TrustError as e:
+                    raise Refused from e
                 reason = c.confirm.conclude(token, proof, act=act, subject=proposal_id,
-                                            destination=bound(),
+                                            destination=bound,
                                             delta=[m["token"] for m in widens], origin=origin)
                 if reason is None:
                     try:
                         if act == "approve":
-                            result = c.trust.execute(proposal_id, token=token, actor=token.owner)
+                            result = c.trust.execute(proposal_id, token=token, actor=token.owner,
+                                                     replace=replace)
                             outcome = "executed"
                         else:
                             c.trust.deny(proposal_id, token=token, actor=token.owner)
@@ -1292,10 +1318,8 @@ def create_app(
             d.probe(token, proposal_id)
             return _json(409, {"error": "name_taken", "replace": e.replace})
         if outcome is None:
-            return first_leg(
-                token, act=act, subject=proposal_id, destination=bound(), delta=widens,
-                origin=origin
-            )
+            return first_leg(token, act=act, subject=proposal_id, destination=bound,
+                             delta=widens, origin=origin, **shown)
         if outcome == "executed":
             # A move's item is where it went; a copy's is the new one, not its source.
             made = result.get("copies") or p["items"]

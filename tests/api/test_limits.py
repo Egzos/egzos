@@ -81,7 +81,7 @@ def test_every_valid_token_reads_what_the_door_serves_and_the_read_is_recorded(
     assert r.json() == {"contract": "1.1",
                         "features": ["terminals.machine", "grants.own", "scopes.remove",
                                      "scopes.tree", "scopes.move", "scopes.rename",
-                                     "files.names"],
+                                     "files.names", "files.names.acts"],
                         "upload_max_bytes": 100 * 1024 * 1024, "inline_max_bytes": 64 * 1024,
                         "uploads_held_max": 16, "agent_uploads_held_max": 4,
                         "file_call_max_bytes": 131072, "agent_kept_max_bytes": 1 << 30}
@@ -104,13 +104,19 @@ def test_the_removal_word_is_named_only_where_the_store_answers_who_made_a_thing
     monkeypatch.setattr(c.backend, "deleted_ready", lambda role=None: False)  # §4.6, §4.8
     r = door.get("/v1/limits", headers={"Authorization": f"Bearer {callers[min(callers)][0]}"})
     assert r.json()["features"] == ["terminals.machine", "grants.own", "scopes.tree",
-                                    "scopes.rename", "files.names"]
+                                    "scopes.rename", "files.names", "files.names.acts"]
+
+
+def test_the_door_names_files_names_acts(c, door):
+    # §4.6: the rule runs on a move, a copy and an approve, with their `replace`.
+    body = door.get("/v1/limits", headers={"Authorization": f"Bearer {c.owner.secret}"}).json()
+    assert "files.names.acts" in body["features"] and "items.rename" not in body["features"]
 
 
 def test_no_item_rename_word_is_named_before_its_route_runs():
     # §4.6: a word only once its code runs. The place's rename runs here; the item's does not.
     assert FEATURES == ("terminals.machine", "grants.own", "scopes.remove", "scopes.tree",
-                        "scopes.move", "scopes.rename", "files.names")
+                        "scopes.move", "scopes.rename", "files.names", "files.names.acts")
     assert set(FEATURES) <= set(t.DOOR_FEATURES)
 
 
