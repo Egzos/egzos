@@ -31,7 +31,10 @@ def _store(tmp_path: Path, *, config: dict | None = None) -> Store:
     nodes = NodeService(backend, ledger)
     nodes.ensure_roots(actor=OWNER, principal="interactive")
     blobs = BlobStore(tmp_path / "blobs")
-    return Store(backend, ledger, nodes, blobs, config=config)
+    store = Store(backend, ledger, nodes, blobs, config=config)
+    # this fixture stands in for the trust engine: every caller covers every place
+    store.covers = lambda token, node: True
+    return store
 
 
 def _token() -> Token:

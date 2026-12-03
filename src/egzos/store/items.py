@@ -140,7 +140,7 @@ class Store:
         # text nor what was checked first tells the two apart (capabilities.md §6 clause 1).
         anchor = scope if opened_thread is None else self.nodes.inbox()
         covers = self.covers
-        uncovered = covers is not None and anchor is not None and not covers(token, anchor)
+        uncovered = anchor is not None and (covers is None or not covers(token, anchor))
         if not token.has("remember") or uncovered:
             raise StoreError("scope not found")  # silence-not-errors
 
@@ -208,7 +208,7 @@ class Store:
             landing = opened_thread.parent if opened_thread is not None else scope.id
             current = None if landing is None else self.backend.get_node(landing)
             covers_now = self.covers_now or covers
-            if current is None or (covers_now is not None and not covers_now(token, current)):
+            if current is None or covers_now is None or not covers_now(token, current):
                 raise StoreError("scope not found")
             # rest.md §4.4: a file's name against the files its writer is shown there, read
             # under the lock in which it is written; before a byte of it is put.

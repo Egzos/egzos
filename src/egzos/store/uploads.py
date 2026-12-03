@@ -1104,7 +1104,7 @@ class Uploads:
         a save naming it would replace it: never where two or more have the name. A caller that
         may not write there, its grant read again, meets nothing: the write's refusal answers."""
         covers = self.store.covers_now or self.store.covers
-        if not token.has("remember") or (covers is not None and not covers(token, node)):
+        if not token.has("remember") or covers is None or not covers(token, node):
             return None
         named = self.store.named(token, node, name)
         if not named:

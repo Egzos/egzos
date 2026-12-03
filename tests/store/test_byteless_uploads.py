@@ -20,7 +20,7 @@ from egzos._ids import ulid
 from egzos.identity import principal_id
 from egzos.ledger import Ledger
 from egzos.model import Node, Token
-from egzos.store.items import Store, StoreError
+from egzos.store.items import FileNameTaken, Store, StoreError
 from egzos.store.nodes import NodeService
 from egzos.store.uploads import AGENT_BYTELESS_MAX, MAX_HELD, TooManyBytes, TooManyUploads, Uploads
 
@@ -149,4 +149,35 @@ def test_an_open_is_refused_where_nothing_judges_who_covers_its_place(make_backe
     with pytest.raises(StoreError):
         uploads.open(ALICE, scope=PLACE, **SHAPE)
     assert ledger.verify()["entries"] == before
+
+
+def test_a_write_is_refused_where_nothing_judges_who_covers_its_place(make_backend, blobs):
+    """rest.md §4.8: a write lands nowhere a store given nothing to judge coverage with is asked
+    to put it, since such a store covers no caller; it writes no item and no entry."""
+    backend = make_backend()
+    backend.put_node(PLACE)
+    ledger = Ledger(backend)
+    store = Store(backend, ledger, NodeService(backend, ledger), blobs)  # given no coverage check
+    before = ledger.verify()["entries"]
+    with pytest.raises(StoreError):
+        store.add(body="text", kind="memory", scope=PLACE, token=ALICE, actor=ALICE.owner,
+                  principal=ALICE.principal)
+    assert ledger.verify()["entries"] == before
+    assert backend.query([PLACE.id]) == []
+
+
+def test_a_name_meets_nothing_where_nothing_judges_who_covers_its_place(
+        make_backend, blobs, tmp_path):
+    """rest.md §4.4: a save's name meets no file in a place whose store was given nothing to
+    judge coverage with, as it meets none where its caller does not cover the place."""
+    uploads = _uploads(make_backend, blobs)
+    store = uploads.store
+    store.read = lambda token, item, node: True  # every file there is shown to its caller
+    path = tmp_path / "n"
+    path.write_bytes(DATA)
+    store.add(file=path, scope=PLACE, token=ALICE, actor=ALICE.owner, principal=ALICE.principal)
+    with pytest.raises(FileNameTaken):  # judged, the name is taken there
+        uploads.held(ALICE, PLACE, "n")
+    store.covers = None  # given nothing to judge coverage with
+    assert uploads.held(ALICE, PLACE, "n") is None
 
