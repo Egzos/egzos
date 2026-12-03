@@ -273,11 +273,11 @@ def test_a_failure_mid_execute_moves_nothing(box: Container, monkeypatch):
     before = len(box.ledger.tail(1000))
     real, calls = box.trust._do_move, []
 
-    def fail_on_second(item, to, actor, token):
+    def fail_on_second(item, to, actor, token, **kw):
         calls.append(item.id)
         if len(calls) == 2:
             raise OSError("disk went away")
-        real(item, to, actor, token)
+        real(item, to, actor, token, **kw)
 
     monkeypatch.setattr(box.trust, "_do_move", fail_on_second)
     with pytest.raises(OSError):

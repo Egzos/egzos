@@ -817,11 +817,12 @@ class TrustEngine:
         return {"moved": False, "gate": "pending", "proposal": proposal}
 
     def execute(self, proposal_id: str, *, token: Token, actor: str,
-                bound: str | None = None) -> dict[str, Any]:
+                bound: str | None = None, replace: str | None = None) -> dict[str, Any]:
         """Carry out an open proposal. `bound`, where a presence page gives it, is the
         `item_binding` of the proposal's items as the page that armed it read them (rest.md §4.2
         item 3): read otherwise under the lock, the act is refused before anything is written and
-        the proposal stays open."""
+        the proposal stays open. `replace`, a file's id, counts only where the proposal names one
+        item (rest.md §4.4): that file is removed once the item has landed, in the same step."""
         self._human_only(token, "gate.confirm")
         p = self.backend.get_proposal(proposal_id)
         if not p or p["status"] != "open" or not self.decides_over(token, p):
@@ -864,23 +865,26 @@ class TrustEngine:
                 proposer = (p.get("proposed_by") or {}).get("principal", "client")
                 reset = []
                 taken: set[str] = set()  # a second item meets the name the first one took
+                one = replace if len(p["items"]) == 1 else None
                 # Every move, the status and the chain entry land together: a failure on item k
                 # rolls back items 1…k-1 too, so a failed approval has moved nothing.
                 for item in items:
                     if not item:
                         continue
                     try:  # rest.md §4.4: each item's name, just before it lands
-                        _old, named = self.named_into(item.id, to.id, token, offer=False,
-                                                      copy=p.get("kind") == "copy", taken=taken)
+                        old, named = self.named_into(item.id, to.id, token, replace=one,
+                                                     offer=one is not None,
+                                                     copy=p.get("kind") == "copy", taken=taken)
                     except FileNameTaken as e:
                         raise ApproveNameTaken(e.replace) from e
                     if p.get("kind") == "copy":
                         # A copy is a new write: it lands unverified whoever proposed it.
-                        copies.append(self._do_copy(item, to, actor, token, named=named).id)
+                        copies.append(self._do_copy(item, to, actor, token, named=named,
+                                                    replaces=old).id)
                         continue
                     if self._reset_if_agent_run(item, proposer):
                         reset.append(item.id)
-                    self._do_move(item, to, actor, token)
+                    self._do_move(item, to, actor, token, replaces=old)
                 p["status"] = "executed"
                 p["executed_at"] = now_iso()
                 p["approved_by"] = actor
@@ -900,6 +904,39 @@ class TrustEngine:
             raise TrustError("manifest changed since the proposal was made — re-propose")
         # A copy's caller learns the new items, which the stored proposal does not name.
         return {**p, "copies": copies} if copies else p
+
+    def approve_names(self, proposal_id: str, token: Token,
+                      replace: str | None = None) -> ContextItem | None:
+        """rest.md §4.4: what an approve of the open proposal `proposal_id` by `token` meets in
+        its target, read under the caller's write lock and writing nothing, before any confirm
+        is concluded. The proposal, its target and its items are read again by their ids. One
+        that is quarantined or stale meets nothing here: `execute` gives its own answer. Else
+        each item is checked as `execute` checks it, a second item meeting the first:
+        `ApproveNameTaken` for a taken name, with the file's id where the approver could replace
+        it and the proposal names one item; the file `replace` names, where it counts; or None."""
+        self._human_only(token, "gate.confirm")
+        self._still_open(proposal_id, token)
+        p = self.backend.get_proposal(proposal_id)
+        to = self.backend.get_node(p["to"]) if p else None
+        if p is None or to is None:
+            raise TrustError("no open proposal with that id")
+        items = [self.backend.get(x) for x in p["items"]]
+        if any(i and i.status == "quarantined" for i in items) or self._stale_reason(p, items, to):
+            return None
+        one = len(p["items"]) == 1
+        taken: set[str] = set()
+        found = None
+        for item in items:
+            if not item:
+                continue
+            try:
+                old, _named = self.named_into(item.id, to.id, token,
+                                              replace=replace if one else None, offer=one,
+                                              copy=p.get("kind") == "copy", taken=taken)
+            except FileNameTaken as e:
+                raise ApproveNameTaken(e.replace) from e
+            found = old or found
+        return found
 
     def _stale_reason(self, p: dict[str, Any], items: list[ContextItem | None],
                       to: Node) -> str | None:
