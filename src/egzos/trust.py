@@ -41,7 +41,8 @@ from egzos.confirm import item_binding
 from egzos.ledger import Ledger
 from egzos.model import RING_RANK, ROLE_BUNDLES, ContextItem, Node, Token, canonical, now_iso
 from egzos.store.blobs import ADDRESS_QUERY, _is_digest
-from egzos.store.nodes import NodeService
+from egzos.store.items import FileNameTaken
+from egzos.store.nodes import NodeService, name_key
 from egzos.store.uploads import Uploads
 
 #: What a page says for an end of a proposal whose place is gone, in place of any name.
@@ -155,6 +156,11 @@ class TrustEngine:
         # rest.md §4.4 item 3: whether an agent's file is kept at once here, the uploads' own
         # gate (`Uploads.keeps`), wired by the container. Unwired, no upload's record is read.
         self.kept: Callable[[], bool] = lambda: False
+        # rest.md §4.4, v0.7 §AV: the name rule where a move or a copy lands, wired by the
+        # container (`Uploads.held`, `Uploads.replaced`, `Store.numbered`); unwired, none.
+        self.held: Callable[..., ContextItem | None] | None = None
+        self.replaced: Callable[[Token, ContextItem, ContextItem], None] | None = None
+        self.numbered: Callable[..., str] | None = None
 
     # -- coverage & audience -----------------------------------------------------------------
     def covers(self, token: Token, node: Node) -> bool:
@@ -603,8 +609,10 @@ class TrustEngine:
             raise TrustError(_MOVE_REFUSED)  # the floor's text: the branch is not disclosed
         return frm, delta
 
-    def move(self, item: ContextItem, to: Node, *, token: Token, actor: str) -> dict[str, Any]:
-        """cp/mv landing at a different audience halts at the gate (v0.3 §5). Inward = instant."""
+    def move(self, item: ContextItem, to: Node, *, token: Token, actor: str,
+             replace: str | None = None) -> dict[str, Any]:
+        """cp/mv landing at a different audience halts at the gate (v0.3 §5). Inward = instant.
+        A taken file name: `FileNameTaken` (`named_into`); `replace` counts on a silent move."""
         frm, delta = self.gate(item, to, token=token)
         outward = RING_RANK.get(to.type, -1) > RING_RANK.get(frm.type, -1)
 
@@ -612,8 +620,9 @@ class TrustEngine:
             # Zero audience delta (true solo — counting agents) → instant, silently logged.
             with self.backend.atomic():  # the move and its gate entry, together
                 item = self._fresh(item)
+                old, _ = self.named_into(item.id, to.id, token, replace=replace)
                 reset = self._reset_if_agent_run(item, token.principal)
-                self._do_move(item, to, actor, token)
+                self._do_move(item, to, actor, token, replaces=old)
                 self.ledger.append(
                     "gate.pass.silent",
                     actor=actor,
@@ -632,13 +641,18 @@ class TrustEngine:
         # behind the presence tap, or the REST door's inline confirm, `move_confirmed`).
         return self._park(item, frm, to, token, actor, delta, reason="audience widens")
 
-    def copy(self, item: ContextItem, to: Node, *, token: Token, actor: str) -> dict[str, Any]:
+    def copy(self, item: ContextItem, to: Node, *, token: Token, actor: str,
+             replace: str | None = None, name: str | None = None) -> dict[str, Any]:
         """A copy is a new item at the destination, derived from the source, through the same
-        gate as a move (v0.7 §V): silent when nobody new would see it, parked when they would."""
+        gate as a move (v0.7 §V): silent when nobody new would see it, parked when they would.
+        Held to the name rule as a move is (`named_into`); a copied note gets a number."""
         frm, delta = self.gate(item, to, token=token, act="copy")
         if not delta:
             with self.backend.atomic():
-                new = self._do_copy(self._fresh(item), to, actor, token)
+                item = self._fresh(item)
+                old, named = self.named_into(item.id, to.id, token, replace=replace, name=name,
+                                             copy=True)
+                new = self._do_copy(item, to, actor, token, named=named, replaces=old)
                 self.ledger.append(
                     "gate.pass.silent",
                     actor=actor,
@@ -683,6 +697,51 @@ class TrustEngine:
         self._do_move(item, to, actor, token)
         return item
 
+    def named_into(self, item_id: str, to_id: str, token: Token, *, replace: str | None = None,
+                   name: str | None = None, copy: bool = False, offer: bool = True,
+                   taken: set[str] | None = None) -> tuple[ContextItem | None, dict[str, Any]]:
+        """rest.md §4.4, v0.7 §AV: what a move or a copy of the item `item_id` into the place
+        `to_id` meets there, under the caller's write lock, the place and the item read by their
+        ids and the place's coverage read again (a place no longer covered: `TrustError`). For an
+        artifact with a name: `FileNameTaken` where a file `token` is shown there has it, with
+        that file's id where a person may replace it (never with `offer` False, never a copy's
+        own source); else the file `replace` names, to remove once the act has landed, or None.
+        A copied text item's title gets a save's number; a moved one keeps its own, and a move
+        into the item's own place is not checked. The second value is what the copy writes in
+        its content. `taken` holds the keys of names written beside it in the same act."""
+        node = self.backend.get_node(to_id)
+        if node is None:
+            raise TrustError("not found")
+        to = self._landing(node, token)
+        item = self.backend.get(item_id)
+        if item is None:
+            raise TrustError("not found")
+        if not copy and to.id == item.scope:
+            return None, {}
+        if item.kind == "artifact":
+            fname = name if name is not None else item.content.get("filename")
+            if not isinstance(fname, str) or self.held is None:
+                return None, {}
+            old = self.held(token, to, fname, replace, but=None if copy else item.id,
+                            offer=offer and token.principal == "interactive",
+                            never=item.id if copy else None, writer=False)
+            if taken is not None:
+                if name_key(fname) in taken:
+                    raise FileNameTaken(None)
+                taken.add(name_key(fname))
+            return old, {"filename": name} if name is not None else {}
+        if not copy:
+            return None, {}  # a moved note keeps its title: nothing is renamed by a move
+        title = name if name is not None else item.content.get("auto_title")
+        if not isinstance(title, str) or self.numbered is None:
+            return None, {}
+        new = self.numbered(token, to, title, also=taken or ())
+        if taken is not None:
+            taken.add(name_key(new))
+        if name is not None:
+            return None, {"auto_title": new, "title_engine": "person"}
+        return None, {"auto_title": new} if new != title else {}
+
     def _fresh(self, item: ContextItem, *, refusal: str = "") -> ContextItem:
         """The item as it stands now, read under the caller's write lock: what the gate checked
         before the lock is checked again, so a quarantine or a move that landed in between is
@@ -726,6 +785,9 @@ class TrustEngine:
             "created_at": now_iso(),
         }
         with self.backend.atomic():  # the proposal and its entry, together (GHSA-2478-6jv5-83ff)
+            # rest.md §4.4: no proposal is parked that would meet a taken name; a proposal
+            # carries no replace, so none is offered here, to anyone.
+            self.named_into(item.id, to.id, token, copy=kind == "copy", offer=False)
             self.backend.put_proposal(proposal)
             self.ledger.append(
                 "gate.propose",
@@ -913,7 +975,10 @@ class TrustEngine:
         fresh = self.refresh(token)
         return fresh is not None and self.covers(fresh, node)
 
-    def _do_move(self, item: ContextItem, to: Node, actor: str, token: Token) -> None:
+    def _do_move(self, item: ContextItem, to: Node, actor: str, token: Token, *,
+                 replaces: ContextItem | None = None) -> None:
+        """The move, and where `replaces` is given the file of its name removed after it, in the
+        caller's block, the two entries naming each other (rest.md §4.4)."""
         principal = token.principal
         to = self._landing(to, token)
         frm = item.scope
@@ -922,13 +987,20 @@ class TrustEngine:
         item.lifecycle = mutated(item.lifecycle, now_iso())  # context-item.md §6
         self.backend.put(item)
         self.ledger.append(
-            "item.move", actor=actor, principal=principal, subject=item.id, scope=to.id, from_=frm
+            "item.move", actor=actor, principal=principal, subject=item.id, scope=to.id, from_=frm,
+            **({} if replaces is None else {"replaces": replaces.id}),
         )
+        if replaces is not None and self.replaced is not None:
+            self.replaced(token, replaces, item)  # after the move: the item holds its bytes
 
-    def _do_copy(self, item: ContextItem, to: Node, actor: str, token: Token) -> ContextItem:
+    def _do_copy(self, item: ContextItem, to: Node, actor: str, token: Token, *,
+                 named: dict[str, Any] | None = None,
+                 replaces: ContextItem | None = None) -> ContextItem:
         """A new item at `to`: a fresh id, unverified (a copy is a new write), derived from the
         source, so quarantining the source reaches the copy too. An artifact's bytes are not
-        duplicated: the copy names the same `content.sha256` ([0.3 · 41]'s dedup)."""
+        duplicated: the copy names the same `content.sha256` ([0.3 · 41]'s dedup). `named` is
+        what its name check writes in its content (`named_into`); `replaces`, the file of its
+        name removed after it, in the caller's block (rest.md §4.4)."""
         from egzos.serving import without_lossy_inline  # a copy stores no lossy `inline` (#407)
 
         principal = token.principal
@@ -943,11 +1015,16 @@ class TrustEngine:
         }
         new.lifecycle = {"created_at": now, "updated_at": now, "version": 1}
         new.visibility = {**item.visibility, "ring": to.type}
+        new.content.update(named or {})
         self.backend.put(new)
         self.ledger.append(
             "item.copy", actor=actor, principal=principal, subject=new.id, scope=to.id,
             **{"from": item.id},
+            **({} if replaces is None else {"replaces": replaces.id}),
+            **{k: v for k, v in (named or {}).items() if k in ("auto_title", "filename")},
         )
+        if replaces is not None and self.replaced is not None:
+            self.replaced(token, replaces, new)  # after the copy: it holds the bytes
         return new
 
     @staticmethod

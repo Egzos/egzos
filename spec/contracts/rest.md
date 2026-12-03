@@ -486,8 +486,8 @@ the row does not name is `400` (§3).
 | `POST /v1/uploads/{id}/address` | — | `{"upload": <id>, "put_url", "put_expires_at"}` (§4.4 item 2a; running) |
 | `PUT /v1/uploads/{id}` | the raw bytes | `{"upload": <id>, "sha256"}` |
 | `DELETE /v1/uploads/{id}` | — | `{"result": "discarded"}` |
-| `POST /v1/items/{id}/move` | `{"to", "confirm"?}`, and `"replace"?` (§4.4, v0.7 §AV; not running) | `{"result": "moved", "item": <item>}`, `{"result": "confirm", …}` (§4.2; with `"replaces_file"` where `replace` counts) or `{"result": "pending", "proposal": <id>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
-| `POST /v1/items/{id}/copy` | `{"to", "confirm"?}`, and `"replace"?` and `"name"?` (§4.4, v0.7 §AV; not running) | `{"result": "copied", "item": <item>}` (the new copy), `{"result": "confirm", …}` (with `"replaces_file"`, `"copies_as"` where they count) or `{"result": "pending", "proposal": <id>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
+| `POST /v1/items/{id}/move` | `{"to", "confirm"?}`, and `"replace"?` (§4.4, v0.7 §AV; not running) | `{"result": "moved", "item": <item>}`, `{"result": "confirm", …}` (§4.2; with `"replaces_file"` where `replace` counts) or `{"result": "pending", "proposal": <id>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; running where the move lands at once or parks, not running where it takes the confirm) |
+| `POST /v1/items/{id}/copy` | `{"to", "confirm"?}`, and `"replace"?` and `"name"?` (§4.4, v0.7 §AV; not running) | `{"result": "copied", "item": <item>}` (the new copy), `{"result": "confirm", …}` (with `"replaces_file"`, `"copies_as"` where they count) or `{"result": "pending", "proposal": <id>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; running where the copy lands at once or parks, not running where it takes the confirm) |
 | `POST /v1/pending/{proposal}/approve` | `{"confirm"?}`, and `"replace"?` (§4.4, v0.7 §AV; not running) | `{"result": "confirm", …}` (§4.2), with `"replaces_file"` where `replace` counts, then `{"result": "executed", "item": <item>}` or `{"result": "stale"}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
 | `POST /v1/pending/{proposal}/deny` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "denied"}` |
 | `POST /v1/items/{id}/promote` | `{"confirm"?}` | `{"result": "confirm", …}`, then `{"result": "promoted", "item": <item>}` |
@@ -1527,11 +1527,13 @@ item 3, in §4.7's `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finis
 `egzoscore add`, which refuses in one plain line; the open's and item 3's `replace` for a person's
 save, item 3's `name` and `egzos_upload_finish`'s, `egzoscore add --replace`, which replaces the
 file the store names, where it is its caller's to replace; a title's number, wherever a text item
-is saved into a place: `POST /v1/items`, `egzos_remember` and `egzoscore add`; and the hold below,
+is saved into a place: `POST /v1/items`, `egzos_remember` and `egzoscore add`; the rule on a move or
+a copy that lands at once or parks, and at `egzoscore mv --replace` (v0.7 §AV); and the hold below,
 so that no agent's save and no tool replaces a file. **Not running** until the Chief's word and
 their code: an agent's replace, so that nothing it replaced is counted (item 1), and `replace` in
-a tool's arguments. **Not running** until their code lands: the rule on a move, a copy and an
-approve, with their `replace` and a copy's `name` (v0.7 §AV), and on an item's rename (§4.5).
+a tool's arguments. **Not running** until their code lands: `replace` and a copy's `name` in a
+move's or a copy's body at the door; the rule on a move or a copy that takes the confirm and on an
+approve (v0.7 §AV), and on an item's rename (§4.5).
 
 - **The same name.** A file's name is its item's `content.filename`. Two names are the same as
   §4 compares the names of two places (v0.7 §AQ (a)); a name is still kept as given.
@@ -1604,7 +1606,7 @@ approve, with their `replace` and a copy's `name` (v0.7 §AV), and on an item's 
   replaced, and `replace` is `null`.
 - **A move and a copy of a file are held to it** (v0.7 §AV (a) to (e); **a1p**). Each path is
   **not running** until its code lands, and until then lands as it did: a silent move or copy, one
-  that parks, and `egzoscore mv` (**not running**); a confirmed move or copy, with `replace` and a
+  that parks, and `egzoscore mv` (**running**); a confirmed move or copy, with `replace` and a
   copy's `name` (**not running**); the approve's refusal of a taken name where it is carried out,
   at the door, the terminal and the lifeboat (**not running**); the approve's `replace`, and its
   check on the first leg and before its challenge is concluded (**not running**). A move or a copy
@@ -1682,7 +1684,8 @@ approve, with their `replace` and a copy's `name` (v0.7 §AV), and on an item's 
   written. An item a capture puts in a thread of its own (§4.5) is held against nothing, and so
   is a title an engine writes later, and a text item with no title. A text item COPIED into the
   place, by a copy or an approved copy, gets the number in the same way: the copy is a new item,
-  as a save's is (v0.7 §AV (f); **a1p**; not running), and `item.copy` then carries
+  as a save's is (v0.7 §AV (f); **a1p**; running for a copy that lands at once, not running for
+  one that takes the confirm or is approved), and `item.copy` then carries
   `auto_title`, the title as written. A text item MOVED into the place keeps its title and is not
   held to it: nothing is renamed by the container (v0.7 §AT (l)). A person's rename of a text
   item gets the number too (§4.5).

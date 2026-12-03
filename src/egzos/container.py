@@ -114,6 +114,9 @@ class Container:
         # rest.md §4.4: a file's name is held against the files its writer is shown.
         self.store.read = lambda token, item, node: readable(self, token, item, node)
         self.store.held, self.store.replaced = self.uploads.held, self.uploads.replaced
+        # v0.7 §AV: a move's and a copy's name held to the same rule, in the engine.
+        self.trust.held, self.trust.replaced = self.uploads.held, self.uploads.replaced
+        self.trust.numbered = self.store.numbered
         self.trust.kept = self.uploads._place  # one gate for keep, at the save and in Trust
         self.store.staged = lambda item: self.trust.kept() and self.trust._staged(item)
         # storage.md §3.6: a staged delete waits for its act's COMMIT, then re-checks the address.

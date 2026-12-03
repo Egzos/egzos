@@ -1149,6 +1149,9 @@ def create_app(
             except TrustError:  # what the gate read changed under the lock, the place included
                 d.probe(token, item_id)
                 return refusal()
+            except FileNameTaken as e:  # §4.4: a file its caller is shown there has the name
+                d.probe(token, item_id)
+                return _json(409, {"error": "name_taken", "replace": e.replace})
             if r.get("gate") == "pending":
                 return _json(200, {"result": "pending", "proposal": r["proposal"]["id"]})
             landed = c.store.get(item.id) if act == "move" else r["item"]
@@ -1183,6 +1186,9 @@ def create_app(
         except (TrustError, HumanOnly):
             d.probe(token, item_id)
             return refusal()
+        except FileNameTaken as e:  # §4.4: out of the block, so nothing it wrote stays
+            d.probe(token, item_id)
+            return _json(409, {"error": "name_taken", "replace": e.replace})
         if landed is None:
             return first_leg(token, act=act, subject=item.id,
                              destination=item_binding([item.id], c.store.get, to=to.id),

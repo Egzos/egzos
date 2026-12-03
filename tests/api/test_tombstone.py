@@ -150,8 +150,9 @@ def test_a_copy_keeps_the_staged_bytes_it_shares_until_its_own_tombstone(c, door
                                                                          older_agent_file):
     agent = _agent(c)
 
-    def copy(item_id):  # a copy names its source's address (trust._do_copy)
-        r = door.post(f"/v1/items/{item_id}/copy", headers=_auth(agent), json={"to": notes.id})
+    def copy(item_id):  # a copy names its source's address (trust._do_copy), each in a place
+        to = c.nodes.create("thread", f"t{next(NAMES)}", notes, token=c.owner, **KW)  # of its own
+        r = door.post(f"/v1/items/{item_id}/copy", headers=_auth(agent), json={"to": to.id})
         return r.json()["item"]["id"]
 
     item = older_agent_file(c.uploads, agent, notes, DATA).id
@@ -184,7 +185,8 @@ def test_staged_deleted_records_only_bytes_deleted_in_fact(c, door, notes, older
     assert _events(c, "item.tombstone")[-1]["details"]["staged_deleted"] == SHA
     data = b"copied"
     source = older_agent_file(c.uploads, agent, notes, data).id
-    r = door.post(f"/v1/items/{source}/copy", headers=_auth(agent), json={"to": notes.id})
+    to = c.nodes.create("thread", "copies", notes, token=c.owner, **KW)  # §4.4: its own name
+    r = door.post(f"/v1/items/{source}/copy", headers=_auth(agent), json={"to": to.id})
     c.trust.promote(c.store.get(r.json()["item"]["id"]), token=c.owner, actor=OWNER)
     assert _staged(c, data) and _rm(door, c.owner, source).status_code == 200  # the source's
     tombstoned = _events(c, "item.tombstone")[-1]["details"]

@@ -1100,20 +1100,26 @@ class Uploads:
 
     # -- two files of one name (rest.md §4.4) ----------------------------------------------------
     def held(self, token: Token, node: Node, name: str, replace: str | None = None,
-             own: bool = False) -> ContextItem | None:
+             own: bool = False, *, but: str | None = None, offer: bool = True,
+             never: str | None = None, writer: bool = True) -> ContextItem | None:
         """Under the caller's lock: what a save by `token` of a file named `name` meets in
         `node`. None where no file its caller is shown there has the name (`Store.named`),
         whatever `replace` says. The one file that has it, where `replace` is its id and it is
         its caller's to replace (`replaces`). Else `FileNameTaken`, carrying that file's id where
         a save naming it would replace it: never where two or more have the name. A caller that
-        may not write there, its grant read again, meets nothing: the write's refusal answers."""
+        may not write there, its grant read again, meets nothing: the write's refusal answers.
+        For a move or a copy (rest.md §4.4, v0.7 §AV): `writer` False holds a caller without
+        `remember` too; `but`, the item moved, is not counted; with `offer` False, and where the
+        one file is `never` (a copy's own source), nothing is offered and `replace` counts not."""
         covers = self.store.covers_now or self.store.covers
-        if not token.has("remember") or covers is None or not covers(token, node):
+        if ((writer and not token.has("remember"))
+                or covers is None or not covers(token, node)):
             return None
-        named = self.store.named(token, node, name)
+        named = self.store.named(token, node, name, but)
         if not named:
             return None
-        one = named[0] if len(named) == 1 and self.replaces(token, named[0], node, own) else None
+        one = named[0] if (offer and len(named) == 1 and named[0].id != never
+                           and self.replaces(token, named[0], node, own)) else None
         if one is None or replace != one.id:
             raise FileNameTaken(None if one is None else one.id)
         return one

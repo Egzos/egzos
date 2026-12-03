@@ -188,6 +188,7 @@ def test_a_copy_is_granted_once_it_or_its_source_is_promoted(c, door, older_agen
     early = c.trust.copy(c.store.get(source), q, token=c.owner, actor=OWNER)["item"]
     assert "grant" not in door.get(f"/v1/items/{early.id}", headers=_auth(c.owner)).json()
     c.trust.promote(c.store.get(source), token=c.owner, actor=OWNER)
+    q = c.nodes.create("thread", "t", q, token=c.owner, **KW)  # §4.4: one name to a place
     late = c.trust.copy(c.store.get(source), q, token=c.owner, actor=OWNER)["item"]
     for copy in (early, late):
         assert door.get(_url(door, c.owner, copy)).content == data

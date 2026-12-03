@@ -25,7 +25,7 @@ from egzos.store.deleted import purge_after
 
 c, door, sign, places = holds.c, holds.door, holds.sign, holds.places
 DATA, SHA, _file, _copy = holds.DATA, holds.SHA, holds._file, holds._copy
-_confirmed = holds._confirmed
+_confirmed, _apart = holds._confirmed, holds._apart
 
 
 def _events(c, name):
@@ -89,7 +89,7 @@ def test_egzos_rm_sets_an_agents_kept_file_aside_and_answers_as_for_any_item(
 def test_a_removed_file_whose_address_another_item_holds_keeps_its_bytes_and_a_lapsing_holder_too(
         c, door, sign, places):
     kept = _kept(c, door, sign, places)
-    persons = _copy(door, sign(), kept, places[0].id)["item"]["id"]
+    persons = _copy(door, sign(), kept, _apart(c, places[0].id))["item"]["id"]
     for item_id in (kept, persons):  # the person's copy holds, and its own removal is a person's
         answer = door.delete(f"/v1/items/{item_id}", headers=sign())
         assert (answer.status_code, answer.json()) == (200, {"result": "tombstoned"})
@@ -104,7 +104,7 @@ def test_an_agents_copy_removed_after_its_source_moves_the_bytes_unless_a_person
     kept = _kept(c, door, sign, places)
     if promoted:
         _confirmed(door, f"/v1/items/{kept}/promote", sign())
-    copy = _copy(door, sign("helper"), kept, places[0].id)["item"]["id"]
+    copy = _copy(door, sign("helper"), kept, _apart(c, places[0].id))["item"]["id"]
     assert _delete(door, sign, kept, confirm=promoted).status_code == 200
     assert _kept_its_bytes(c)  # its copy holds the address
     assert _delete(door, sign, copy).status_code == 200

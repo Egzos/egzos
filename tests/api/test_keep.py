@@ -17,6 +17,7 @@ import pytest
 import test_copy_entry as at_door
 from fastapi.testclient import TestClient
 from mcp import Client
+from test_holds import _apart
 
 from egzos import binding
 from egzos.mcp.server import build
@@ -101,7 +102,7 @@ def test_an_agents_file_is_kept_at_once_where_the_place_is_there_and_staged_befo
     for who in (sign(), sign("helper")):
         route, listed, got, pulled = _got(c, door, who, kept)
         assert (route == DATA, listed, got, pulled == DATA) == (ready,) * 4
-    copy = _copy(door, sign("helper"), kept, a.id)["item"]["id"]
+    copy = _copy(door, sign("helper"), kept, _apart(c, a.id))["item"]["id"]
     assert door.delete(f"/v1/items/{kept}", headers=sign()).status_code == 200
     assert _got(c, door, sign(), copy)[0] == (DATA if ready else None)  # its source removed
     pending = door.get("/v1/pending", headers=sign()).json()
@@ -139,7 +140,7 @@ def test_before_the_step_no_read_of_an_artifact_asks_for_its_upload_record(
         c, door, sign, places, monkeypatch):
     before_the_step(c)
     kept = _save(door, sign("helper"), places[0].id)
-    copy = _copy(door, sign("helper"), kept, places[0].id)["item"]["id"]
+    copy = _copy(door, sign("helper"), kept, _apart(c, places[0].id))["item"]["id"]
     asked = []
     for name in ("upload_of", "items_naming"):
         monkeypatch.setattr(c.backend, name, lambda *v, name=name: asked.append(name))
