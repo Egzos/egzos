@@ -51,6 +51,7 @@ from egzos.backends.base import (
     live_node,
     naming,
     newest_each,
+    newest_tombstones,
     node_row,
     place_ready,
     refuse_nul,
@@ -238,6 +239,15 @@ COPY_ENTRY = ("SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject
 COPY_ENTRIES = ("SELECT k.key, a.seq, a.doc FROM unnest(%s::text[]) AS k(key) CROSS JOIN LATERAL"
                 " (SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc, '{{subject}}') "
                 + BYTEWISE + " = k.key ORDER BY seq LIMIT 1) AS a")
+#: The first run's two reads (storage.md §3.8, v0.7 §AW): the removed files after an id, by the
+#: items' key, each row's id and document as stored, and for each lookup key its newest
+#: `item.tombstone`, walked back by `audit_subject`, one index read per key.
+REMOVED_FILES = ("SELECT id, doc FROM {s}.items WHERE kind = 'artifact' AND tombstoned AND id > %s"
+                 " ORDER BY id LIMIT %s")
+TOMBSTONE_ENTRIES = ("SELECT k.key, a.seq, a.doc FROM unnest(%s::text[]) AS k(key) CROSS JOIN"
+                     " LATERAL (SELECT seq, doc FROM {s}.audit WHERE {s}.doc_path(doc,"
+                     " '{{subject}}') " + BYTEWISE + " = k.key AND {s}.doc_path(doc, '{{event}}')"
+                     " = 'item.tombstone' ORDER BY seq DESC LIMIT 1) AS a")
 #: `audit_newest_each` (storage.md §3). One statement for every description given: for each
 #: one's texts, by its place, its newest entries whose documents hold them all, the rows walked
 #: from the head by the primary key. `strpos` takes its text literally, so no character of a
@@ -488,7 +498,8 @@ class PostgresBackend:
             ("ITEMS_NAMING", ITEMS_NAMING), ("ITEMS_NAMING_ANY", ITEMS_NAMING_ANY),
             ("UPLOAD_OF", UPLOAD_OF), ("DELETED_DUE", DELETED_DUE),
             ("DELETED_UNSETTLED", DELETED_UNSETTLED), ("COPY_ENTRY", COPY_ENTRY),
-            ("COPY_ENTRIES", COPY_ENTRIES)]}
+            ("COPY_ENTRIES", COPY_ENTRIES), ("REMOVED_FILES", REMOVED_FILES),
+            ("TOMBSTONE_ENTRIES", TOMBSTONE_ENTRIES)]}
         key = lock_key(self.db.info.dbname, schema)
         self._begin = (f"BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = "
                        f"'{LOCK_TIMEOUT}'; SELECT pg_advisory_xact_lock({key})")
@@ -866,6 +877,22 @@ class PostgresBackend:
         found = self._in_savepoint(self._reads["COPY_ENTRIES"], (sorted(set(keys.values())),)) \
             if keys else []
         return first_copies({k: (seq, doc) for k, seq, doc in found}, keys, made=made)
+
+    def removed_files(self, after: str, limit: int) -> list[tuple[str, str]]:
+        refuse_nul(after)
+        self._place()
+        rows = self._in_savepoint(self._reads["REMOVED_FILES"], (after, limit)) if limit > 0 \
+            else []
+        return [(item_id, doc) for item_id, doc in rows]  # as stored: §3.8
+
+    def tombstone_entries(self, item_ids: Iterable[str]) -> dict[str, AuditEntry]:
+        # Each looked up as `copy_entries` looks one up; two ids may share a key.
+        keys = {i: i.replace("\\u0000", "\\u0001") for i in item_ids}
+        refuse_nul(*keys)
+        self._place()
+        found = self._in_savepoint(self._reads["TOMBSTONE_ENTRIES"],
+                                   (sorted(set(keys.values())),)) if keys else []
+        return newest_tombstones({k: (seq, doc) for k, seq, doc in found}, keys)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:

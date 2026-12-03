@@ -31,7 +31,8 @@ def _node(node_id, name, parent="root", **extra):
 def test_each_backend_declares_the_calls_as_the_protocols_do(backend_class):
     for protocol, name in [(ItemStore, "put_items"), (ContainerState, "put_nodes"),
                            (ContainerState, "audit_append_all"), (DeletedState, "copy_entries"),
-                           (DeletedState, "put_deleted_all")]:
+                           (DeletedState, "put_deleted_all"), (DeletedState, "removed_files"),
+                           (DeletedState, "tombstone_entries")]:
         assert (inspect.signature(getattr(backend_class, name))
                 == inspect.signature(getattr(protocol, name))), name
 
