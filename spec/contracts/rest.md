@@ -1497,9 +1497,10 @@ agent's included. **Running**: the rule, where it is asked and its answer, at it
 item 3, in §4.7's `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish`, and at
 `egzoscore add`, which refuses in one plain line; the open's and item 3's `replace`, item 3's
 `name`, the count of what an agent's save replaced, and `egzoscore add --replace`, which
-replaces the file the store names, where it is its caller's to replace. **Not running** until
-their code lands: `replace` and `name` in a tool's arguments, so that no tool replaces a file
-yet; and a title's number.
+replaces the file the store names, where it is its caller's to replace; and a title's number,
+wherever a text item is saved into a place: `POST /v1/items`, `egzos_remember` and
+`egzoscore add`. **Not running** until their code lands: `replace` and `name` in a tool's
+arguments, so that no tool replaces a file yet.
 
 - **The same name.** A file's name is its item's `content.filename`. Two names are the same as
   §4 compares the names of two places (v0.7 §AQ (a)); a name is still kept as given.
@@ -1552,7 +1553,8 @@ yet; and a title's number.
   removal an agent makes (§4, §4.8), and it is made only inside a save. The bytes of a file an
   agent's save replaced go on counting toward that agent's `blobs.agent_kept_max_bytes` (item
   1), each file at its declared size, for the 30 days they wait in the place for deleted bytes
-  (`storage.md` §4), so that saving again and again takes no more room than the bound gives.
+  (`storage.md` §4), so that saving again and again takes no more room than the bound gives. The
+  count runs its 30 days from the replace whatever becomes of those bytes meanwhile.
 - **A tool replaces only what its caller's own upload wrote, whoever calls it.** In §4.7's file
   tools a person's token is held to the agent's rule above, never to the person's: no tool
   removes a file its caller did not save.

@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from typing import Protocol
 
+#: The longest title an engine writes here; a title's number (rest.md §4.4) is kept within it.
+TITLE_KEEP = 80
+
 
 class Titler(Protocol):
     name: str
@@ -25,7 +28,7 @@ class DegradedTitler:
             for line in body.splitlines():
                 line = line.strip().lstrip("#-*> ").strip()
                 if line:
-                    return line[:80]
+                    return line[:TITLE_KEEP]
         if filename:
             return filename
         return f"untitled ({mime or 'text'})"

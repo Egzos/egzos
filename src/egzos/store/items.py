@@ -19,7 +19,7 @@ from egzos._types import CONTAINER_CONFIG_DEFAULTS, ContainerConfig, UploadRecor
 from egzos.backends.base import Backend
 from egzos.ledger import Ledger
 from egzos.model import KINDS, ContextItem, Node, Token, now_iso
-from egzos.store.autotitle import DegradedTitler, Titler
+from egzos.store.autotitle import TITLE_KEEP, DegradedTitler, Titler
 from egzos.store.blobs import BlobStore
 from egzos.store.nodes import NodeService, capture_name, name_key, valid_filename
 
@@ -211,6 +211,9 @@ class Store:
             if (kind == "artifact" and self.held is not None and "filename" in content
                     and opened_thread is None):  # a capture's own thread holds nothing yet
                 old = self.held(token, current, content["filename"], replace, own)
+            elif kind != "artifact" and opened_thread is None:
+                # rest.md §4.4: a text item is never refused for its title; it gets a number.
+                content["auto_title"] = self.numbered(token, current, content["auto_title"])
             if file is not None:  # the bytes first, so the entries keep their order
                 self.blobs.put(data)
                 self.ledger.append("blob.put", actor=actor, principal=principal, subject=sha,
@@ -243,6 +246,31 @@ class Store:
             if old is not None and self.replaced is not None:
                 self.replaced(token, old, item)  # after the new one: it holds its bytes
         return item
+
+    def numbered(self, token: Token, node: Node, title: str) -> str:
+        """`title` as a save writes it in `node`: as it is where no text item `token` is shown
+        there has it, compared as names are (`name_key`); else with ` (2)` after it, or the
+        first number from 2 that leaves it free, cut first where the whole would pass
+        `TITLE_KEEP` (rest.md §4.4). A caller shown nothing there keeps its title."""
+        read = self.read
+        if read is None:
+            return title
+        titled: dict[str, list[ContextItem]] = {}
+        for i in self.backend.query([node.id], kinds=BODY_KINDS):
+            if isinstance(has := i.content.get("auto_title"), str):
+                titled.setdefault(name_key(has), []).append(i)
+
+        def taken(candidate: str) -> bool:
+            return any(read(token, i, node) for i in titled.get(name_key(candidate), ()))
+
+        if not taken(title):
+            return title
+        for n in range(2, len(titled) + 3):  # one of that many candidates is free
+            tail = f" ({n})"
+            candidate = title[:TITLE_KEEP - len(tail)].rstrip() + tail
+            if not taken(candidate):
+                return candidate
+        return title
 
     def named(self, token: Token, node: Node, name: str) -> list[ContextItem]:
         """The files `token` is shown in `node` that have `name`, as the names of two places are
