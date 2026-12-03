@@ -58,6 +58,16 @@ class TrustError(Exception):
     pass
 
 
+class ApproveNameTaken(TrustError):
+    """An approve whose item meets a taken name where it would land (rest.md §4.4, v0.7 §AV (e)):
+    nothing is moved or copied and the proposal stays open. `replace` is the file a person's
+    approve could name to replace, or None."""
+
+    def __init__(self, replace: str | None = None):
+        super().__init__("a file of that name is already there; nothing was moved or copied")
+        self.replace = replace
+
+
 class HumanOnly(TrustError):
     """Raised when a client principal attempts a human-only act."""
 
@@ -677,11 +687,16 @@ class TrustEngine:
         act: str,
         delta: list[dict[str, Any]],
         step_up: int | None,
+        replace: str | None = None,
+        name: str | None = None,
     ) -> ContextItem:
         """A widening move or copy the person confirmed inline (rest.md §4.2): the gate's own
-        entry, then the act's. The caller holds the transaction the confirm was spent in."""
+        entry, then the act's. The caller holds the transaction the confirm was spent in. Held
+        to the name rule as a silent move or copy is (`named_into`, rest.md §4.4)."""
         self._human_only(token, "gate.confirm")
         item = self._fresh(item)
+        old, named = self.named_into(item.id, to.id, token, replace=replace, name=name,
+                                     copy=act == "copy")
         self.ledger.append(
             "gate.pass.confirmed",
             actor=actor,
@@ -693,8 +708,8 @@ class TrustEngine:
             act=act,
         )
         if act == "copy":
-            return self._do_copy(item, to, actor, token)
-        self._do_move(item, to, actor, token)
+            return self._do_copy(item, to, actor, token, named=named, replaces=old)
+        self._do_move(item, to, actor, token, replaces=old)
         return item
 
     def named_into(self, item_id: str, to_id: str, token: Token, *, replace: str | None = None,
@@ -725,10 +740,10 @@ class TrustEngine:
             old = self.held(token, to, fname, replace, but=None if copy else item.id,
                             offer=offer and token.principal == "interactive",
                             never=item.id if copy else None, writer=False)
-            if taken is not None:
-                if name_key(fname) in taken:
+            if taken is not None:  # a file's key is kept apart from a title's in one set
+                if (key := "\0" + name_key(fname)) in taken:
                     raise FileNameTaken(None)
-                taken.add(name_key(fname))
+                taken.add(key)
             return old, {"filename": name} if name is not None else {}
         if not copy:
             return None, {}  # a moved note keeps its title: nothing is renamed by a move
@@ -802,11 +817,12 @@ class TrustEngine:
         return {"moved": False, "gate": "pending", "proposal": proposal}
 
     def execute(self, proposal_id: str, *, token: Token, actor: str,
-                bound: str | None = None) -> dict[str, Any]:
+                bound: str | None = None, replace: str | None = None) -> dict[str, Any]:
         """Carry out an open proposal. `bound`, where a presence page gives it, is the
         `item_binding` of the proposal's items as the page that armed it read them (rest.md §4.2
         item 3): read otherwise under the lock, the act is refused before anything is written and
-        the proposal stays open."""
+        the proposal stays open. `replace`, a file's id, counts only where the proposal names one
+        item (rest.md §4.4): that file is removed once the item has landed, in the same step."""
         self._human_only(token, "gate.confirm")
         p = self.backend.get_proposal(proposal_id)
         if not p or p["status"] != "open" or not self.decides_over(token, p):
@@ -833,27 +849,10 @@ class TrustEngine:
                 # this refusal is #125 (approval.stale means drift and a stale proposal); until
                 # then the presence layer records it (step_up `closed`, reason `refused`).
                 raise TrustError("Contains a quarantined item. It cannot move.")
-            current = self.manifest_hash(p["items"], p["to"], self.audience(to))
-            moved = [i for i in items if not i or i.scope != p["from"]]  # the source is bound too
-            # The delta the decider is shown is bound as well: it is computed again from where
-            # the source stands now, so a move of the source's place since the proposal (rest.md
-            # §4.8) makes it stale rather than approvable against the old parent's audience.
-            frm = self.backend.get_node(p["from"])
-            shifted = not moved and (
-                frm is None
-                or {d["token"] for d in self.delta(frm, to)[2]}
-                != {d["token"] for d in p.get("audience_delta") or []}
-            )
-            if current != p["manifest"] or moved or shifted:
+            stale_reason = self._stale_reason(p, items, to)
+            if stale_reason:
                 p["status"] = "stale"
                 self.backend.put_proposal(p)
-                stale_reason = (
-                    "an item moved since the proposal (TOCTOU)"
-                    if moved
-                    else "manifest changed since proposal (TOCTOU)"
-                    if current != p["manifest"]
-                    else "who would newly see it changed since the proposal (TOCTOU)"
-                )
                 # A TOCTOU refusal is not a human "no": its own event (freeze item 39).
                 self.ledger.append(
                     "approval.stale",
@@ -865,18 +864,27 @@ class TrustEngine:
             else:
                 proposer = (p.get("proposed_by") or {}).get("principal", "client")
                 reset = []
+                taken: set[str] = set()  # a second item meets the name the first one took
+                one = replace if len(p["items"]) == 1 else None
                 # Every move, the status and the chain entry land together: a failure on item k
                 # rolls back items 1…k-1 too, so a failed approval has moved nothing.
                 for item in items:
                     if not item:
                         continue
+                    try:  # rest.md §4.4: each item's name, just before it lands
+                        old, named = self.named_into(item.id, to.id, token, replace=one,
+                                                     offer=one is not None,
+                                                     copy=p.get("kind") == "copy", taken=taken)
+                    except FileNameTaken as e:
+                        raise ApproveNameTaken(e.replace) from e
                     if p.get("kind") == "copy":
                         # A copy is a new write: it lands unverified whoever proposed it.
-                        copies.append(self._do_copy(item, to, actor, token).id)
+                        copies.append(self._do_copy(item, to, actor, token, named=named,
+                                                    replaces=old).id)
                         continue
                     if self._reset_if_agent_run(item, proposer):
                         reset.append(item.id)
-                    self._do_move(item, to, actor, token)
+                    self._do_move(item, to, actor, token, replaces=old)
                 p["status"] = "executed"
                 p["executed_at"] = now_iso()
                 p["approved_by"] = actor
@@ -896,6 +904,61 @@ class TrustEngine:
             raise TrustError("manifest changed since the proposal was made — re-propose")
         # A copy's caller learns the new items, which the stored proposal does not name.
         return {**p, "copies": copies} if copies else p
+
+    def approve_names(self, proposal_id: str, token: Token,
+                      replace: str | None = None) -> ContextItem | None:
+        """rest.md §4.4: what an approve of the open proposal `proposal_id` by `token` meets in
+        its target, read under the caller's write lock and writing nothing, before any confirm
+        is concluded. The proposal, its target and its items are read again by their ids. One
+        that is quarantined or stale meets nothing here: `execute` gives its own answer. Else
+        each item is checked as `execute` checks it, a second item meeting the first:
+        `ApproveNameTaken` for a taken name, with the file's id where the approver could replace
+        it and the proposal names one item; the file `replace` names, where it counts; or None."""
+        self._human_only(token, "gate.confirm")
+        self._still_open(proposal_id, token)
+        p = self.backend.get_proposal(proposal_id)
+        to = self.backend.get_node(p["to"]) if p else None
+        if p is None or to is None:
+            raise TrustError("no open proposal with that id")
+        items = [self.backend.get(x) for x in p["items"]]
+        if any(i and i.status == "quarantined" for i in items) or self._stale_reason(p, items, to):
+            return None
+        one = len(p["items"]) == 1
+        taken: set[str] = set()
+        found = None
+        for item in items:
+            if not item:
+                continue
+            try:
+                old, _named = self.named_into(item.id, to.id, token,
+                                              replace=replace if one else None, offer=one,
+                                              copy=p.get("kind") == "copy", taken=taken)
+            except FileNameTaken as e:
+                raise ApproveNameTaken(e.replace) from e
+            found = old or found
+        return found
+
+    def _stale_reason(self, p: dict[str, Any], items: list[ContextItem | None],
+                      to: Node) -> str | None:
+        """Why an open proposal can no longer be approved as it was made, read under the caller's
+        lock and writing nothing: its manifest, an item's source, or who would newly see it
+        changed (approve-what-you-saw). None where it stands as it was proposed."""
+        current = self.manifest_hash(p["items"], p["to"], self.audience(to))
+        moved = [i for i in items if not i or i.scope != p["from"]]  # the source is bound too
+        # The delta the decider is shown is bound as well: it is computed again from where
+        # the source stands now, so a move of the source's place since the proposal (rest.md
+        # §4.8) makes it stale rather than approvable against the old parent's audience.
+        frm = self.backend.get_node(p["from"])
+        shifted = not moved and (
+            frm is None
+            or {d["token"] for d in self.delta(frm, to)[2]}
+            != {d["token"] for d in p.get("audience_delta") or []}
+        )
+        if moved:
+            return "an item moved since the proposal (TOCTOU)"
+        if current != p["manifest"]:
+            return "manifest changed since proposal (TOCTOU)"
+        return "who would newly see it changed since the proposal (TOCTOU)" if shifted else None
 
     def deny(self, proposal_id: str, *, token: Token, actor: str) -> dict[str, Any]:
         self._human_only(token, "gate.confirm")

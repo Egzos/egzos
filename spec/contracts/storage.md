@@ -582,6 +582,15 @@ and how a container names its own.
     that fails, or finds a chain the process was never given to check, stops its use of the
     database for good, and a clean close records nothing. **a1p** (#420), running on postgres.
 
+  A reader that is not the container (§4, the count before v0.7 §AW's first run) opens the named
+  database through these same checks, the object store's among them, each stop in the same words,
+  and is bound for its later connections as an open is; on a database that holds no chain, with
+  no binding in its home, it reads an empty one, as an open would make one there. It adds its own
+  startup option after the ones the variable names or, where it names none, the environment's
+  (`PGOPTIONS`; a service file's are not read); the home's binding is read and never rewritten
+  by it; and it is handed the backend alone, never the connection string. **a1p** (v0.7 §AW);
+  running on postgres: the count (§4) is its caller.
+
   The operator restores the home, or rebinds it on the host, an act whose shape enters with its
   code (`TODO(a1p)`, #283, with the hosted home's provisioning). What the binding cannot catch is
   stated as plainly: a rollback to a point after the newest entry the home recorded, and a rollback
@@ -1046,7 +1055,13 @@ store*, whoever's act put them there (the store's `promote` keeps its name).
   before a deploy on the container's own home or a copy of it. It opens sqlite's file in its
   read-only mode (sqlite itself makes the `-wal` and `-shm` files beside it, as any reader of the
   file does; the database's own bytes stay as they were) and Postgres in a session whose
-  transactions are read-only, and decides each address as the first run does. It is the
+  transactions are read-only, and decides each address as the first run does. A named database
+  is read only where the container at that home would open it: the count opens it as §3.7's
+  reader does, so every stop of the open is made, the object store's too, in its words, and the
+  home's binding is read and never written. Read-only is asked for at the start and read back
+  on the first connection, and a session that did not open read-only is read no further; a
+  later connection is opened by the same string and checked for the binding. The count sends
+  reads alone: the session is a second guard, never the only one. It is the
   operator's tool on the substrate and no read through a door: whoever can run it holds the home
   and could read the database itself, it serves no caller the container knows, and it answers
   counts alone, with no id, no name and no content; so it appends nothing, as a read of the

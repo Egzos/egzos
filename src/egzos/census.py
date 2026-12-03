@@ -95,30 +95,45 @@ class _Sqlite:
         self.db.close()
 
 
+#: The startup option the count opens Postgres with, and the session's own word for it.
+_READ_ONLY = "-c default_transaction_read_only=on"
+
+
+def _named(home: Path) -> tuple[Any, str | None]:
+    """The database `EGZOS_DATABASE_URL` names, for the count: opened only where the container at
+    `home` would open it (`HomeBinding.reading`: every stop of storage.md §3.7, the binding never
+    written), read-only. That is asked for at the start and read back, since a pooler may drop
+    the option and the variable's own may swallow it. Answers the backend, or the words of what
+    stopped it, and raises nothing: no driver's error is left behind an error of the count's."""
+    backend = None
+    try:
+        backend = binding.HomeBinding(home).reading(_READ_ONLY)
+        if backend.db.execute("SHOW transaction_read_only").fetchone() == ("on",):
+            return backend, None
+        said = "the database did not open read-only"
+    except binding.HomeBindingError as stop:
+        said = str(stop)
+    except Exception as e:
+        said = f"the database could not be read ({type(e).__name__})"
+    if backend is not None:
+        backend.close()
+    return None, said
+
+
 def _open(home: Path) -> Any:
     """The database the container at `home` reads, opened read-only: the one `EGZOS_DATABASE_URL`
-    names, in the schema the container reads, with the options the variable names kept and the
-    read-only one last; else the home's own `egzos.db`. Never a container. A home bound to a
-    database (its binding file is there) is refused where the variable is unset, as the container
-    refuses it: it never reads the home's own `egzos.db` in its place."""
-    url = os.environ.get(binding.DATABASE_URL)
-    if url:
-        try:
-            from psycopg.conninfo import conninfo_to_dict, make_conninfo
-
-            from egzos.backends.postgres import PostgresBackend
-        except ImportError:
-            raise Refused("the database driver is not installed") from None
-        try:
-            own = conninfo_to_dict(url).get("options")
-            ro = make_conninfo(url, options=" ".join(
-                o for o in (own, "-c default_transaction_read_only=on") if o))
-            return PostgresBackend(ro, binding.SCHEMA)
-        except Exception as e:  # the driver's message can echo the connection string
-            raise Refused(f"the database could not be opened read-only ({type(e).__name__})"
-                          ) from None
-    if (Path(home) / binding.BINDING_FILE).exists():
-        raise Refused(binding._CASES["unset"])
+    names (`_named`); else the home's own `egzos.db`, by its file's read-only mode. Never a
+    container. A home bound to a database (its binding file is there) is refused where the
+    variable is unset, as the container refuses it and in its words: it never reads the home's
+    own `egzos.db` in its place."""
+    bound = binding.HomeBinding(Path(home))
+    if bound.named:
+        reader, stop = _named(Path(home))
+        if stop is not None:
+            raise Refused(stop)
+        return reader
+    if bound.path.exists():
+        raise Refused(str(binding.HomeBindingError("unset")))
     path = Path(home) / "egzos.db"
     if not path.is_file():
         raise Refused("no container here")
@@ -126,9 +141,10 @@ def _open(home: Path) -> Any:
         db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         db.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error as e:
-        raise Refused(f"the database could not be opened read-only ({type(e).__name__}): {_COPY}"
-                      ) from None
-    return _Sqlite(db)
+        said = f"the database could not be opened read-only ({type(e).__name__}): {_COPY}"
+    else:
+        return _Sqlite(db)
+    raise Refused(said)
 
 
 def _size(items: Iterable[ContextItem]) -> int:
@@ -146,15 +162,14 @@ def count(home: Path, now: str | None = None) -> dict[str, Any]:
     time unless named). Raises `Refused`, by kind."""
     reader = _open(home)
     try:
-        if not reader.deleted_ready():
-            raise Refused("the place for deleted bytes is not there")
-        return _count(reader, now or now_iso())
-    except Refused:
-        raise
+        if reader.deleted_ready():
+            return _count(reader, now or now_iso())
+        said = "the place for deleted bytes is not there"
     except Exception as e:  # by kind alone: a message can name a path or a document
-        raise Refused(f"the database could not be read ({type(e).__name__})") from None
+        said = f"the database could not be read ({type(e).__name__})"
     finally:
         reader.close()
+    raise Refused(said)  # after the `except`: no driver's error is left behind it
 
 
 def _count(r: Any, now: str) -> dict[str, Any]:

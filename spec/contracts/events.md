@@ -11,8 +11,8 @@ and `::test_reads_are_audited`.
 
 ## 1 · The vocabulary
 
-An appended event whose name is not in this list MUST be rejected. **Forty-four names are listed
-below**: thirty-five **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
+An appended event whose name is not in this list MUST be rejected. **Forty-five names are listed
+below**: thirty-six **run**, and nine (`client.register`, `authz.login`, `authz.redeem`,
 `authz.refuse`, `authz.reject`, `authz.render`, `authz.tally`, `authz.revoke_refuse` and
 `authz.grant`) are **decided, not running** — by the 0.3 freeze for the container's authorization
 server (`authorization-server.md` §5, §9.3, §11.9 and §12; [0.3 · 29, 31, 33, 36], #140, #144),
@@ -27,11 +27,12 @@ v0.7 §V); `identity.credential` runs with the confirm's credentials (`rest.md` 
 runs with the move to the place for deleted bytes, and `blob.purge` with its pass (`storage.md` §4);
 `node.remove` runs with the removal of an empty place (`rest.md` §4.8, v0.7 §AO);
 `blob.rotate` runs with the owner's rotation of the grant key (`rest.md` §6); `node.move`
-runs with the move of a thread (`rest.md` §4.8, v0.7 §AS; **a1p**); and `node.rename` runs with
-the rename of a place that `PATCH /v1/scopes/{id}` serves (`rest.md` §4.5, v0.7 §AK; **a1p**). The
-typed vocabulary in this repository — `_types.py`'s `Event`, and the `EVENTS` tuple derived from it
-— carries **all forty-four**, the nine included: `AuditEntry.event` is typed `Event`, and each
-emitter needs its member on the day it lands. So a validator written against `EVENTS` accepts an append
+runs with the move of a thread (`rest.md` §4.8, v0.7 §AS; **a1p**); `node.rename` runs with
+the rename of a place that `PATCH /v1/scopes/{id}` serves (`rest.md` §4.5, v0.7 §AK; **a1p**); and
+`item.rename` runs with the store's rename of an item (`rest.md` §4.5, v0.7 §AK, §AV; **a1p**),
+which no door serves yet. The typed vocabulary in this repository — `_types.py`'s `Event`, and the
+`EVENTS` tuple derived from it — carries **all forty-five**, the nine included: `AuditEntry.event`
+is typed `Event`, and each emitter needs its member on the day it lands. So a validator written against `EVENTS` accepts an append
 under any of the nine today, and **nothing in this tree rejects one** — what is not running is the
 *emitter*: no code path serves an AS page or registers a client, so no such entry is ever
 produced. `ledger.py` imports this tuple rather than restating it. Counted here
@@ -46,7 +47,7 @@ drift a reader resolves by guessing.
 | `blob.put` | blob bytes are stored | running |
 | `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
 | `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch; for a file longer than one piece it is appended before the first byte is sent, and where the bytes then do not hash to their address a `context.fetch` with `check: 8` follows it (`rest.md` §6, v0.7 §AU; **a1p**) | running |
-| `item.move` | an item's scope changes; where it replaced a file of its name, `replaces`, the removed item's id (`rest.md` §4.4, v0.7 §AV; **a1p**; running for a move that lands at once, `egzoscore mv --replace`; not running at the door) | running |
+| `item.move` | an item's scope changes; where it replaced a file of its name, `replaces`, the removed item's id (`rest.md` §4.4, v0.7 §AV; **a1p**; running for a move, `egzoscore mv --replace` included, and an approve) | running |
 | `gate.pass.silent` | a move with **zero** audience delta, carrying `audience_delta: none`; a move's entry carries `details.reset`, the ids of moved items it reset from `verified` to `unverified`, empty where none (`rest.md` §4.1 item 7; **a1p**, #121) | running |
 | `gate.propose` | a move with a nonzero audience delta is parked as a proposal | running |
 | `approval.promote` | an item is promoted to verified (human-only) | running |
@@ -57,7 +58,7 @@ drift a reader resolves by guessing.
 | `step_up` | a presence check concludes, whatever its `outcome` (the MVP tap, ahead of Phase 2.2) | running |
 | `token.mint` | a token is minted | running |
 | `token.revoke` | a token is revoked | running |
-| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351); where a save replaced it, or a move, a copy, an approve or a rename (v0.7 §AV; **a1p**; running for `egzoscore mv --replace`, not running for the others), `replaced_by`, the new item's id (after a move or a rename, the moved or renamed item's), and the entry's principal may then be `client`, the one tombstone an agent's save appends (`rest.md` §4.4, v0.7 §AT; **a1p**, not running while §4.4 holds an agent's replace) | running |
+| `item.tombstone` | an item is tombstoned: `kind`, its `status` as it stood, and `staged_deleted`, the `sha256` of staged bytes nothing else held whose deletion it decided, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4, `storage.md` §3.6; **a1p**, #351); where a save replaced it, or a move, a copy, an approve or a rename (v0.7 §AV; **a1p**; running for a move, a copy and an approve, not running for a rename), `replaced_by`, the new item's id (after a move or a rename, the moved or renamed item's), and the entry's principal may then be `client`, the one tombstone an agent's save appends (`rest.md` §4.4, v0.7 §AT; **a1p**, not running while §4.4 holds an agent's replace) | running |
 | `blob.grant` | Trust mints a `BlobGrant` (**F5**; `rest.md` §6) | running |
 | `authz.login` | a login attempt at `/login` is evaluated (AS §12 row (a)) | decided, not running |
 | `authz.redeem` | a device-code redemption at `/device` is evaluated (row (b)) | decided, not running |
@@ -74,7 +75,7 @@ drift a reader resolves by guessing.
 | `identity.grant` | a user grant, an agent registration or a terminal registration is written, `kind: user · agent · terminal` (`terminal` from v0.7 §AJ, not running until its code lands), or a narrowing of the last admin grant is refused (`identity.md` §4) | running |
 | `identity.revoke` | a grant or registration is revoked, or the last admin grant's revoke is refused (`identity.md` §4) | running |
 | `gate.pass.confirmed` | a widening move or copy is confirmed inline by a person: `audience_delta`, and the `step_up`'s `seq` (`rest.md` §4.2) | running |
-| `item.copy` | a copy is made: `subject` the new item, `details.from` the source (`rest.md` §4.1, v0.7 §V); where it replaced a file of its name, `replaces`, the removed item's id, and where the new copy's title got a number or a person gave it a `name`, `auto_title` or `filename`, the name as written (`rest.md` §4.4, v0.7 §AV; **a1p**; `auto_title` running for a copy that lands at once, the rest not running) | running |
+| `item.copy` | a copy is made: `subject` the new item, `details.from` the source (`rest.md` §4.1, v0.7 §V); where it replaced a file of its name, `replaces`, the removed item's id, and where the new copy's title got a number or a person gave it a `name`, `auto_title` or `filename`, the name as written (`rest.md` §4.4, v0.7 §AV; **a1p**; running for a copy and an approved copy) | running |
 | `identity.credential` | a confirm credential is added or removed, or the attempt is refused: `op: add · remove`, `outcome`, `reason` (`rest.md` §4.3); never key material | running |
 | `upload.put` | an upload's bytes arrive: `outcome: staged`, or `refused` with `reason: length · hash · already`, `too_many_uploads` where an agent's bytes, or bytes an address delivers after its upload's hour, meet its person's 16, and `stalled · too_many_transfers`, on `rest.md` §4.4 item 2's route and on item 2a's, and `receiving` on item 2's alone | running |
 | `upload.discard` | an upload no item was written from is discarded, with its staged bytes unless another upload holds them: `bytes_deleted`, whether it decided their deletion, run after the COMMIT with a re-check or by the next open's sweep (`rest.md` §4.4, `storage.md` §3.6; **a1p**, #351) | running |
@@ -82,6 +83,7 @@ drift a reader resolves by guessing.
 | `node.remove` | a person removes an empty place at once (`rest.md` §4.8, v0.7 §AO): `subject` the node, `scope` its parent; `details`: `type`, `name`, `made_by` (null where no agent's grant made it). Where it held things or another's access named it, after the confirm's `context.fetch` (first leg) and `step_up`, as for the other confirmed acts, one entry per place, the places under it first: **running** where it held things, and **decided, not running** where another's access named it until its code lands | running |
 | `node.move` | a person moves a thread into another project (`rest.md` §4.8, v0.7 §AS; **a1p**): `subject` the node, `scope` its new parent; `details`: `type`, `name`, `from`, the parent it left, and `to`, the parent it now has; a `name` is untrusted display data, as `node.create`'s is | running |
 | `node.rename` | a person renames a project or a thread (`rest.md` §4.5, v0.7 §AK; **a1p**), in the second leg's atomic step after its `step_up`: `subject` the node, `scope` its parent; `details`: `type`, `from`, the name as it stood, and `name`, the new one; both are untrusted display data, as `node.create`'s name is. The store appends it; `PATCH /v1/scopes/{id}` serves the rename | running |
+| `item.rename` | a person renames an item (`rest.md` §4.5, v0.7 §AK, §AV; **a1p**): at once, or in the second leg's atomic step after its `step_up` where the item is verified or a person promoted it: `subject` the item, `scope` its scope; `details`: `kind`, `field` (`filename` · `title`), `from`, the name as it stood, `name`, the new one as written, and `replaces` where it replaced a file of that name (that file's `item.tombstone` then carries `replaced_by`); a `from` and a `name` are untrusted display data, as `node.create`'s name is. The store appends it; no door serves the rename yet | running |
 | `blob.purge` | bytes are deleted for good from the place for deleted bytes by its pass, their `purge_after` passed; their copy there is deleted after the COMMIT, and bytes that never reached it are deleted from the promoted store in its block where nothing holds the address (**a1p** (#482)). `subject` the `sha256`, `scope` null; `details`: `delete` (the `seq` of the latest `blob.delete` of the address, which finishes the earlier ones); `actor` and `principal` that removal's (§2) (`storage.md` §4, v0.7 §AN; running on sqlite, and on Postgres once the owner's schema step has run, at open and while the REST door or the lifeboat runs) | running |
 | `blob.rotate` | the owner replaces the grant key from the command line (`rest.md` §6): every grant and upload address minted under the old key fails its check from then on; `subject` and `scope` null, no `details`, and no key material | running |
 
@@ -90,18 +92,6 @@ drift a reader resolves by guessing.
 `blob.delete` it finishes, which is no act of theirs at its `ts` (§2). Neither entry holds bytes,
 and the chain verifies the same once the bytes are gone (§3, §4 invariant 4): what it then says of
 the address is that it was stored, by whom it was removed, and when it was deleted.
-
-**Entering with their code** (`rest.md` §4.5, v0.7 §AK; **a1p**, not
-running). These join the table above, its count and `_types.py`'s `Event` together, on the day
-code appends them (`node.rename` joined it with the store's rename of a place); until then no code
-does, and an append under one is rejected as any unlisted name is:
-
-| name | appended when | `subject` · `scope` · `details` |
-|---|---|---|
-| `item.rename` | a person renames an item | the item · its scope · `kind`, `field` (`filename` · `title`), `from`, `name`, and `replaces` where it replaced a file (v0.7 §AV) |
-
-A `from` and a `name` are untrusted display data, as `node.create`'s name is; every reader escapes
-them.
 
 **Entering with their code** (`rest.md` §4.8, v0.7 §AO; **decided, not running**). Each joins the table above, its count and `_types.py`'s `Event` together, on the day code appends it (`node.remove`
 joined it with the removal of an empty place):

@@ -41,12 +41,13 @@ def _no_database(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def _stops(case, home, *hidden, names=(DATABASE_URL,)):
+def _stops(case, home, *hidden, names=(DATABASE_URL,), open=Container):
     """Opening `home` stops for `case`, naming the variables and nothing in `hidden`: not in the
     error, no driver's error chained to it, and not in the locals of any frame it was raised
-    through, which a traceback can print. Its message holds no value of the object store's."""
+    through, which a traceback can print. Its message holds no value of the object store's.
+    `open` is the container's, or a reader's (`_reads`)."""
     with pytest.raises(HomeBindingError) as raised:
-        Container(home)
+        open(home)
     err = raised.value
     assert err.case == case and all(name in str(err) for name in names)
     assert err.__cause__ is None and err.__context__ is None
@@ -575,3 +576,81 @@ def test_a_home_made_on_its_own_blobs_or_before_the_root_was_recorded_stays_ther
     _name_store(monkeypatch, dict.fromkeys(BLOBS_S3))
     db.open(tmp_path)  # none named: the home's blobs/, the only root there was
     assert _binding(tmp_path) == {**before, "blobs": HOME_BLOBS}
+
+
+# -- a reader that is not the container (storage.md §4, the count) -----------------------------
+READ_ONLY = "-c default_transaction_read_only=on"
+
+
+def _reads(home):
+    binding.HomeBinding(home).reading(READ_ONLY).close()
+
+
+def _session(home, *names):
+    reader = binding.HomeBinding(home).reading(READ_ONLY)
+    try:
+        return ([reader.db.execute(f"SHOW {name}").fetchone()[0] for name in names],
+                (reader._first, reader.seen))
+    finally:
+        reader.close()
+
+
+def test_a_reader_opens_where_the_container_would_bound_and_writing_no_binding(
+    db, tmp_path, monkeypatch
+):
+    from psycopg.conninfo import make_conninfo
+
+    db.use(place := db.place())
+    c = db.open(tmp_path)
+    c.init()
+    first = next(iter(c.backend.audit_iter()))["hash"]
+    head = _fetch(c)  # past the entry the binding recorded: a reader's open records nothing
+    before = (tmp_path / BINDING_FILE).read_bytes()
+    shown, bound = _session(tmp_path, "transaction_read_only")
+    assert shown == ["on"] and bound == (first, (head["seq"], head["hash"]))
+    monkeypatch.setenv("PGOPTIONS", "-c application_name=env")  # kept where it names none...
+    assert _session(tmp_path, "transaction_read_only", "application_name")[0] == ["on", "env"]
+    monkeypatch.setenv(DATABASE_URL, make_conninfo(place.url, options="-c application_name=own"))
+    assert _session(tmp_path, "transaction_read_only", "application_name")[0] == ["on", "own"]
+    monkeypatch.setenv(DATABASE_URL, make_conninfo(place.url, options=""))  # ...an empty one too
+    assert _session(tmp_path, "application_name")[0] != ["env"]
+    assert (tmp_path / BINDING_FILE).read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_reader_meets_every_stop_of_the_open(db, tmp_path, monkeypatch):
+    mine, theirs = db.place(), db.place()
+    db.use(theirs)
+    db.open(tmp_path / "b").init()
+    db.use(mine)
+    db.open(tmp_path / "a").init()
+    hidden = (mine.password, mine.url)
+    _stops("unbound", tmp_path / "new", *hidden, open=_reads)
+    db.use(theirs)
+    _stops("mismatch", tmp_path / "a", theirs.password, theirs.url, open=_reads)
+    db.use(mine)
+    bound = (tmp_path / "a" / BINDING_FILE).read_text()
+    (tmp_path / "a" / BINDING_FILE).write_text(
+        json.dumps({**json.loads(bound), "seen": {"seq": 1, "hash": "0"}}))
+    _stops("restored", tmp_path / "a", *hidden, open=_reads)
+    (tmp_path / "a" / BINDING_FILE).write_text("not json")
+    _stops("unreadable", tmp_path / "a", *hidden, open=_reads)
+    (tmp_path / "a" / BINDING_FILE).write_text(bound)
+    _name_store(monkeypatch)  # an object store the home was not made on
+    _stops("blobs-moved", tmp_path / "a", KEY_ID, SECRET, *hidden, names=S3_VARS, open=_reads)
+    monkeypatch.setitem(sys.modules, "opendal", None)  # the object store's own stops come first
+    _stops("blobs-driver", tmp_path / "a", KEY_ID, SECRET, *hidden, names=S3_VARS, open=_reads)
+    _name_store(monkeypatch, dict.fromkeys(BLOBS_S3))
+    monkeypatch.setenv(DATABASE_URL, "postgresql://[" + mine.password)  # no connection string
+    assert _stops("unreachable", tmp_path / "a", mine.password, open=_reads).why == "connect"
+    assert (tmp_path / "a" / BINDING_FILE).read_text() == bound  # no stop wrote it
+    monkeypatch.delenv(DATABASE_URL)
+    _stops("unset", tmp_path / "a", open=_reads)
+
+
+def test_a_reader_stops_where_the_homes_own_egzos_db_holds_a_chain(tmp_path, monkeypatch):
+    c = Container(tmp_path)
+    c.init()
+    c.close()
+    monkeypatch.setenv(DATABASE_URL, REFUSED)
+    _stops("local", tmp_path, PASSWORD, REFUSED, open=_reads)

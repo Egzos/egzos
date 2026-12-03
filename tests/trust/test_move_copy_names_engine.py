@@ -205,3 +205,5 @@ def test_names_written_beside_in_one_act_count_as_taken(c):
     c.trust.named_into(item.id, c.b.id, c.owner, taken=taken)
     with pytest.raises(FileNameTaken):
         c.trust.named_into(item.id, c.b.id, c.owner, taken=taken)
+    plan = _file(c, c.a, name="Plan")  # a file's name and a note's title are kept apart
+    assert c.trust.named_into(plan.id, c.b.id, c.owner, taken=taken) == (None, {})

@@ -236,6 +236,17 @@ def _hash_at(backend: Any, seq: int) -> str | None:
     return entry["hash"] if entry else None
 
 
+def _with(conninfo: str, option: str) -> str:
+    """`conninfo` with `option` after the startup options it would send anyway: the `options` it
+    names, an empty one too, else `PGOPTIONS`, which an `options` named here would otherwise
+    replace. A service file's are not read."""
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    named = conninfo_to_dict(conninfo)
+    own = named["options"] if "options" in named else os.environ.get("PGOPTIONS")
+    return make_conninfo(conninfo, options=f"{own} {option}" if own else option)
+
+
 class HomeBinding:
     """A home's binding to the database its container keeps its state in, and to its blob root."""
 
@@ -258,8 +269,24 @@ class HomeBinding:
         backend = self._backend()
         return backend, objects if objects is not None else BlobStore(self.home / "blobs")
 
-    def _backend(self) -> Any:
-        """The container's backend, once every check passes; the newest entry seen is rewritten."""
+    def reading(self, option: str) -> Any:
+        """The backend of the database the variable names, for a reader that is not the container
+        (storage.md §4, the count), on a connection opened with `option`, a startup option, after
+        the variable's own. Every stop `open` makes is made, in its order and its words, the
+        object store's among them; the home's binding is read and never written; and the backend
+        is bound as `open` binds it, so a later connection is checked as this one was. The
+        connection string stays here: the reader is handed the backend alone. Asked only where
+        the variable names a database (`named`): unset, it stops as a bound home does."""
+        if not self.named:
+            raise HomeBindingError("unset")
+        self.blobs = blob_root()
+        if self.blobs != HOME_BLOBS:
+            object_store(self.blobs)  # for its stops alone: it does no I/O, and none is kept
+        return self._backend(option)
+
+    def _backend(self, option: str | None = None) -> Any:
+        """The container's backend, once every check passes; the newest entry seen is rewritten.
+        With `option`, a reader's (`reading`): the same checks, and nothing is written."""
         if not self.named:
             if self.path.exists():
                 raise HomeBindingError("unset")
@@ -278,8 +305,9 @@ class HomeBinding:
         self._error = (psycopg.Error, DatabaseStopped)
         backend, case, why = None, "unreachable", None
         try:
-            backend = PostgresBackend(os.environ[DATABASE_URL], SCHEMA)
-            case = self._check(backend, bound)
+            backend = PostgresBackend(os.environ[DATABASE_URL] if option is None
+                                      else _with(os.environ[DATABASE_URL], option), SCHEMA)
+            case = self._check(backend, bound, write=option is None)
         except (psycopg.Error, DatabaseStopped) as error:
             # The driver's message can echo the connection string: read for a fixed clause, and
             # raised below, unchained. `DatabaseStopped` here is a connection that ended during
@@ -305,8 +333,10 @@ class HomeBinding:
             pass
         raise HomeBindingError("unreadable")  # never read as absent: its keys would be fresh
 
-    def _check(self, backend: Any, bound: dict[str, Any] | None) -> str | None:
-        """Which stop applies, if any. None: a new home on an empty database, or a bound one."""
+    def _check(self, backend: Any, bound: dict[str, Any] | None, *,
+               write: bool = True) -> str | None:
+        """Which stop applies, if any. None: a new home on an empty database, or a bound one,
+        whose binding is rewritten with the newest entry seen unless `write` is False."""
         last = backend.audit_last()
         if bound is None:
             return "unbound" if last is not None else None
@@ -316,8 +346,9 @@ class HomeBinding:
             return "blobs-moved"
         if _hash_at(backend, bound["seen"]["seq"]) != bound["seen"]["hash"]:
             return "restored"
-        self._write(bound["first"], last)
-        self._bind(backend, last)
+        if write:
+            self._write(bound["first"], last)
+        self._bind(backend, last, bound["first"])
         return None
 
     def making(self, backend: Any) -> bool:
@@ -337,10 +368,10 @@ class HomeBinding:
             self._write(first, last)
             self._bind(backend, last)
 
-    def _bind(self, backend: Any, last: dict[str, Any]) -> None:
+    def _bind(self, backend: Any, last: dict[str, Any], first: str | None = None) -> None:
         """The backend checks every later connection as the open checks, in these words."""
-        backend.bind(self.first, last, {c: str(HomeBindingError(c)) for c in ("mismatch",
-                                                                             "restored")})
+        backend.bind(first or self.first, last,
+                     {c: str(HomeBindingError(c)) for c in ("mismatch", "restored")})
 
     def record(self, backend: Any) -> None:
         """At a clean close, the newest entry this home has seen. A database that can no longer be

@@ -105,7 +105,7 @@ from egzos.store.uploads import (
     valid_open,
 )
 from egzos.store.uploads import person_of as opener_of
-from egzos.trust import HumanOnly, TrustError
+from egzos.trust import ApproveNameTaken, HumanOnly, TrustError
 
 log = logging.getLogger(__name__)
 
@@ -1127,8 +1127,15 @@ def create_app(
         token: Token = request.state.token
         origin = origin_of(request)
         _only(request.query_params, set())
-        body = await _object(request, {"to", "confirm"}, {"to"})
+        # §4.4: `replace`, a file's id, on both; `name` on a copy only, a person's, and as §4.5
+        # holds an item's name. A move under another name is a rename.
+        body = await _object(request, {"to", "confirm", "replace"} | (
+            {"name"} if act == "copy" else set()), {"to"})
         ref = _str(body["to"])
+        replace = _str(body["replace"], limit=64) if "replace" in body else None
+        name = body.get("name")
+        if "name" in body and (not valid_filename(name) or token.principal != "interactive"):
+            raise Invalid
         proof = presented(body)
         item = c.store.get(item_id)
         to = d.scope(token, ref)
@@ -1140,12 +1147,13 @@ def create_app(
         except TrustError:
             d.probe(token, item_id)
             return refusal()
+        named = {"replace": replace, **({"name": name} if act == "copy" else {})}
         if not delta or token.principal != "interactive":
             # Nobody new would see it: the silent pass. Or a client principal, whose widening act
             # parks for a person to decide, and whose `confirm` is ignored (§4.2 item 6).
             try:
                 r = (c.trust.move if act == "move" else c.trust.copy)(
-                    item, to, token=token, actor=token.owner)
+                    item, to, token=token, actor=token.owner, **named)
             except TrustError:  # what the gate read changed under the lock, the place included
                 d.probe(token, item_id)
                 return refusal()
@@ -1157,32 +1165,58 @@ def create_app(
             landed = c.store.get(item.id) if act == "move" else r["item"]
             return _json(200, {"result": "moved" if act == "move" else "copied",
                                "item": without_lossy_inline(landed.to_dict())})
-        # The confirm binds the destination and the item's version, scope and status as this leg
-        # reads them (§4.2 item 3): a second leg that reads any of them changed is a mismatch.
+
+        def leg() -> tuple[str, dict[str, Any]]:
+            """Under the caller's lock: the name the act meets (§4.4), and what the confirm binds
+            and the first leg shows: the destination, the item's version, scope and status, the
+            file it replaces and a copy's `name` as given (§4.2 item 3)."""
+            old, wrote = c.trust.named_into(item.id, to.id, token, replace=replace, name=name,
+                                            copy=act == "copy")
+            shown: dict[str, Any] = {}
+            if old is not None:
+                shown["replaces_file"] = {"item": old.id, "name": old.content.get("filename")}
+            source = c.store.get(item.id)
+            as_ = wrote.get("filename") or wrote.get("auto_title") or (source and (
+                source.content.get("filename" if source.kind == "artifact" else "auto_title")))
+            if act == "copy" and isinstance(as_, str):
+                shown["copies_as"] = as_
+            return item_binding([item.id], c.store.get, to=to.id,
+                                replace=old.id if old else None, name=name), shown
+
         if proof is None:
-            return first_leg(token, act=act, subject=item.id,
-                             destination=item_binding([item.id], c.store.get, to=to.id),
-                             delta=delta, origin=origin)
+            try:
+                with c.backend.atomic():  # it only reads, under the lock a write would take
+                    bound, shown = leg()
+            except TrustError:
+                d.probe(token, item_id)
+                return refusal()
+            except FileNameTaken as e:  # §4.4: a taken name opens no challenge
+                d.probe(token, item_id)
+                return _json(409, {"error": "name_taken", "replace": e.replace})
+            return first_leg(token, act=act, subject=item.id, destination=bound, delta=delta,
+                             origin=origin, **shown)
         try:
             with c.backend.atomic():
                 # Recomputed under the lock: the confirm binds the delta as it stands now.
                 _frm, delta = c.trust.gate(item, to, token=token, act=act)
-                landed = None
+                landed, bound, shown = None, None, {}
                 if not delta:
                     # Nobody new would see it any more: the silent pass that is now due, with
                     # nothing to confirm (a1r on #289).
                     r = (c.trust.move if act == "move" else c.trust.copy)(
-                        item, to, token=token, actor=token.owner)
+                        item, to, token=token, actor=token.owner, **named)
                     landed = c.store.get(item.id) if act == "move" else r["item"]
                 else:
-                    bound = item_binding([item.id], c.store.get, to=to.id)
+                    # The name before the challenge is concluded: a taken one spends nothing.
+                    bound, shown = leg()
                     reason = c.confirm.conclude(token, proof, act=act, subject=item.id,
                                                 destination=bound,
                                                 delta=[m["token"] for m in delta], origin=origin)
                     if reason is None:
                         landed = c.trust.confirmed(item, to, token=token, actor=token.owner,
                                                    act=act, delta=delta,
-                                                   step_up=c.confirm.last_step_up_seq())
+                                                   step_up=c.confirm.last_step_up_seq(),
+                                                   **named)
         except (TrustError, HumanOnly):
             d.probe(token, item_id)
             return refusal()
@@ -1190,9 +1224,8 @@ def create_app(
             d.probe(token, item_id)
             return _json(409, {"error": "name_taken", "replace": e.replace})
         if landed is None:
-            return first_leg(token, act=act, subject=item.id,
-                             destination=item_binding([item.id], c.store.get, to=to.id),
-                             delta=delta, origin=origin)
+            return first_leg(token, act=act, subject=item.id, destination=bound, delta=delta,
+                             origin=origin, **shown)
         return _json(200, {"result": "moved" if act == "move" else "copied",
                            "item": without_lossy_inline(landed.to_dict())})
 
@@ -1211,7 +1244,11 @@ def create_app(
         token: Token = request.state.token
         origin = origin_of(request)
         _only(request.query_params, set())
-        proof = presented(await optional_body(request))
+        # §4.4: an approve takes `replace`, a file's id; a denial takes none.
+        body = await _object(request, {"confirm"} | ({"replace"} if act == "approve" else set()),
+                             set(), optional=True)
+        replace = _str(body["replace"], limit=64) if "replace" in body else None
+        proof = presented(body)
         p = c.backend.get_proposal(proposal_id)
         if (token.principal != "interactive" or p is None or p["status"] != "open"
                 or not c.trust.decides_over(token, p)):
@@ -1221,30 +1258,54 @@ def create_app(
         # delta; a denial changes nobody's view (§4.2 item 1; a1r on #289).
         widens = list(p.get("audience_delta") or []) if act == "approve" else []
 
-        def bound() -> str | None:
-            # An approve is bound to each item the proposal names as it reads now (§4.2 item 3).
-            return item_binding(p["items"], c.store.get) if act == "approve" else None
+        def leg() -> tuple[str | None, dict[str, Any]]:
+            """Under the caller's lock: the names the approve meets (§4.4), and what the confirm
+            binds and the first leg shows: each item the proposal names as it reads now, and the
+            file it replaces (§4.2 item 3). A denial binds none of it."""
+            if act != "approve":
+                return None, {}
+            old = c.trust.approve_names(proposal_id, token, replace)
+            shown = {} if old is None else {
+                "replaces_file": {"item": old.id, "name": old.content.get("filename")}}
+            return item_binding(p["items"], c.store.get,
+                                replace=old.id if old else None), shown
 
         if proof is None:
-            return first_leg(
-                token, act=act, subject=proposal_id, destination=bound(), delta=widens,
-                origin=origin
-            )
+            try:
+                with c.backend.atomic():  # it only reads, under the lock a write would take
+                    bound, shown = leg()
+            except ApproveNameTaken as e:  # §4.4: a taken name opens no challenge
+                d.probe(token, proposal_id)
+                return _json(409, {"error": "name_taken", "replace": e.replace})
+            except TrustError:
+                d.probe(token, proposal_id)
+                return refusal()
+            return first_leg(token, act=act, subject=proposal_id, destination=bound,
+                             delta=widens, origin=origin, **shown)
         outcome: str | None = None
         result: dict[str, Any] = {}
         try:
             with c.backend.atomic():
+                try:  # the names before the challenge is concluded: a taken one spends nothing
+                    bound, shown = leg()
+                except ApproveNameTaken:
+                    raise
+                except TrustError as e:
+                    raise Refused from e
                 reason = c.confirm.conclude(token, proof, act=act, subject=proposal_id,
-                                            destination=bound(),
+                                            destination=bound,
                                             delta=[m["token"] for m in widens], origin=origin)
                 if reason is None:
                     try:
                         if act == "approve":
-                            result = c.trust.execute(proposal_id, token=token, actor=token.owner)
+                            result = c.trust.execute(proposal_id, token=token, actor=token.owner,
+                                                     replace=replace)
                             outcome = "executed"
                         else:
                             c.trust.deny(proposal_id, token=token, actor=token.owner)
                             outcome = "denied"
+                    except ApproveNameTaken:
+                        raise  # answered out of the block, so the confirm it spent rolls back
                     except TrustError as e:
                         current = c.backend.get_proposal(proposal_id)
                         if current is None or current["status"] != "stale":
@@ -1253,11 +1314,12 @@ def create_app(
         except (Refused, HumanOnly):
             d.probe(token, proposal_id)
             return refusal()
+        except ApproveNameTaken as e:  # §4.4: nothing moved, and the proposal stays open
+            d.probe(token, proposal_id)
+            return _json(409, {"error": "name_taken", "replace": e.replace})
         if outcome is None:
-            return first_leg(
-                token, act=act, subject=proposal_id, destination=bound(), delta=widens,
-                origin=origin
-            )
+            return first_leg(token, act=act, subject=proposal_id, destination=bound,
+                             delta=widens, origin=origin, **shown)
         if outcome == "executed":
             # A move's item is where it went; a copy's is the new one, not its source.
             made = result.get("copies") or p["items"]

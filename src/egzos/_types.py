@@ -241,7 +241,8 @@ CONTRACT_VERSION: str = "1.1"
 #: beyond the set as release 0.2.0 served it. A door names a word only once its code runs, and
 #: only where every condition §4.6 sets for it holds; a client ignores a word it does not know.
 DoorFeature = Literal["terminals.machine", "items.rename", "scopes.rename", "grants.own",
-                      "scopes.remove", "scopes.tree", "scopes.move", "files.names"]
+                      "scopes.remove", "scopes.tree", "scopes.move", "files.names",
+                      "files.names.acts"]
 DOOR_FEATURES: tuple[DoorFeature, ...] = get_args(DoorFeature)
 
 
@@ -292,6 +293,7 @@ Event = Literal[
     "blob.rotate",
     "node.move",
     "node.rename",
+    "item.rename",
 ]
 #: An append whose event name is not here MUST be rejected. `approval.stale` is a TOCTOU refusal,
 #: split from a human `approval.deny` (freeze item 39); `step_up` runs (the MVP tap, ahead of 2.2);
@@ -307,7 +309,8 @@ Event = Literal[
 #: record; `blob.delete` is storage.md §4's, running with the move to the place for deleted bytes,
 #: and `blob.purge` with the pass that deletes them for good; `node.remove` is rest.md §4.8's,
 #: running with the removal of an empty place; `node.move` is its move of a thread, running with
-#: `POST /v1/scopes/{id}/move`; `node.rename` is §4.5's rename of a place, appended by the store.
+#: `POST /v1/scopes/{id}/move`; `node.rename` is §4.5's rename of a place, appended by the store,
+#: and `item.rename` its rename of an item, appended by the store too.
 #: events.md §1 says the same thing from the contract's side.
 EVENTS: tuple[Event, ...] = get_args(Event)
 

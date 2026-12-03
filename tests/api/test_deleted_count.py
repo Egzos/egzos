@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import time
+import traceback
 
 import pytest
 import test_copy_entry as at_door
@@ -52,6 +53,8 @@ def either(request, tmp_path, monkeypatch):
     with at_door._database(monkeypatch) if request.param == "postgres" \
             else contextlib.nullcontext():
         box = Container(tmp_path / "home")
+        if request.param == "postgres":
+            box.init()  # made on its database: the home is bound to it (storage.md §3.7)
         yield box
         box.close()
 
@@ -168,19 +171,57 @@ def test_the_count_reads_postgres_read_only_with_the_urls_own_options(tmp_path, 
         reader = census._open(tmp_path)
         try:
             shown = [reader.db.execute(f"SHOW {name}").fetchone()[0]
-                     for name in ("default_transaction_read_only", "application_name")]
+                     for name in ("transaction_read_only", "application_name")]
         finally:
             reader.close()
         assert shown == ["on", "count-probe"]
+        # Asked for is not given (a pooler may drop the option): a session that could write is
+        # read no further.
+        monkeypatch.setattr(census, "_READ_ONLY", "-c application_name=asked-for-nothing")
+        with pytest.raises(census.Refused, match="^the database did not open read-only$"):
+            census.count(tmp_path)
+        monkeypatch.setattr(census, "_READ_ONLY", "-c default_transaction_read_only=on")
+        monkeypatch.setenv("EGZOS_DATABASE_URL", make_conninfo(url, options="-c search_path=x\\"))
+        with pytest.raises(census.Refused):  # its own option would swallow the count's: unread
+            census.count(tmp_path)
         # A password the server refuses, or, where the server asks for none, a database that is
-        # not there: either way the open fails as an `OperationalError`.
+        # not there: either way the binding's own stop, and nothing of the driver's behind it.
         monkeypatch.setenv("EGZOS_DATABASE_URL", make_conninfo(
             url, password="not-it", dbname="egzos_no_such_database"))
         with pytest.raises(census.Refused) as refused:
             census.count(tmp_path)
-        said = str(refused.value)
-        assert said == "the database could not be opened read-only (OperationalError)"
-        assert "not-it" not in said and str(tmp_path) not in said
+        err = refused.value
+        assert str(err).startswith("the container stops (unreachable): the database "
+                                   "EGZOS_DATABASE_URL names cannot be reached")
+        assert err.__cause__ is None and err.__context__ is None
+        shown = str(err) + "".join(traceback.TracebackException(
+            type(err), err, err.__traceback__, capture_locals=True).format())
+        assert "not-it" not in shown and "egzos_no_such_database" not in shown
+        assert str(tmp_path) not in str(err)
+        monkeypatch.setenv("EGZOS_DATABASE_URL", url)  # a made home: read, its binding unwritten
+        box = Container(tmp_path / "home")
+        box.init()
+        box.close()
+        bound = (tmp_path / "home" / "binding.json").read_bytes()
+        assert census.count(tmp_path / "home")["first_run"] == "not run"
+        assert (tmp_path / "home" / "binding.json").read_bytes() == bound
+        with pytest.raises(census.Refused, match=r"^the container stops \(unbound\): "):
+            census.count(tmp_path / "another")  # a home that holds no binding to it
+
+
+def test_a_read_that_fails_leaves_no_error_behind_the_counts_own(c, monkeypatch):
+    _remove(c, _save(c, "f1"))
+    c.close()
+
+    def fail(*_a, **_k):
+        raise RuntimeError("password=not-it")
+
+    monkeypatch.setattr(census, "_count", fail)
+    with pytest.raises(census.Refused, match=r"^the database could not be read \(RuntimeError\)$") as r:
+        census.count(c.home)
+    shown = "".join(traceback.TracebackException(
+        type(r.value), r.value, r.value.__traceback__, capture_locals=True).format())
+    assert r.value.__cause__ is None and r.value.__context__ is None and "not-it" not in shown
 
 
 def test_the_count_refuses_a_home_bound_to_a_database_where_the_variable_is_unset(
@@ -192,7 +233,8 @@ def test_the_count_refuses_a_home_bound_to_a_database_where_the_variable_is_unse
     capsys.readouterr()
     assert main(["deleted", "count"]) == 2
     assert capsys.readouterr().out.strip().startswith(
-        "this home is bound to a database, and EGZOS_DATABASE_URL is unset")
+        "the container stops (unset): this home is bound to a database, and EGZOS_DATABASE_URL "
+        "is unset")
 
 
 def test_the_count_never_opens_a_container(c, monkeypatch):
