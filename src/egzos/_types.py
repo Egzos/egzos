@@ -1047,6 +1047,13 @@ class DeletedState(Protocol):
                      ) -> dict[str, AuditEntry]: ...
     #: ^ what `copy_entry` answers for each item, in one read of that index; an item it answers
     #:   None for is not in the map
+    def removed_files(self, after: str, limit: int) -> list[tuple[str, str]]: ...
+    #: ^ the tombstoned artifacts whose id comes after `after`, byte-wise, in that order, at most
+    #:   `limit`, by the items' key: each row's id and document as stored, not parsed, so one that
+    #:   cannot be read fails alone (v0.7 §AW: the first run and the count)
+    def tombstone_entries(self, item_ids: Iterable[str]) -> dict[str, AuditEntry]: ...
+    #: ^ each item's newest `item.tombstone`, by the chain's index on subject and seq; an item
+    #:   with none is not in the map
 
 
 class Transactional(Protocol):

@@ -185,7 +185,7 @@ def test_deleted_state_declares_its_check_beside_container_state_and_out_of_the_
     assert _methods(t.DeletedState) == {"deleted_ready", "get_deleted", "put_deleted",
                                         "put_deleted_all",
                                         "deleted_due", "deleted_unsettled", "copy_entry",
-                                        "copy_entries"}
+                                        "copy_entries", "removed_files", "tombstone_entries"}
     assert "DeletedState" not in t.DOOR_STATE_CONTRACTS + t.STORAGE_CONTRACTS
     signature = "(self, role: 'str | None' = None) -> 'bool'"
     assert str(inspect.signature(t.DeletedState.deleted_ready)) == signature

@@ -6,6 +6,7 @@ connection and the owner's, so `test_backend_agnostic.py` exempts it."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 
@@ -13,7 +14,7 @@ import pytest
 
 from egzos._types import NotIndexed
 from egzos.backends import sqlite
-from egzos.backends.base import PlaceSaid
+from egzos.backends.base import PlaceSaid, tombstoned
 from egzos.backends.sqlite import SqliteBackend
 from egzos.model import ContextItem
 
@@ -87,6 +88,11 @@ def test_each_lookup_on_sqlite_reads_its_index_and_never_scans_its_table(tmp_pat
                                        (sqlite.UPLOAD_OF, "j1", "uploads", "uploads_item")]:
         plan = " | ".join(r[-1] for r in backend.db.execute(f"EXPLAIN QUERY PLAN {query}", [value]))
         assert f"SEARCH {table} USING INDEX {index}" in plan and "SCAN" not in plan, plan
+    for query, args, searched in [  # v0.7 §AW's two reads: by the key, and by audit_subject
+            (sqlite.REMOVED_FILES, ["", 500], "SEARCH items USING INDEX sqlite_autoindex_items_1"),
+            (sqlite.TOMBSTONE_ENTRIES, ['["j1"]'], "SEARCH audit USING INDEX audit_subject")]:
+        plan = " | ".join(r[-1] for r in backend.db.execute(f"EXPLAIN QUERY PLAN {query}", args))
+        assert searched in plan and "TEMP B-TREE" not in plan and "SCAN audit" not in plan, plan
     seen: list[str] = []
     backend.db.set_trace_callback(seen.append)  # and the lookups run those very statements
     assert [i.id for i in backend.items_naming(SHA)] == ["j1"]
@@ -103,6 +109,21 @@ def test_each_lookup_on_sqlite_reads_its_index_and_never_scans_its_table(tmp_pat
     backend.db.execute("UPDATE items SET doc = 'not json' WHERE id = 'i00001'")  # never passed over
     with pytest.raises(ValueError):
         backend.items_naming(SHA)
+
+
+def test_removed_files_hand_each_rows_document_as_stored_so_the_page_goes_on_past_one(tmp_path):
+    backend = SqliteBackend(tmp_path / "container.db")
+    for item_id in ("a1", "a2", "a3"):
+        backend.put(tombstoned(ContextItem(
+            id=item_id, kind="artifact", scope="n", content={"sha256": SHA, "size": 3},
+            lifecycle={"created_at": "2026-11-30T00:00:00Z", "version": 1}),
+            "2026-12-01T00:00:00Z"))
+    backend.db.execute("UPDATE items SET doc = '{not json' WHERE id = 'a2'")
+    page = backend.removed_files("", 2)
+    assert page[1] == ("a2", "{not json")
+    assert [ContextItem.from_dict(json.loads(doc)).id for item_id, doc in page
+            if item_id != "a2"] == ["a1"]
+    assert [item_id for item_id, _ in backend.removed_files(page[-1][0], 2)] == ["a3"]
 
 
 @pytest.mark.parametrize(("name", "change"), [
@@ -173,7 +194,8 @@ def _every_read(backend):
             lambda: backend.upload_of("j1"),
             lambda: backend.get_deleted(SHA), lambda: backend.put_deleted(record),
             lambda: backend.deleted_due("2026-12-05T00:00:00Z"), backend.deleted_unsettled,
-            lambda: backend.copy_entry("j1")]
+            lambda: backend.copy_entry("j1"), lambda: backend.removed_files("", 500),
+            lambda: backend.tombstone_entries(["j1"])]
 
 
 # --- postgres ------------------------------------------------------------------------------------

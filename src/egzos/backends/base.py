@@ -354,6 +354,22 @@ def first_copies(found: dict[str, tuple[int, str]], keys: dict[str, str], *, mad
     return copies
 
 
+def newest_tombstones(found: dict[str, tuple[int, str]], keys: dict[str, str]
+                      ) -> dict[str, Any]:
+    """`tombstone_entries`' answer: for each item id in `keys`, the entry its index found for its
+    lookup key (`found`, by key), read again, where it is about that item and is an
+    `item.tombstone`; any other id is left out."""
+    entries = {}
+    for item_id, key in keys.items():
+        if key not in found:
+            continue
+        seq, doc = found[key]
+        entry = {**json.loads(doc), "seq": seq}
+        if entry.get("subject") == item_id and entry.get("event") == "item.tombstone":
+            entries[item_id] = entry
+    return entries
+
+
 def item_row(item: ContextItem) -> tuple[Any, ...]:
     """An item's columns and its document, as `put` and `put_items` write them."""
     created_at = item.lifecycle.get("created_at", "")

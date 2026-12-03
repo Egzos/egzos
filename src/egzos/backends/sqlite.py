@@ -36,6 +36,7 @@ from egzos.backends.base import (
     live_node,
     naming,
     newest_each,
+    newest_tombstones,
     node_row,
     refuse_nul,
     run_queued,
@@ -147,6 +148,16 @@ COPY_ENTRY = f"SELECT seq, doc FROM audit WHERE {_AT.format('subject')} = ? ORDE
 COPY_ENTRIES = ("SELECT j.value, a.seq, a.doc FROM json_each(?) AS j JOIN audit AS a ON a.seq = "
                 f"(SELECT seq FROM audit WHERE {_AT.format('subject')} = j.value"
                 " ORDER BY seq LIMIT 1)")
+#: The first run's two reads (storage.md §3.8, v0.7 §AW): the removed files after an id, by the
+#: items' key, each row's id and document as stored, and for each subject its newest
+#: `item.tombstone`, walked back by `audit_subject`. `+` keeps the two columns out of the plan,
+#: so the key's own index serves the range and order.
+REMOVED_FILES = ("SELECT id, doc FROM items WHERE +kind = 'artifact' AND +tombstoned = 1 AND id > ?"
+                 " ORDER BY id LIMIT ?")
+TOMBSTONE_ENTRIES = ("SELECT j.value, a.seq, a.doc FROM json_each(?) AS j JOIN audit AS a"
+                     " ON a.seq = "
+                     f"(SELECT seq FROM audit WHERE {_AT.format('subject')} = j.value"
+                     f" AND {_AT.format('event')} = 'item.tombstone' ORDER BY seq DESC LIMIT 1)")
 PUT_NODE = "INSERT OR REPLACE INTO nodes(id,type,name,parent,doc) VALUES(?,?,?,?,?)"
 PUT_ITEM = ("INSERT OR REPLACE INTO items(id,kind,scope,key,status,tombstoned,created_at,doc) "
             "VALUES(?,?,?,?,?,?,?,?)")
@@ -422,6 +433,18 @@ class SqliteBackend:
         refuse_nul(*keys)
         rows = self._indexed_read(COPY_ENTRIES, json.dumps(list(keys))) if keys else []
         return first_copies({k: (seq, doc) for k, seq, doc in rows}, keys, made=made)
+
+    def removed_files(self, after: str, limit: int) -> list[tuple[str, str]]:
+        refuse_nul(after)
+        self._place()
+        rows = self.db.execute(REMOVED_FILES, (after, limit)).fetchall() if limit > 0 else []
+        return [(item_id, doc) for item_id, doc in rows]  # as stored: §3.8
+
+    def tombstone_entries(self, item_ids: Iterable[str]) -> dict[str, AuditEntry]:
+        keys = {i: i for i in item_ids}
+        refuse_nul(*keys)
+        rows = self._indexed_read(TOMBSTONE_ENTRIES, json.dumps(list(keys))) if keys else []
+        return newest_tombstones({k: (seq, doc) for k, seq, doc in rows}, keys)
 
     # -- DeletedState (storage.md §3.8) ------------------------------------------------------
     def deleted_ready(self, role: str | None = None) -> bool:
