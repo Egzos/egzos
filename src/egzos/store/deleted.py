@@ -220,8 +220,8 @@ def first_run_decision(naming: Mapping[str, ContextItem], staged: set[str] | fro
                        record: Mapping[str, Any] | None, mark_delete: int | None, since: str,
                        tombstones: Mapping[str, Any]) -> str:
     """What v0.7 §AW's first run does with one address (storage.md §4), the first that applies:
-    "held" where a live item names it, or a removed item that is not a file and is neither staged
-    nor an agent's kept file; "agent_only" where every removed file naming it is staged
+    "held" where a live item names it, or a removed item that is not a file, staged or not, as
+    `_holds` has it; "agent_only" where every removed file naming it is staged
     or an agent's kept file, its record left exactly as it is; "kept:<why>" where a removed file
     the old rule kept is not covered (`kept`, by id: `kept_why`); "waiting" where its record was
     written after the first run's own record (`delete` past `mark_delete`); "waiting", or
@@ -232,9 +232,9 @@ def first_run_decision(naming: Mapping[str, ContextItem], staged: set[str] | fro
     if any(not i.lifecycle.get("tombstoned") for i in naming.values()):
         return "held"
     # A removed item that is not a file is covered by no rule (only an artifact can be): it goes on
-    # holding the address, as `_holds` has it.
-    if any(i.kind != "artifact" and i.id not in staged and i.id not in agent
-           for i in naming.values()):
+    # holding the address whatever its status, as `_holds` has it, which lets go only of an agent's
+    # file (`agent`, where no item that is not a file is).
+    if any(i.kind != "artifact" and i.id not in agent for i in naming.values()):
         return "held"
     old = old_files(naming, staged, agent)
     if not old:
