@@ -127,7 +127,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose name a file its caller is shown there already has writes nothing: `POST /v1/uploads` and
   `POST /v1/items` answer `409` `{"error": "name_taken", "replace"}`, the three file tools answer
   `name_taken`, and `egzoscore add` says so. `replace` is that file's id where its caller could
-  replace it, else `null`; no door takes one yet. Files that already share a name stay.
+  replace it, else `null`. Files that already share a name stay.
+- **A save replaces the file that has its name, where asked** (`rest.md` §4.4, v0.7 §AT; #559).
+  `POST /v1/uploads` and `POST /v1/items` take `"replace"`, the id a `409 name_taken` named: the
+  new file is written and that one removed in one step, each entry naming the other; any other
+  id is answered as a save without one. A person replaces a file they could remove at once; an
+  agent only an unverified file its own upload wrote that nobody promoted, and what it replaced
+  counts toward its bound on kept bytes for 30 days. `POST /v1/items` also takes `"name"`, so a
+  save refused there goes on without sending its bytes again. `egzoscore add --replace` does the
+  same at a terminal. `GET /v1/limits` names `files.names`. No tool replaces a file yet.
 - **No caller reaches into a backend's connection** (`storage.md` §3, §3.6; #337): the storage
   Protocol gains `audit_at(seq)`, one entry of the chain by its key, and `close()`. A home's
   binding reads the chain's first entry and the one it last saw through the first, and a

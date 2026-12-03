@@ -36,7 +36,7 @@ from egzos.identity import owned_principal, principal_id
 from egzos.ledger import Ledger
 from egzos.model import ContextItem, Node, Token, now_iso
 from egzos.store.blobs import _HASH, BlobStore, _Copy, _is_own, put_url
-from egzos.store.deleted import deletable, move, settle
+from egzos.store.deleted import PURGE_DAYS, deletable, move, settle
 from egzos.store.items import FileNameTaken, Store, StoreError
 from egzos.store.nodes import valid_filename
 
@@ -345,6 +345,8 @@ class Uploads:
                    if self.opened(token, r) and not r["discarded"]]
         kept = sum(r["size"] for r in records if r["item"] is None
                    and (r["staged"] or not self.expired(r)))
+        # rest.md §4.4: what its own save replaced counts while its bytes wait to be deleted.
+        kept += sum(r["size"] for r in records if self._waiting(r))
         written = {r["item"]: r for r in records if r["item"] is not None}
         if not written:
             return kept
@@ -391,6 +393,13 @@ class Uploads:
         counted = {e for item in by_id.values() if not item.lifecycle.get("tombstoned")
                    and item.status != "quarantined" and (e := end(item)) is not None}
         return kept + sum(written[i]["size"] for i in counted)
+
+    def _waiting(self, record: UploadRecord) -> bool:
+        """Whether `record` wrote a file whose bytes its opener's own save sent to the place for
+        deleted bytes less than `PURGE_DAYS` ago: the days they wait there (storage.md §4)."""
+        at = record.get("replaced_at")
+        return isinstance(at, str) and self.clock() - calendar.timegm(
+            time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) < PURGE_DAYS * 86400
 
     def _bounded(self, token: Token, size: int, most: int | None) -> None:
         """Under the caller's lock: raises `TooManyBytes` where `size` more would pass `most`."""
@@ -753,24 +762,28 @@ class Uploads:
 
     # -- 3 · item -------------------------------------------------------------------------------
     def item(self, token: Token, upload_id: str, *, scope: Node | None, key: str | None,
-             tags: list[str], replace: str | None = None, own: bool = False
-             ) -> ContextItem | None:
+             tags: list[str], replace: str | None = None, name: str | None = None,
+             own: bool = False) -> ContextItem | None:
         """Write the artifact item from a staged upload of the caller's, once. None when the id is
         not the caller's live, staged, unwritten upload, or `scope` is not the upload's. A token
         that may not write there raises `StoreError`, and a name that is taken there
         `FileNameTaken` (`Store.add`), and nothing is spent: the upload stays staged. With
         `replace`, the file it names goes in this block, where it has the name and is its
-        caller's to replace."""
+        caller's to replace. With `name`, the item is written under it and the record keeps it,
+        beside the name the upload was opened with (`opened_as`)."""
         with self.backend.atomic():
             record = self.live(token, upload_id)
             if (record is None or not record["staged"] or record["item"] is not None
                     or (scope is not None and scope.id != record["scope"])):
                 return None
             node = self.backend.get_node(record["scope"])
-            if node is not None:  # before the write promotes a byte: a refusal leaves none
-                self.held(token, node, record["name"], replace, own)
             if node is None or not self.backend.spend_upload(upload_id, "item"):
                 return None
+            if name is not None and name != record["name"]:
+                record = {**record, "name": name, "opened_as": record["name"]}
+            # After every check this step makes, and before the write promotes a byte: a refusal
+            # leaves none, and its raise undoes the spend with the block.
+            self.held(token, node, record["name"], replace, own)
             keep = self.keeps(token)
             written = self.store.add(upload=record, promote=keep, kind="artifact", scope=node,
                                      key=key, tags=tags, replace=replace, own=own, token=token,
@@ -1115,8 +1128,14 @@ class Uploads:
 
     def replaced(self, token: Token, old: ContextItem, new: ContextItem) -> None:
         """Under the caller's lock, in the block that wrote `new`: `old`, the file that had its
-        name, goes as a tombstone removes one (`_tombstone`), its entry naming `new`."""
-        self._tombstone(token, old, replaced_by=new.id)
+        name, goes as a tombstone removes one (`_tombstone`), its entry naming `new`. Where a
+        `client` principal's save sent its bytes to the place for deleted bytes, its upload's
+        record is marked with the time, so that they go on counting toward its bound while they
+        wait there (`kept_bytes`); bytes `new` or another item holds wait nowhere."""
+        if self._tombstone(token, old, replaced_by=new.id) and token.principal == "client":
+            record = self.backend.upload_of(old.id)
+            if record is not None:
+                self.backend.put_upload({**record, "replaced_at": self._iso(self.clock())})
 
     def tombstonable(self, token: Token, item: ContextItem | None,
                      node: Node | None = None, covered: bool | None = None) -> bool:
@@ -1191,7 +1210,7 @@ class Uploads:
 
     def _tombstone(self, token: Token, item: ContextItem, read: Read | None = None,
                    writes: list[ContextItem] | None = None, *,
-                   later: list[Any] | None = None, replaced_by: str | None = None) -> None:
+                   later: list[Any] | None = None, replaced_by: str | None = None) -> bool:
         """The one tombstone of `item`, as read under the lock in the caller's block, with its
         entry, its staged bytes' release and an agent's kept file set aside (`tombstone`). With
         `read`, what the block read is used and kept as it writes. With `writes`, the record its
@@ -1199,7 +1218,7 @@ class Uploads:
         and the block's decisions read it from `read`. With `later`, an agent's kept file is not
         copied: its record is added to `later` for the caller to write, and the pass copies it
         after the COMMIT (`move`). With `replaced_by`, the entry names the item a save wrote in
-        its place (rest.md §4.4)."""
+        its place (rest.md §4.4). True where its bytes went to the place for deleted bytes."""
         sha = item.content.get("sha256") if item.kind == "artifact" else None
         held = self._staged_at(sha, read) if isinstance(sha, str) else set()
         staged = held is not None and item.id in held
@@ -1231,10 +1250,11 @@ class Uploads:
                                    principal=token.principal, subject=item.id,
                                    scope=item.scope, **details)
         at = item.content.get("sha256")
-        if aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
-                          tombstone=entry, copy=later is None,
-                          records=later) and later is None:
+        aside = aside and move(self.backend, self.blobs, self.ledger, item=item, sha=at,
+                               tombstone=entry, copy=later is None, records=later)
+        if aside and later is None:
             self.backend.after_commit(lambda: settle(self.backend, self.blobs, at))
+        return bool(aside)
 
     # -- what `GET /v1/pending` lists ------------------------------------------------------------
     def orphans(self, token: Token, *, admin: bool) -> list[UploadRecord]:

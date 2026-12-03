@@ -241,7 +241,7 @@ CONTRACT_VERSION: str = "1.1"
 #: beyond the set as release 0.2.0 served it. A door names a word only once its code runs, and
 #: only where every condition §4.6 sets for it holds; a client ignores a word it does not know.
 DoorFeature = Literal["terminals.machine", "items.rename", "scopes.rename", "grants.own",
-                      "scopes.remove", "scopes.tree", "scopes.move"]
+                      "scopes.remove", "scopes.tree", "scopes.move", "files.names"]
 DOOR_FEATURES: tuple[DoorFeature, ...] = get_args(DoorFeature)
 
 
@@ -937,6 +937,8 @@ class UploadRecord(TypedDict):
     discarded: bool
     client: NotRequired[bool]  # a `client` principal opened it; absent, read as false (§4.4 item 1)
     receiving: NotRequired[dict[str, Any]]  # a transfer's mark (§4.4 item 2): by, until, admitted
+    replaced_at: NotRequired[str]  # when its opener's own save set its file's bytes aside (§4.4)
+    opened_as: NotRequired[str]  # the name it was opened with, where its item took another (§4.4)
 
 
 class UploadState(Protocol):

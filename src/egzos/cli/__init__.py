@@ -29,7 +29,7 @@ from egzos._types import CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY, StorageBusy
 from egzos.backends.base import malformed
 from egzos.container import OWNER, Container, HomeBindingError
 from egzos.identity import ConfigError, LastAdmin
-from egzos.model import Node
+from egzos.model import ContextItem, Node
 from egzos.serving import without_lossy_inline
 from egzos.store.items import FileNameTaken, StoreError
 from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
@@ -223,6 +223,9 @@ def add(
     scope: str | None = typer.Option(
         None, "--scope", "-s", help="Node id or path; default: inbox."
     ),
+    replace: bool = typer.Option(
+        False, "--replace", help="Replace the file of that name there, where it is yours to."
+    ),
 ):
     """Capture. No scope → the inbox, in a fresh auto-titled thread. Lands unverified."""
     c = _container()
@@ -238,22 +241,22 @@ def add(
         file = Path(what)
     else:
         body = what
+    def save(over: str | None = None) -> ContextItem:
+        return c.store.add(body=body, file=file, kind=kind, scope=node, key=key, tags=tag,
+                           replace=over, token=token, actor=OWNER, principal=token.principal)
+
     try:
-        item = c.store.add(
-            body=body,
-            file=file,
-            kind=kind,
-            scope=node,
-            key=key,
-            tags=tag,
-            token=token,
-            actor=OWNER,
-            principal=token.principal,
-        )
+        try:
+            item = save()
+        except FileNameTaken as taken:  # rest.md §4.4: the file a save could replace, by its id
+            if not (replace and taken.replace):
+                raise
+            item = save(taken.replace)
     except StoreError as e:
         _fail(str(e))
-    except FileNameTaken:  # rest.md §4.4: two files in one place do not have the same name
-        _fail("a file of that name is already there: give it another name")
+    except FileNameTaken as taken:  # two files in one place do not have the same name
+        _fail("a file of that name is already there: give it another name"
+              + (", or pass --replace" if taken.replace and not replace else ""))
     _out(
         item.to_dict(),
         f"{item.id}  {item.kind:<10} unverified  {_p(c, item.scope)}\n"
