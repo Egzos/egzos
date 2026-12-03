@@ -430,7 +430,9 @@ Four notes the table cannot carry:
   bytes only. v1.0 never deletes *promoted* bytes behind a tombstoned item, but for an agent's kept
   file that no person promoted, whose bytes stay 30 days in the place for deleted bytes, a fixed
   span no key changes (`storage.md` §4, v0.7 §AN); an owner purge act is `[v1.1]` ([0.3 · 44];
-  `storage.md` §4).
+  `storage.md` §4). Once v0.7 §AW runs, a removed file's bytes in the promoted store also stay 30
+  days in the place for deleted bytes and are then erased where the remover saved it (`storage.md`
+  §4; **decided**, the Chief, 2026-12-02; **not running**), the same fixed span.
 
 **The object lives in `ContainerState`, and changing a key is an `admin` act that emits
 `config.set`. [0.3 · 40]** The config is read on the resolution path (`chain.personal_root`), the

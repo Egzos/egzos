@@ -609,6 +609,8 @@ deleted_due(now)                                 -> list[str]             # sett
 deleted_unsettled()                              -> list[str]             # not settled, from an index: each record's document as stored
 copy_entry(item_id, made=False)                  -> AuditEntry | None     # the item's earliest entry, where it is its item.copy (made: item.add, item.copy or node.create)
 copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy_entry for each item, in one read
+removed_files(after, limit)                      -> list[tuple[str, str]] # tombstoned artifacts, id > after, by id, at most limit: each row's id and document as stored
+tombstone_entries(item_ids)                      -> dict[str, AuditEntry] # each item's newest item.tombstone, by the chain's index on subject and seq
 ```
 
 - **A container tells whether its substrate holds the place, exactly.** sqlite adds it at every
@@ -642,7 +644,11 @@ copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy
   serves that order, so a read need not sort them. Both lists hand each record's document as it
   is stored, not parsed: the pass (§4) parses each in the block that takes it, so one row whose
   document cannot be read fails alone and the rest of its list is taken (**a1p**; running on
-  sqlite, and on Postgres once the owner's schema step has run). A Postgres schema stepped with an older
+  sqlite, and on Postgres once the owner's schema step has run). Once v0.7 §AW runs there is one
+  more record, at the address `0` sixty-four times, which no bytes have: the first run's own record
+  (§4), settled and purged, whose `item` is empty, whose `delete` is the chain's head when it was
+  written (no `blob.delete` names it), and which carries `first_run` and `after` (**a1p**; **not
+  running**). A Postgres schema stepped with an older
   definition of that index is not ready until the step's undo and the step run again (§3.7). The
   schema step gives the container's role `SELECT`,
   `INSERT` and `UPDATE` on the records' table before any method uses them, since the owner runs it
@@ -660,6 +666,15 @@ copy_entries(item_ids, made=False)               -> dict[str, AuditEntry] # copy
   as `copy_entry` finds it; an item it would answer None for is not in the map. **a1p** (#482);
   running as `copy_entry` is, used today by a place's removal to read who made each place and
   whose each item is.
+- **`removed_files` and `tombstone_entries` serve v0.7 §AW (§4).** `removed_files` reads the items'
+  table by its key and its `kind` and `tombstoned` columns: the tombstoned artifacts whose id comes
+  after `after`, byte-wise, in that order, at most `limit`, each row's id and document as stored,
+  not parsed, as `deleted_due` hands its records, so one row whose document cannot be read fails
+  alone and the page goes on past it by its id. `tombstone_entries` reads the chain by its index on
+  `subject` and `seq`, as `copy_entries` reads it, each item's newest entry whose `subject` is that
+  exact item and whose event is `item.tombstone`; an item with none is not in the map. Both raise
+  `NotIndexed` where `deleted_ready` is False, and no schema step adds anything for them (v0.7 §AW).
+  **a1p**; **not running**: no caller reads them yet.
 - **`put_deleted_all` writes what `put_deleted` writes for each record**, in their order, as
   `put_items` does for `put` (§2): an address given twice is written once, as its last, and a
   record `put_deleted` refuses is refused for the whole call, before anything is written. On
@@ -800,7 +815,14 @@ runs after the COMMIT with its re-check, and every open runs the sweep, on every
 (`test_the_open_time_sweep_deletes_only_staged_bytes_nothing_holds`). An owner
 purge act for promoted bytes is `[v1.1]`: the record defers it to the v1.1 boundary. The one
 exception to [0.3 · 44] is an agent's kept file that no person promoted, whose bytes go to the
-place for deleted bytes (below; v0.7 §AN).
+place for deleted bytes (below; v0.7 §AN). Since v0.7 §AW **a file a person saved and that person
+removes is erased for good 30 days later**, by way of the place for deleted bytes (below):
+**decided** (the Chief, 2026-12-02, asked about "your own deleted files": "Purge after 30 days."),
+amending [0.3 · 44] for bytes in the promoted store; **not running** until its code lands, and
+until then only an agent's kept file that no person promoted goes there. A file someone else saved
+keeps [0.3 · 44] as before (**a1p**, v0.7 §AW; his words "erase others' files too" would erase it
+30 days after anyone with the right removes it). Staged bytes keep §Z: nothing staged is purged on
+a timer.
 
 ### The place for deleted bytes
 
@@ -811,10 +833,17 @@ alone. That they are then deleted for good, which bends v0.7 §Z's "nothing is d
 when a retention period ends" for these bytes alone, is the operator's reading of "for 30 days", his
 to veto: §Z keeps everything still waiting on a decision, and these bytes a person has already
 decided to remove. That the rule covers only these agent files, for now, is his ruling too (v0.7
-§AN (2)). Every other clause below is **a1p** but where it says otherwise; none of it runs until
-its code lands (v0.7 §AN). Here *promoted* names only a person's act (`provenance.approved_by`);
-bytes that sit at `sha256/<hash>` are *in the promoted store*, whoever's act put them there (the
-store's `promote` keeps its name).
+§AN (2)); since v0.7 §AW it also covers **a file that person saved** (**decided**, the Chief,
+2026-12-02: "Purge after 30 days."; **not running** until v0.7 §AW's code lands). Three readings of
+that ruling are the operator's, his to veto (v0.7 §AW; **a1p**; not running): that a file the person
+saved includes a file the person's own agent saved and the person approved (his words "keep approved
+ones" would keep a file anyone approved); that a file someone else saved keeps its bytes ("erase
+others' files too" would erase it as well); and that a file removed before the rule starts its 30
+days when the rule first runs ("erase the old ones now" would count them from each old removal, so
+those removed more than 30 days before go at the first run). Every other clause below is **a1p** but
+where it says otherwise; none of it runs until its code lands (v0.7 §AN). Here *promoted* names only
+a person's act (`provenance.approved_by`); bytes that sit at `sha256/<hash>` are *in the promoted
+store*, whoever's act put them there (the store's `promote` keeps its name).
 
 - **It is a location, not a status**, as staging is: `deleted/<hash>` under the blob root. `get` and
   `exists` never address it, and no route, tool, grant, address or command line verb reads, lists or
@@ -844,6 +873,33 @@ store's `promote` keeps its name).
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run: a removal asks
   it of the artifact it removes, at the door and with `egzoscore rm`, and sends nothing where any of
   it cannot be read.
+- **Which bytes, once v0.7 §AW runs.** The bytes of an artifact item go there by the act that
+  tombstones it (`rest.md` §4), a replace included (`rest.md` §4.4, v0.7 §AT (e)), and a place's
+  removal: where its bytes are not staged, the file is covered, and nothing else holds its address.
+  **Covered**: an agent's kept file that no person promoted, by (a) and (b) above; or a file whose
+  making entry (`item.add` or `item.copy`, its earliest entry, `copy_entry` with `made`) names the
+  remover: its actor where its principal is `interactive`, the container's own `self` included (a
+  home container's terminal acts as `self`; unlike `rest.md` §4.8, where `self` makes no one a
+  maker), or the person in its `details.for` where an agent made it. For an item removed earlier,
+  the remover is the actor of its own newest `item.tombstone`. "keep approved ones" would leave out
+  a file a person approved, and a copy whose chain of sources reaches one; "erase others' files too"
+  would cover every removed file. A making entry that cannot be read covers nothing. **Holds**, for
+  an address in `sha256/`: an item not tombstoned whose `content.sha256` names it, of whatever kind,
+  writer or status, a quarantined item and a copy included; and a tombstoned item naming it that is
+  not covered, so a file someone else saved keeps its bytes as [0.3 · 44] says (until "erase others'
+  files too"). Until the first run (below) has finished on a container, a tombstoned item that is
+  not such an agent's file holds too where the pass settles or purges a record, or where a failed
+  save's copy would leave `sha256/`; a removal does not ask it (it is recorded, and the pass waits).
+  Where bytes would leave `sha256/` with no copy in the place and no record of their own, as the
+  copy a failed save of bytes that arrived whole wrote there does, a record of the address not
+  purged and not yet copied or settled holds too. An upload holds nothing here, nor do the audit
+  chain's entries, spent grants, addresses or open proposals (a proposal naming a removed item goes
+  stale). Bytes held when their file is removed stay in the promoted store; when the last holder is
+  removed, that removal sends them to the place where it is covered. When a record is purged, a
+  removed item's own copy of the bytes (`content.inline`) goes too, from every removed item covered
+  for the address, with no entry of its own: `blob.purge` records it. Names and the chain stay.
+  Staged bytes keep the rules above word for word. **a1p** (v0.7 §AW); **not running**: until it
+  runs, the bullet above runs as it says.
 - **The move, crash-safe.** It runs no earlier than §3.6's rule that every write path's `put` and
   `promote` run inside its block. Inside the tombstone's atomic step (§3.6) the bytes are copied to
   `deleted/<hash>` by the store's own copy or link where it has one, its integrity the store's, or
@@ -886,7 +942,15 @@ store's `promote` keeps its name).
   store's delete failing, is logged and leaves the record not settled, as a crash does, and never
   answers the removal, which has committed, nor stops the work queued after it (**a1p**; running
   on sqlite, and on Postgres once the owner's schema step has run); until the next pass settles
-  such a record its bytes sit in both places.
+  such a record its bytes sit in both places. Once v0.7 §AW runs, every removal records as a
+  place's removal does: inside the tombstone's atomic step (§3.6) no storage request is made, the
+  container's own state records the address and its `purge_after` as not yet copied, and
+  `blob.delete` is appended (`events.md` §1), whatever else names the address; once the step has
+  committed the door's pass is woken and copies it as it copies a place's removal's records, and a
+  removal at a terminal leaves it to the pass at the next open. A removal then never fails for a
+  copy, and bytes missing in the promoted store get their record, which the pass closes saying
+  they were missing (**a1p**, v0.7 §AW; **not running**: until it runs, an agent's kept file is
+  copied in the step as this bullet says).
 - **One record per address.** The same address removed again while its record is not purged copies
   nothing: only `purge_after` moves to 30 days from the latest removal, and the new `blob.delete`
   says so, and the record is no longer settled. Where the record is purged, the bytes are copied
@@ -899,6 +963,22 @@ store's `promote` keeps its name).
   **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for the
   record's time, 30 days after its removal's `item.tombstone` `ts`, and for the pass at open that
   compares it, from the records due, by the index on that time.
+- **Files removed before the rule.** The pass on a container after v0.7 §AW's code lands records,
+  once, every artifact removed earlier whose bytes the rule now covers and the old rule kept, as a
+  place's removal records its files: no storage request, a record not copied, and `blob.delete`
+  carrying the remover's `actor` and `principal` and the `seq` of the latest such removal's
+  `item.tombstone`, with `details.first_run`. Its `purge_after` is 30 days after the first run
+  began, or after that removal where it came later, so nothing is erased on the day the code lands
+  (**a1p**, v0.7 §AW; his words "erase the old ones now" would count from each old removal
+  instead). An address whose removed files are all agents' kept files keeps its record and its
+  time as they are. A record already waiting for the address keeps its time where that is later,
+  and is no longer settled. A removal whose `item.tombstone` cannot be read, or one whose file
+  cannot be decided, keeps its bytes, and the run goes on. The run notes where it began and how far
+  it got in a record of its own at an address no bytes have (`0` sixty-four times), settled and
+  purged, so no list reads it; it is written once, a run cut off goes on from there with the same
+  time, and a finished one never runs again. It reads the removed files by id, a page of 500 at a
+  time, at most four pages a pass, each page decided in one block under the lock. It is never a
+  read of every item at every open. **a1p**; **not running**.
 - **After 30 days it is deleted for good.** A pass of its own, unlike the staging sweep above, run
   at open and at least once a day while the container runs, under the lock, settles any record not
   settled, then marks each record past its `purge_after` purged, appends `blob.purge`, and after
@@ -952,10 +1032,16 @@ store's `promote` keeps its name).
 - **Bounds.** Bytes there count toward no agent's bound and no person's 16 (`rest.md` §4.4). Only a
   removal puts bytes there: by a person at the door, or with `egzoscore rm` and the owner `Token`;
   no `client` principal removes (`rest.md` §4). It holds what was removed of such files within 30
-  days. **a1p**; running on sqlite, and on Postgres once the owner's schema step has run, for who
+  days (once v0.7 §AW runs, of the files it covers; **a1p**, not running). **a1p**; running on
+  sqlite, and on Postgres once the owner's schema step has run, for who
   puts bytes there, and for the 30 days at each open, which the pass at open ends, and while the
   REST door or the lifeboat runs without reopening, which its pass every 12 hours ends; not running
   for the 30 days while only the stdio door runs.
+- **The count before the code lands.** `egzoscore deleted count` answers, reading only, how many
+  removed files and how many of their bytes the first run would record, and the parts "keep
+  approved ones", "erase the old ones now" and "erase others' files too" would change, from the
+  database alone: it opens no container, writes nothing and appends nothing, so it can be run
+  before a deploy on the container's own home or a copy of it. **a1p** (v0.7 §AW); **not running**.
 - **Bringing a file back.** A removed file may be brought back during its 30 days, from the app
   (**decided**, the Chief, 2026-11-27, v0.7 §AN (2)); how, and what comes back with the bytes, is a
   later change to this contract. Until it lands no route, tool or command reads or restores them.
