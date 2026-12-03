@@ -123,6 +123,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A note's title gets a number, and a note is never refused for it** (`rest.md` §4.4, v0.7
+  §AT; #559). A text item saved into a place where a text item its writer is shown already has
+  its title is written with ` (2)` after the title, or the first number that is free, the title
+  cut where the whole would pass 80 characters. A capture that opens its own thread is held
+  against nothing, and titles that already repeat stay as they are.
 - **Two files in one place no longer share a name** (`rest.md` §4.4, v0.7 §AT; #559). A save
   whose name a file its caller is shown there already has writes nothing: `POST /v1/uploads` and
   `POST /v1/items` answer `409` `{"error": "name_taken", "replace"}`, the three file tools answer

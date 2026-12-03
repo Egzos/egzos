@@ -399,7 +399,7 @@ class Uploads:
         deleted bytes less than `PURGE_DAYS` ago: the days they wait there (storage.md §4)."""
         at = record.get("replaced_at")
         return isinstance(at, str) and self.clock() - calendar.timegm(
-            time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) < PURGE_DAYS * 86400
+            time.strptime(at, _ISO)) < PURGE_DAYS * 86400
 
     def _bounded(self, token: Token, size: int, most: int | None) -> None:
         """Under the caller's lock: raises `TooManyBytes` where `size` more would pass `most`."""
