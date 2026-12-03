@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A copy and a move of a file keep the name rule, and a person renames an item** (`rest.md` §4.4,
+  §4.5, v0.7 §AV; #570, #579, #581, #583, #584, #585, #587). Where a file the caller is shown in the
+  target place has the name, a move or a copy that lands at once or parks, and one that takes the
+  confirm, and the approve of a parked one, each answer `409` `{"error": "name_taken", "replace"}`
+  and move, copy or park nothing. The door's move and copy and the approve take `"replace"`, the id
+  that answer named, and a copy takes `"name"`; `egzoscore mv` takes `--replace`. An agent is
+  offered no replace on a move or a copy. A moved text item keeps its title; a copy's is numbered as
+  a saved one's is. `PATCH /v1/items/{id}` renames an item, an artifact's file name or a text item's
+  title, for a person holding `organize` and `fetch`, with the confirm where the item is verified or
+  a person promoted it, appended as `item.rename`; a taken file name answers `409 name_taken` as
+  above. `GET /v1/limits` names `files.names.acts` and `items.rename`.
+- **Every confirm on an item is bound to its version, scope and status** (`rest.md` §4.2 item 3,
+  v0.7 §AK; #577): a promote, a tombstone, a move's or a copy's confirm and an approve conclude
+  `mismatch` where an item changed between the two requests, nothing is written, and the person gets
+  a fresh first request showing the item as it now stands. The terminal's and the presence page's
+  approve hold the same reading under the lock.
+- **`egzos_upload_finish` takes `name`** (`rest.md` §4.7, §4.4 item 3; #574): a save refused for a
+  taken name goes on under another name without its bytes being sent again, as `POST /v1/items`
+  does. The upload's record keeps the name it was opened with as `opened_as`. The three file tools'
+  descriptions say that two files in one place do not share a name and what a taken name means.
+- **`egzoscore deleted count`** (`storage.md` §3.7, §3.8, §4, v0.7 §AW; #576, #578, #580, #586,
+  #582): reading only, it answers how many removed files and how many of their bytes the first run
+  of v0.7 §AW would record, and what each of the owner's words would change. It opens no container
+  and appends nothing: it is the operator's tool on the substrate. sqlite is opened in its file's
+  read-only mode. A named database is read only where the container at that home would open it:
+  through `HomeBinding.reading`, which makes every stop of the open in its words, never writes the
+  home's binding and hands over the backend alone; its session's transactions are read-only, asked
+  for at the start and read back on the connection. `DeletedState` gains the two reads the count
+  uses, and `first_run_decision` says, for one address, what that run would do.
+  `docs/ops/deleted-count.sql` is a read-only paste for a hosted database's own SQL editor: an upper
+  bound of the same figures. The rule's own code is not in this version: nothing a removal or the
+  daily pass does changes.
 - **A person can rename a project or a thread** with `PATCH /v1/scopes/{id}` and the confirm
   (`rest.md` §4.5, v0.7 §AK): a person whose grant holds `admin` over the whole container with
   `organize` and `fetch`, never from a terminal's token. The first request names what it renames;
@@ -123,6 +155,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **An upload opens only where its place stands under the lock** (`rest.md` §4.4 item 1, §4.8; #568,
+  #571): `Uploads.open` reads its place again by its id in its locked step and checks that its
+  caller, its grant read again, covers it; a place gone or no longer covered records nothing, and
+  `POST /v1/uploads` and `egzos_upload_open` answer as for a place refused at the lookup, with the
+  same probe. `Store.add` takes exactly one of a body, a file or an upload, saves a file only as an
+  artifact and text only under a text kind, and `egzoscore add` refuses the other pairing in one
+  line.
+- **A store that was given no coverage check covers no caller** (#575): `Store.add` and
+  `Uploads.held` judge as `NodeService.create` and `Uploads.open` do. The container always gives the
+  store its check, so no door answers differently.
+- **The contract says that a person's own removed files are erased 30 days later** (`storage.md` §4,
+  v0.7 §AW; #573), every clause marked not running: which bytes, what holds them, the first run over
+  removals made before the rule, and the count before it.
 - **A note's title gets a number, and a note is never refused for it** (`rest.md` §4.4, v0.7
   §AT; #559). A text item saved into a place where a text item its writer is shown already has
   its title is written with ` (2)` after the title, or the first number that is free, the title
@@ -134,13 +179,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `name_taken`, and `egzoscore add` says so. `replace` is that file's id where its caller could
   replace it, else `null`. Files that already share a name stay.
 - **A save replaces the file that has its name, where asked** (`rest.md` §4.4, v0.7 §AT; #559).
-  `POST /v1/uploads` and `POST /v1/items` take `"replace"`, the id a `409 name_taken` named: the
-  new file is written and that one removed in one step, each entry naming the other; any other
-  id is answered as a save without one. A person replaces a file they could remove at once; an
-  agent only an unverified file its own upload wrote that nobody promoted, and what it replaced
-  counts toward its bound on kept bytes for 30 days. `POST /v1/items` also takes `"name"`, so a
-  save refused there goes on without sending its bytes again. `egzoscore add --replace` does the
-  same at a terminal. `GET /v1/limits` names `files.names`. No tool replaces a file yet.
+  `POST /v1/uploads` and `POST /v1/items` take `"replace"`, the id a `409 name_taken` named: the new
+  file is written and that one removed in one step, each entry naming the other; any other id is
+  answered as a save without one. A person replaces a file they could remove at once; an agent only
+  an unverified file its own upload wrote that nobody promoted, and what it replaced counts toward
+  its bound on kept bytes for 30 days. `POST /v1/items` also takes `"name"`, so a save refused there
+  goes on without sending its bytes again. `egzoscore add --replace` does the same at a terminal.
+  `GET /v1/limits` names `files.names`. No tool replaces a file yet. **Until the Chief's word only a
+  person's save replaces** (v0.7 §AT (o); #569, #572): a `client` principal at the routes, and every
+  save made through a tool, is answered `"replace": null` for a taken name, and a `replace` it sends
+  counts as a save without one. The tools' `replace` is written in §4.7 and marked not running.
 - **No caller reaches into a backend's connection** (`storage.md` §3, §3.6; #337): the storage
   Protocol gains `audit_at(seq)`, one entry of the chain by its key, and `close()`. A home's
   binding reads the chain's first entry and the one it last saw through the first, and a
