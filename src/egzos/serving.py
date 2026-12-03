@@ -24,9 +24,11 @@ if TYPE_CHECKING:
 #: named with its route, since `GET /v1/pending` renders a proposal's paths from its ids (§4.5);
 #: `scopes.remove` and `scopes.move` are named only on a store that answers the entry that made
 #: a subject (§4.8); `grants.own` is named with the read it names, which lands after every rule
-#: it needs (§4.3).
+#: it needs (§4.3); `files.names` is named with §4.4's rule on two files of one name, the open's
+#: and the item's `replace` and the item's `name`.
 FEATURES: tuple[DoorFeature, ...] = ("terminals.machine", "grants.own", "scopes.remove",
-                                     "scopes.tree", "scopes.move", "scopes.rename")
+                                     "scopes.tree", "scopes.move", "scopes.rename",
+                                     "files.names")
 #: The words a store must answer the making entry for (§4.6, §4.8).
 BY_MAKER: frozenset[DoorFeature] = frozenset({"scopes.remove", "scopes.move"})
 

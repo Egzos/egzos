@@ -81,7 +81,13 @@ from egzos.serving import readable, without_lossy_inline
 from egzos.store.blobs import ADDRESS_QUERY, PIECE, grant_url
 from egzos.store.find import QueryError, find, parse
 from egzos.store.items import BODY_KINDS, FileNameTaken, StoreError
-from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
+from egzos.store.nodes import (
+    AmbiguousRef,
+    NameTaken,
+    StructureError,
+    valid_filename,
+    valid_name,
+)
 from egzos.store.uploads import (
     LEASE_SECONDS,
     Admission,
@@ -750,7 +756,8 @@ def create_app(
             # The capability first: a token that may not write never makes the door read a body.
             d.probe(token, None)
             return refusal()
-        body = await _object(request, {"body", "kind", "scope", "key", "tags", "upload"}, set())
+        body = await _object(request, {"body", "kind", "scope", "key", "tags", "upload",
+                                       "replace", "name"}, set())
         kind = _str(body.get("kind"), optional=True, limit=32) or "memory"
         # Text in its body, or an artifact through an upload (§4.4): one or the other.
         if kind not in KINDS or (kind in BODY_KINDS) == ("upload" in body) or (
@@ -758,6 +765,13 @@ def create_app(
             raise Invalid
         text = _str(body["body"], limit=BODY_MAX_BYTES) if "body" in body else None
         upload = _str(body["upload"], limit=64) if "upload" in body else None
+        # §4.4: `replace`, an item's id, and `name`, a file's name, ride only beside `upload`.
+        if upload is None and ("replace" in body or "name" in body):
+            raise Invalid
+        replace = _str(body["replace"], limit=64) if "replace" in body else None
+        name = body.get("name")
+        if "name" in body and not valid_filename(name):
+            raise Invalid
         ref = _str(body.get("scope"), optional=True)
         key = _str(body.get("key"), optional=True, limit=255)
         tags = body.get("tags") or []
@@ -771,7 +785,8 @@ def create_app(
                 return refusal()
         try:
             if upload is not None:
-                written = c.uploads.item(token, upload, scope=node, key=key, tags=tags)
+                written = c.uploads.item(token, upload, scope=node, key=key, tags=tags,
+                                         replace=replace, name=name)
             else:
                 written = c.store.add(body=text, kind=kind, scope=node, key=key, tags=tags,
                                       token=token, actor=token.owner, principal=token.principal)
@@ -794,7 +809,8 @@ def create_app(
             d.probe(token, None)
             return refusal()
         fields = {"scope", "name", "mime", "size", "sha256"}
-        body = await _object(request, fields, fields)
+        body = await _object(request, fields | {"replace"}, fields)
+        replace = _str(body["replace"], limit=64) if "replace" in body else None  # §4.4: an id
         ref = _str(body["scope"])
         kept_max = c.config_value("blobs.agent_kept_max_bytes")  # a `client` caller's bound
         most = c.config_value("blobs.upload_max_bytes")
@@ -808,7 +824,7 @@ def create_app(
         try:
             record = c.uploads.open(token, scope=node, name=body["name"], mime=body["mime"],
                                     size=body["size"], sha256=body["sha256"],
-                                    kept_max=kept_max)
+                                    kept_max=kept_max, replace=replace)
         except TooManyUploads:
             return _json(429, {"error": "too_many_uploads"})
         except TooManyBytes:
