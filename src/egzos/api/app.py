@@ -80,7 +80,7 @@ from egzos.serving import limits as limits_of
 from egzos.serving import readable, without_lossy_inline
 from egzos.store.blobs import ADDRESS_QUERY, PIECE, grant_url
 from egzos.store.find import QueryError, find, parse
-from egzos.store.items import BODY_KINDS, StoreError
+from egzos.store.items import BODY_KINDS, FileNameTaken, StoreError
 from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
 from egzos.store.uploads import (
     LEASE_SECONDS,
@@ -777,6 +777,9 @@ def create_app(
                                       token=token, actor=token.owner, principal=token.principal)
         except StoreError:
             written = None
+        except FileNameTaken as e:  # §4.4: a file its caller is shown there has the name
+            d.probe(token, upload or ref)
+            return _json(409, {"error": "name_taken", "replace": e.replace})
         if written is None:
             d.probe(token, upload or ref)
             return refusal()
@@ -810,6 +813,9 @@ def create_app(
             return _json(429, {"error": "too_many_uploads"})
         except TooManyBytes:
             return _json(429, {"error": "too_many_bytes"})
+        except FileNameTaken as e:  # §4.4: no bytes travel for a name that is taken
+            d.probe(token, ref)
+            return _json(409, {"error": "name_taken", "replace": e.replace})
         answer = {"upload": record["id"], "expires_at": record["expires_at"]}
         try:
             answer |= issue(c, token, record, public()) or {}

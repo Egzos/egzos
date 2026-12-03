@@ -151,15 +151,33 @@ def test_a_file_saved_where_only_verified_items_are_served_answers_served_false(
 
 def test_an_agents_kept_files_hold_no_slot_of_its_persons_sixteen(c):
     for i in range(MAX_HELD):
-        assert _call(c, c.agent(), scope="Music", name="f",
+        assert _call(c, c.agent(), scope="Music", name=f"f{i}",
                      content_base64=base64.b64encode(b"%d" % i).decode())["ok"]
     assert _call(c, c.agent("scribe"), scope="Music", name="f", content_base64=B64)["ok"]
 
 
 def test_an_agents_staged_files_refuse_its_persons_next_file(c, older_agent_file):
     for i in range(MAX_HELD):
-        older_agent_file(c.uploads, c.agent(), c.music, b"%d" % i, name="f")
+        older_agent_file(c.uploads, c.agent(), c.music, b"%d" % i)
     seq = _seq(c)
     assert _call(c, c.agent("scribe"), scope="Music", name="f", content_base64=B64) == {
         "ok": False, "reason": "too_many_uploads"}
     assert _since(c, seq) == [] and len(c.backend.list_uploads()) == MAX_HELD
+
+
+def test_a_name_a_file_there_has_answers_name_taken_and_writes_nothing(c):
+    """rest.md §4.4's taken name as a tool answers it (§4.7), with the probe its route appends."""
+    mine = _call(c, c.agent(), scope="Music", name="cover.png", content_base64=B64)
+    theirs = _call(c, c.owner, scope="Music", name="liner.png", content_base64=B64)
+    seq = _seq(c)
+    assert _call(c, c.agent(), scope="Music", name=" Cover.PNG", content_base64=B64) == {
+        "ok": False, "reason": "name_taken", "replace": mine["id"]}  # its own upload wrote it
+    assert _call(c, c.agent(), scope="Music", name="liner.png", content_base64=B64) == {
+        "ok": False, "reason": "name_taken", "replace": None}  # a person's is never its own
+    # A tool is held to that rule whoever calls it: a person's token removes no agent's file.
+    assert _call(c, c.owner, scope="Music", name="cover.png", content_base64=B64) == {
+        "ok": False, "reason": "name_taken", "replace": None}
+    assert [(e["event"], e["details"]["items"]) for e in _since(c, seq)] == [
+        ("context.fetch", [])] * 3
+    assert c.store.get(mine["id"]) is not None and c.store.get(theirs["id"]) is not None
+    assert len(c.backend.query([c.music.id], kinds=["artifact"])) == 2

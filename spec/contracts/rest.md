@@ -306,7 +306,7 @@ spec's job).
 | `GET /v1/scopes?under=` | the child nodes of a node the token covers | `fetch` | `egzos ls`, `egzos_places` | `context.fetch` |
 | `GET /v1/scopes?tree=1&under=` | every place under a start the token covers, in one read (§4.1 item 5) | `fetch` | — (new: #518, **a1p**) | `context.fetch` (`read: tree`) |
 | `POST /v1/items` | write an item — text, or an artifact from an upload (§4.4); it lands `unverified` | `remember` on the target scope | `egzos_remember`; an artifact: `egzos_upload_finish` (§4.7, running), and within `egzos_add_file` (§4.7, running) | `item.add`; `blob.put` where an artifact is promoted; where the save replaces a file of its name (§4.4; not running), also that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` with a `409 name_taken` |
-| `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, running), and within `egzos_add_file` (§4.7, running) | none; `context.fetch` with a `409 name_taken` (§4.4; not running) |
+| `POST /v1/uploads` | open an artifact upload (§4.4) | `remember` on its scope | `egzos_upload_open` (§4.7, running), and within `egzos_add_file` (§4.7, running) | none; `context.fetch` with a `409 name_taken` (§4.4; running) |
 | `POST /v1/uploads/{id}/address` | a fresh single-use address for the bytes of an upload of the caller's own (§4.4 item 2a; running) | the opener, holding `remember` on the upload's scope | `egzos_upload_address` (§4.7, running) | none; `context.fetch` on a refusal |
 | `PUT /v1/uploads/{id}` | send the upload's bytes; they are staged (§4.4) | the opener; or, with no bearer, the upload's address (§4.4 item 2a; running) | within `egzos_add_file` (§4.7, running); the address: an agent's own program (§4.7, running) | `upload.put`; or `context.fetch` on a refused id |
 | `DELETE /v1/uploads/{id}` | discard an upload no item was written from, open or orphaned, and its staged bytes (§4.4) | the opener; for an orphan, also the person an agent or a terminal opener serves (v0.7 §AC, §AJ); or an admin | `egzos_upload_discard`, the opener's (§4.7, running) | `upload.discard` |
@@ -392,7 +392,8 @@ user:<sub>` too, with `details.terminal` naming the terminal (`identity.md` §3a
 **Artifacts arrive through an upload** (§4.4): the staging rule for an agent-proposed artifact
 (`storage.md` §4), with v0.7 §AL's keep (§4.4 item 3), and the dedup rule ([0.3 · 41]) apply to it.
 
-**A person tombstones an item; an agent never does** (#296). **a1p**, the `DELETE /v1/items/{id}`
+**A person tombstones an item; an agent never does, but for the file its own save replaces
+(§4.4)** (#296). **a1p**, the `DELETE /v1/items/{id}`
 row and these bullets:
 
 - **Needs** an `interactive` principal holding `organize` where the item sits. `capabilities.md`
@@ -472,8 +473,8 @@ the row does not name is `400` (§3).
 | `GET /v1/inbox` | — | `{"items": [<entry>]}` |
 | `GET /v1/scopes` | — | `{"nodes": [<node>]}` |
 | `GET /v1/scopes?tree=1` | — | `{"nodes": [<node>]}` (§4.1 item 5; **a1p**, running) |
-| `POST /v1/items` | `{"body", "kind"?, "scope"?, "key"?, "tags"?}`, or `{"kind": "artifact", "upload", "scope"?, "key"?, "tags"?}` (§4.4), and, once §4.4's rule on two files of one name runs, `"replace"?` and `"name"?` beside `upload` (v0.7 §AT; not running) | `{"item": <item>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
-| `POST /v1/uploads` | `{"scope", "name", "mime", "size", "sha256"}`, and, once §4.4's rule on two files of one name runs, `"replace"?` (v0.7 §AT; not running) | `{"upload": <id>, "expires_at"}`, and `"put_url"`, `"put_expires_at"` (§4.4 item 2a; running); a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; not running) |
+| `POST /v1/items` | `{"body", "kind"?, "scope"?, "key"?, "tags"?}`, or `{"kind": "artifact", "upload", "scope"?, "key"?, "tags"?}` (§4.4), and, once §4.4's rule on two files of one name runs, `"replace"?` and `"name"?` beside `upload` (v0.7 §AT; not running) | `{"item": <item>}`; a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; running) |
+| `POST /v1/uploads` | `{"scope", "name", "mime", "size", "sha256"}`, and, once §4.4's rule on two files of one name runs, `"replace"?` (v0.7 §AT; not running) | `{"upload": <id>, "expires_at"}`, and `"put_url"`, `"put_expires_at"` (§4.4 item 2a; running); a taken name: `409` `{"error": "name_taken", "replace"}` (§4.4; running) |
 | `POST /v1/uploads/{id}/address` | — | `{"upload": <id>, "put_url", "put_expires_at"}` (§4.4 item 2a; running) |
 | `PUT /v1/uploads/{id}` | the raw bytes | `{"upload": <id>, "sha256"}` |
 | `DELETE /v1/uploads/{id}` | — | `{"result": "discarded"}` |
@@ -1245,9 +1246,9 @@ storage (v0.7 §S).
    property, on every surface that sets an artifact's `content.filename`: an upload's open, the
    MCP tools, and an item's rename (§4.5, **a1p**, not running), each answering a name that breaks
    it with §3's `400` before any lookup, or `invalid_request` in a tool. A name is display data
-   only: no store uses it as a path or a key, and two files may share one until the rule below,
-   "Two files in one place do not have the same name", runs (v0.7 §AT; **not running**). A name
-   stored before the rule ran stays as it is, and is served as stored, as untrusted display data
+   only: no store uses it as a path or a key. Two files in one place do not have the same one
+   (below, "Two files in one place do not have the same name"; v0.7 §AT; **running**). A name
+   stored before a rule ran stays as it is, and is served as stored, as untrusted display data
    that every surface escapes (above; §4.7's banner).
    **An agent's byteless opens are its own to count** (v0.7 §AL, amending §AC's count for these
    alone: **decided**, the Chief, 2026-11-27, that they hold no slot, at most 4 an agent; **a1p**,
@@ -1491,9 +1492,12 @@ storage (v0.7 §S).
 
 **Two files in one place do not have the same name** (v0.7 §AT; #559). **decided**, the rule, and
 that a taken name offers a replace (the Chief, 2026-12-02); **a1p**, every clause below, the
-agent's included; **not running**, each clause until its code lands. Until then two files may
-share a name, a body that carries `replace`, or `name` at item 3, is §3's `400` as a field its
-row does not name (§4.1), and no title gets a number.
+agent's included. **Running**: the rule, where it is asked and its answer, at item 1's open, at
+item 3, in §4.7's `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish`, and at
+`egzoscore add`, which refuses in one plain line. **Not running** until their code lands:
+`replace`, and `name` at item 3, in a body or in a tool's arguments, which stay §3's `400` as a
+field its row does not name (§4.1), so that no door replaces a file yet; the count of what an
+agent's save replaced; and a title's number.
 
 - **The same name.** A file's name is its item's `content.filename`. Two names are the same as
   §4 compares the names of two places (v0.7 §AQ (a)); a name is still kept as given.
@@ -1539,10 +1543,10 @@ row does not name (§4.1), and no title gets a number.
   on agents saving again under one name, as a newer state of the same thing, are why a replace is
   offered to an agent at all). A `client` principal holding `remember` where the file sits
   replaces a file whose upload's record names it as the opener (its `Token.id` and owner, item
-  1), that is `unverified`, that no person has promoted (`provenance.approved_by` null), and that
-  no live item names in `provenance.derived_from`, so that a file a person copied stays. For every
-  other file its `name_taken` says `"replace": null`; so of a file of its own, `null` tells an
-  agent that a person promoted it or that a copy of it stands, and nothing more. This is the one
+  1), that is `unverified` and that no person has promoted (`provenance.approved_by` null). A
+  copy of it is another item and stays, with its bytes. For every other file its `name_taken`
+  says `"replace": null`; so of a file of its own, `null` tells an agent that a person promoted
+  it, which its own read of the file tells it too, and nothing more. This is the one
   removal an agent makes (§4, §4.8), and it is made only inside a save. The bytes of a file an
   agent's save replaced go on counting toward that agent's `blobs.agent_kept_max_bytes` (item
   1), each file at its declared size, for the 30 days they wait in the place for deleted bytes
@@ -2035,16 +2039,17 @@ concerns, rendered from the limits as they stand each time the list is served (*
   registration, a confirm (`identity.md` §7). **running**. A file tool's `replace` (below)
   removes one file its caller's own upload wrote, inside its save, as §4.4 says: no tool
   tombstones what its caller did not save.
-- **`replace`, `name` and `name_taken`** (v0.7 §AT; **a1p**; **not running** until its code
-  lands). `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish` take `replace`, an
+- **`replace`, `name` and `name_taken`** (v0.7 §AT; **a1p**; **running**, the answer to a taken
+  name and its probe; **not running** until their code lands, the two arguments, and what the
+  descriptions say of them). `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish` take `replace`, an
   item's id, and `egzos_upload_finish` takes `name`, as their routes do (§4.4); they answer a
   taken name `{"ok": false, "reason": "name_taken", "replace": <id>}`, `null` where no replace
   is the caller's, appending the probe their routes append. A tool replaces only a file its
   caller's own upload wrote, whoever calls it (§4.4). Each one's description says that two files
   in one place do not share a name; that `name_taken` means saving under another name, or, where
   `replace` is an id, calling again with that `replace`, which removes that file and saves this
-  one in its place; that only a file the caller saved itself, that nobody has promoted or copied,
-  is replaced; and that the file saved is a new item with a new `id`.
+  one in its place; that only a file the caller saved itself, that nobody has promoted, is
+  replaced; and that the file saved is a new item with a new `id`.
 - **One tool makes a place, and only as §4.8 says.** `egzos_make_place` makes a thread or a
   project for an agent's grant that holds `organize` and `fetch`, within its bound, under the
   agent's name rule, marked as the agent's own; the person keeps or removes it with

@@ -37,7 +37,7 @@ from egzos.model import Node, Token
 from egzos.places import children, granted
 from egzos.serving import exact_inline, in_force, limits, readable
 from egzos.store.blobs import grant_url
-from egzos.store.items import BODY_KINDS, StoreError
+from egzos.store.items import BODY_KINDS, FileNameTaken, StoreError
 from egzos.store.nodes import AmbiguousRef
 from egzos.store.uploads import (
     FILE_CALL_MAX_BYTES,
@@ -675,6 +675,13 @@ def build(
     def _too_big(limit: str, most: int) -> str:
         return json_text({"ok": False, "reason": "too_big", "limit": limit, "max_bytes": most})
 
+    def _name_taken(token: Token, ref: str | None, taken: FileNameTaken) -> str:
+        """rest.md §4.4's `409` as a tool answers it (§4.7): a file its caller is shown there
+        has the name, with the probe the route appends. A tool's save is held to what its
+        caller's own upload wrote (`own`), so `replace` names no file its caller did not save."""
+        _probe(token, ref)
+        return json_text({"ok": False, "reason": "name_taken", "replace": taken.replace})
+
     def _writable(token: Token, scope: str, absent: str = SCOPE_ABSENT) -> tuple[Node | None, str]:
         """`remember` on a place `scope` names and the token covers, as `POST /v1/uploads` takes
         it: the node, or None and `absent`, the tool's §3 answer, with the probe the route
@@ -736,11 +743,13 @@ def build(
         try:
             item = container.uploads.add_file(
                 token, scope=node, name=name, mime=mime, data=data, key=key, tags=tags or [],
-                kept_max=container.config_value("blobs.agent_kept_max_bytes"))
+                kept_max=container.config_value("blobs.agent_kept_max_bytes"), own=True)
         except TooManyUploads:
             return json_text({"ok": False, "reason": "too_many_uploads"})
         except TooManyBytes:
             return json_text({"ok": False, "reason": "too_many_bytes"})
+        except FileNameTaken as e:
+            return _name_taken(token, scope, e)
         except StoreError:
             _probe(token, scope)
             return SCOPE_ABSENT
@@ -777,11 +786,13 @@ def build(
         try:
             record = container.uploads.open(
                 token, scope=node, name=name, mime=mime, size=size, sha256=sha256,
-                kept_max=container.config_value("blobs.agent_kept_max_bytes"))
+                kept_max=container.config_value("blobs.agent_kept_max_bytes"), own=True)
         except TooManyUploads:
             return json_text({"ok": False, "reason": "too_many_uploads"})
         except TooManyBytes:
             return json_text({"ok": False, "reason": "too_many_bytes"})
+        except FileNameTaken as e:
+            return _name_taken(token, scope, e)
         answer = {"ok": True, "upload": record["id"], "expires_at": record["expires_at"]}
         try:
             answer |= issue(container, token, record, public) or {}
@@ -835,7 +846,9 @@ def build(
         if is_ulid(upload):
             try:
                 written = container.uploads.item(token, upload, scope=node, key=key,
-                                                 tags=tags or [])
+                                                 tags=tags or [], own=True)
+            except FileNameTaken as e:
+                return _name_taken(token, upload, e)
             except StoreError:
                 written = None
         if written is None:

@@ -9,6 +9,7 @@ promoted with its item and its upload's record saying so."""
 from __future__ import annotations
 
 import hashlib
+import itertools
 import logging
 
 import pytest
@@ -24,13 +25,16 @@ _confirmed, _copy = at_door._confirmed, at_door._copy
 
 DATA = b"an agent's file\n"
 SHA = hashlib.sha256(DATA).hexdigest()
+#: rest.md §4.4: two files in one place do not have the same name; each file here has its own.
+NAMES = itertools.count()
 
 
 def _file(c, door, headers, scope, *, keep=False):
     """An artifact written from an upload through the door, its record saying it was kept where
     `keep` says."""
     opened = door.post("/v1/uploads", headers=headers, json={
-        "scope": scope, "name": "f.txt", "mime": "text/plain", "size": len(DATA), "sha256": SHA})
+        "scope": scope, "name": f"f{next(NAMES)}.txt", "mime": "text/plain", "size": len(DATA),
+        "sha256": SHA})
     upload = opened.json()["upload"]
     assert door.put(f"/v1/uploads/{upload}", headers=headers, content=DATA).status_code == 200
     item = door.post("/v1/items", headers=headers, json={"upload": upload, "scope": scope,

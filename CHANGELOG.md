@@ -123,6 +123,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Two files in one place no longer share a name** (`rest.md` §4.4, v0.7 §AT; #559). A save
+  whose name a file its caller is shown there already has writes nothing: `POST /v1/uploads` and
+  `POST /v1/items` answer `409` `{"error": "name_taken", "replace"}`, the three file tools answer
+  `name_taken`, and `egzoscore add` says so. `replace` is that file's id where its caller could
+  replace it, else `null`; no door takes one yet. Files that already share a name stay.
 - **No caller reaches into a backend's connection** (`storage.md` §3, §3.6; #337): the storage
   Protocol gains `audit_at(seq)`, one entry of the chain by its key, and `close()`. A home's
   binding reads the chain's first entry and the one it last saw through the first, and a

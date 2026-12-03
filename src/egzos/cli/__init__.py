@@ -31,7 +31,7 @@ from egzos.container import OWNER, Container, HomeBindingError
 from egzos.identity import ConfigError, LastAdmin
 from egzos.model import Node
 from egzos.serving import without_lossy_inline
-from egzos.store.items import StoreError
+from egzos.store.items import FileNameTaken, StoreError
 from egzos.store.nodes import AmbiguousRef, NameTaken, StructureError, valid_name
 from egzos.trust import GRANT_KEY_FILE, TrustError, said
 
@@ -252,6 +252,8 @@ def add(
         )
     except StoreError as e:
         _fail(str(e))
+    except FileNameTaken:  # rest.md §4.4: two files in one place do not have the same name
+        _fail("a file of that name is already there: give it another name")
     _out(
         item.to_dict(),
         f"{item.id}  {item.kind:<10} unverified  {_p(c, item.scope)}\n"
