@@ -677,11 +677,16 @@ class TrustEngine:
         act: str,
         delta: list[dict[str, Any]],
         step_up: int | None,
+        replace: str | None = None,
+        name: str | None = None,
     ) -> ContextItem:
         """A widening move or copy the person confirmed inline (rest.md §4.2): the gate's own
-        entry, then the act's. The caller holds the transaction the confirm was spent in."""
+        entry, then the act's. The caller holds the transaction the confirm was spent in. Held
+        to the name rule as a silent move or copy is (`named_into`, rest.md §4.4)."""
         self._human_only(token, "gate.confirm")
         item = self._fresh(item)
+        old, named = self.named_into(item.id, to.id, token, replace=replace, name=name,
+                                     copy=act == "copy")
         self.ledger.append(
             "gate.pass.confirmed",
             actor=actor,
@@ -693,8 +698,8 @@ class TrustEngine:
             act=act,
         )
         if act == "copy":
-            return self._do_copy(item, to, actor, token)
-        self._do_move(item, to, actor, token)
+            return self._do_copy(item, to, actor, token, named=named, replaces=old)
+        self._do_move(item, to, actor, token, replaces=old)
         return item
 
     def named_into(self, item_id: str, to_id: str, token: Token, *, replace: str | None = None,
