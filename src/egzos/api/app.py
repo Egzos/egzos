@@ -56,7 +56,13 @@ from egzos.api import addresses
 from egzos.api.blobs import PULL_HEADERS, Granted, Unsent, pulled, redeeming
 from egzos.api.throttle import Throttle, throttle_key
 from egzos.backends.base import malformed
-from egzos.confirm import CREDENTIAL_NAME_MAX, REMOVE_REASONS, person_of, terminal_of
+from egzos.confirm import (
+    CREDENTIAL_NAME_MAX,
+    REMOVE_REASONS,
+    item_binding,
+    person_of,
+    terminal_of,
+)
 from egzos.container import Container, passing
 from egzos.identity import (
     GrantToken,
@@ -1148,10 +1154,12 @@ def create_app(
             landed = c.store.get(item.id) if act == "move" else r["item"]
             return _json(200, {"result": "moved" if act == "move" else "copied",
                                "item": without_lossy_inline(landed.to_dict())})
+        # The confirm binds the destination and the item's version, scope and status as this leg
+        # reads them (§4.2 item 3): a second leg that reads any of them changed is a mismatch.
         if proof is None:
-            return first_leg(
-                token, act=act, subject=item.id, destination=to.id, delta=delta, origin=origin
-            )
+            return first_leg(token, act=act, subject=item.id,
+                             destination=item_binding([item.id], c.store.get, to=to.id),
+                             delta=delta, origin=origin)
         try:
             with c.backend.atomic():
                 # Recomputed under the lock: the confirm binds the delta as it stands now.
@@ -1164,8 +1172,9 @@ def create_app(
                         item, to, token=token, actor=token.owner)
                     landed = c.store.get(item.id) if act == "move" else r["item"]
                 else:
+                    bound = item_binding([item.id], c.store.get, to=to.id)
                     reason = c.confirm.conclude(token, proof, act=act, subject=item.id,
-                                                destination=to.id,
+                                                destination=bound,
                                                 delta=[m["token"] for m in delta], origin=origin)
                     if reason is None:
                         landed = c.trust.confirmed(item, to, token=token, actor=token.owner,
@@ -1175,9 +1184,9 @@ def create_app(
             d.probe(token, item_id)
             return refusal()
         if landed is None:
-            return first_leg(
-                token, act=act, subject=item.id, destination=to.id, delta=delta, origin=origin
-            )
+            return first_leg(token, act=act, subject=item.id,
+                             destination=item_binding([item.id], c.store.get, to=to.id),
+                             delta=delta, origin=origin)
         return _json(200, {"result": "moved" if act == "move" else "copied",
                            "item": without_lossy_inline(landed.to_dict())})
 
@@ -1205,16 +1214,22 @@ def create_app(
         # Approving a parked widening act shows who would newly see it, and the confirm binds that
         # delta; a denial changes nobody's view (§4.2 item 1; a1r on #289).
         widens = list(p.get("audience_delta") or []) if act == "approve" else []
+
+        def bound() -> str | None:
+            # An approve is bound to each item the proposal names as it reads now (§4.2 item 3).
+            return item_binding(p["items"], c.store.get) if act == "approve" else None
+
         if proof is None:
             return first_leg(
-                token, act=act, subject=proposal_id, destination=None, delta=widens, origin=origin
+                token, act=act, subject=proposal_id, destination=bound(), delta=widens,
+                origin=origin
             )
         outcome: str | None = None
         result: dict[str, Any] = {}
         try:
             with c.backend.atomic():
                 reason = c.confirm.conclude(token, proof, act=act, subject=proposal_id,
-                                            destination=None,
+                                            destination=bound(),
                                             delta=[m["token"] for m in widens], origin=origin)
                 if reason is None:
                     try:
@@ -1234,7 +1249,8 @@ def create_app(
             return refusal()
         if outcome is None:
             return first_leg(
-                token, act=act, subject=proposal_id, destination=None, delta=widens, origin=origin
+                token, act=act, subject=proposal_id, destination=bound(), delta=widens,
+                origin=origin
             )
         if outcome == "executed":
             # A move's item is where it went; a copy's is the new one, not its source.
@@ -1253,11 +1269,12 @@ def create_app(
         return await decide(request, proposal_id, "deny")
 
     # -- tombstone (§4): a person's, at once, or with the confirm where a person promoted it -----
-    def tombstone_leg(token: Token, item: Any, origin: str | None) -> Response:
+    def tombstone_leg(token: Token, item: Any, origin: str | None, bound: str) -> Response:
         """A promoted item's first leg: nobody newly sees anything, and it names what it removes,
-        a read audited as every first leg is (§4.2 item 2)."""
+        a read audited as every first leg is (§4.2 item 2). `bound` is the item as the step read
+        it (§4.2 item 3)."""
         named = {"item": item.id, "kind": item.kind, "auto_title": item.content.get("auto_title")}
-        return first_leg(token, act="tombstone", subject=item.id, destination=None, delta=[],
+        return first_leg(token, act="tombstone", subject=item.id, destination=bound, delta=[],
                          origin=origin, tombstones=named)
 
     @app.delete("/v1/items/{item_id}")
@@ -1269,21 +1286,22 @@ def create_app(
             d.probe(token, item_id)  # one who may not act here never makes the door read a body
             return refusal()
         proof = presented(await optional_body(request))
-        leg, gone = None, None
+        leg, gone, bound = None, None, ""
         with c.backend.atomic():
             item = c.store.get(item_id)  # as it stands under the lock (a6 on #289)
             # A verified item, or one a person promoted whatever its status now, takes the
             # confirm. A refused proof's `step_up` commits; a fresh first leg follows (§4.2 item 4).
+            bound = item_binding([item_id], c.store.get)
             if (item is not None and c.uploads.tombstonable(token, item)
                     and c.uploads.promoted(item)
                     and (proof is None or c.confirm.conclude(
-                        token, proof, act="tombstone", subject=item.id, destination=None,
+                        token, proof, act="tombstone", subject=item.id, destination=bound,
                         delta=[], origin=origin) is not None)):
                 leg = item
             else:  # never promoted, a `confirm` with it ignored; or confirmed
                 gone = c.uploads.tombstone(token, item_id)
         if leg is not None:
-            return tombstone_leg(token, leg, origin)
+            return tombstone_leg(token, leg, origin, bound)
         if gone is None:
             d.probe(token, item_id)
             return refusal()
@@ -1469,23 +1487,25 @@ def create_app(
             d.probe(token, item_id)
             return refusal()
         if proof is None:
-            return first_leg(
-                token, act="promote", subject=item.id, destination=None, delta=[], origin=origin
-            )
+            return first_leg(token, act="promote", subject=item.id,
+                             destination=item_binding([item.id], c.store.get), delta=[],
+                             origin=origin)
         promoted = None
         try:
             with c.backend.atomic():
+                # The item as it reads under the lock (§4.2 item 3).
                 reason = c.confirm.conclude(token, proof, act="promote", subject=item.id,
-                                            destination=None, delta=[], origin=origin)
+                                            destination=item_binding([item.id], c.store.get),
+                                            delta=[], origin=origin)
                 if reason is None:
                     promoted = c.trust.promote(item, token=token, actor=token.owner)
         except (TrustError, HumanOnly):
             d.probe(token, item_id)
             return refusal()
         if promoted is None:
-            return first_leg(
-                token, act="promote", subject=item.id, destination=None, delta=[], origin=origin
-            )
+            return first_leg(token, act="promote", subject=item.id,
+                             destination=item_binding([item.id], c.store.get), delta=[],
+                             origin=origin)
         return _json(200, {"result": "promoted",
                            "item": without_lossy_inline(promoted.to_dict())})
 

@@ -27,6 +27,7 @@ import typer
 from egzos._term import safe
 from egzos._types import CONTAINER_CONFIG_FIELD_FROM_WIRE_KEY, StorageBusy
 from egzos.backends.base import malformed
+from egzos.confirm import item_binding
 from egzos.container import OWNER, Container, HomeBindingError
 from egzos.identity import ConfigError, LastAdmin
 from egzos.model import ContextItem, Node
@@ -568,6 +569,9 @@ def _decide(c: Container, token, ref: str, *, asked: str = "approve") -> None:
     # The paths are rendered once, before deciding (rest.md §4.5): nothing is read after a commit.
     shown = c.trust.proposal_now(prop) if prop else {}
     paths = {"from_path": shown.get("from_path"), "to_path": shown.get("to_path")}
+    # The approve is bound to each item as the page shows it (rest.md §4.2 item 3): one changed
+    # while the page waits is refused, and the proposal stays open.
+    bound = item_binding(prop["items"], c.backend.get) if prop else None
     from egzos.authz.presence import TAP_COPY, outcome_text
 
     presence = Presence(c)
@@ -585,7 +589,8 @@ def _decide(c: Container, token, ref: str, *, asked: str = "approve") -> None:
                                      f"{act['subject']} stays unverified")
                 return outcome_text(act, "denied", closes=None)
             if prop:
-                p = {**c.trust.execute(prop["id"], token=token, actor=OWNER), **paths}
+                p = {**c.trust.execute(prop["id"], token=token, actor=OWNER, bound=bound),
+                     **paths}
                 landed = [i.status for i in (c.backend.get(x) for x in p["items"]) if i]
                 result["out"] = (p, f"executed proposal {p['id']} → {said(p['to_path'])}  "
                                     f"(manifest {p['manifest'][:12]}… matched)")
