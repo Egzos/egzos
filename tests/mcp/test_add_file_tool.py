@@ -170,8 +170,9 @@ def test_a_name_a_file_there_has_answers_name_taken_and_writes_nothing(c):
     mine = _call(c, c.agent(), scope="Music", name="cover.png", content_base64=B64)
     theirs = _call(c, c.owner, scope="Music", name="liner.png", content_base64=B64)
     seq = _seq(c)
+    # rest.md §4.4: held, so a tool replaces nothing, its caller's own file included.
     assert _call(c, c.agent(), scope="Music", name=" Cover.PNG", content_base64=B64) == {
-        "ok": False, "reason": "name_taken", "replace": mine["id"]}  # its own upload wrote it
+        "ok": False, "reason": "name_taken", "replace": None}
     assert _call(c, c.agent(), scope="Music", name="liner.png", content_base64=B64) == {
         "ok": False, "reason": "name_taken", "replace": None}  # a person's is never its own
     # A tool is held to that rule whoever calls it: a person's token removes no agent's file.

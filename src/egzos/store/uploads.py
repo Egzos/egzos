@@ -272,6 +272,10 @@ class Uploads:
         self.lease_seconds: float | None = None
         #: Marks set here and not yet cleared: their upload, the lease last written, and `until`.
         self._leased: dict[str, tuple[str, float, float]] = {}
+        #: rest.md §4.4: whether an agent's save, and a save through a tool, may replace a file of
+        #: its name. Off: the one removal a save makes is a person's, at the door or at
+        #: `egzoscore add`, until the Chief's word.
+        self.agents_replace = False
 
     def _iso(self, at: float) -> str:
         return time.strftime(_ISO, time.gmtime(at))
@@ -1113,12 +1117,15 @@ class Uploads:
     def replaces(self, token: Token, item: ContextItem, node: Node, own: bool = False) -> bool:
         """Whether a save by `token` may replace `item`, a file it is shown in `node`, which no
         person has promoted. A person: a file they could tombstone at once (`tombstonable`).
-        A `client` principal, and with `own` any caller (a tool's save): only a file its own
-        upload wrote (`opened`), unverified. A record that cannot be read is no one's."""
+        A `client` principal, and with `own` any caller (a tool's save): only where
+        `agents_replace` is on, and then only a file its own upload wrote (`opened`),
+        unverified. A record that cannot be read is no one's."""
         if self.promoted(item):
             return False
         if token.principal == "interactive" and not own:
             return self.tombstonable(token, item, node)
+        if not self.agents_replace:
+            return False
         try:
             record = self.backend.upload_of(item.id)
         except NotIndexed:
