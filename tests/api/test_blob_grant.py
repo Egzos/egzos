@@ -27,7 +27,7 @@ from egzos.store.blobs import grant_url
 from egzos.trust import TrustEngine, TrustError, _after, grant_expiry
 
 NOT_FOUND = b'{"error":"not_found"}'
-#: rest.md §6, line for line: the bytes go out under these and no others.
+#: rest.md §6, line for line: the bytes go out under these, and their `Content-Length`, only.
 SIX = {
     "content-type": "application/octet-stream",
     "content-disposition": "attachment",
@@ -114,7 +114,7 @@ def test_a_fetch_carries_a_grant_that_redeems_once_by_its_descriptor(c, door, tm
     # No Authorization header is read on this route: a bad one changes nothing.
     r = door.get(entry["grant_url"], headers={"Authorization": "Bearer nonsense"})
     assert r.status_code == 200 and r.content == (tmp_path / "a.bin").read_bytes()
-    assert dict(r.headers) == SIX
+    assert dict(r.headers) == {**SIX, "content-length": "256"}
     pulled = _events(c, "blob.pull")[-1]
     assert (pulled["subject"], pulled["scope"], pulled["actor"], pulled["principal"]) == (
         item.id, c.p.id, OWNER, "interactive")
@@ -131,7 +131,8 @@ def test_an_allowed_origin_gets_the_same_cors_headers_on_success_and_refusal(c, 
     url, origin = _url(door, c.owner, _artifact(c, tmp_path)), {"Origin": "https://app.example"}
     ok, spent = door.get(url, headers=origin), door.get(url, headers=origin)
     cors = {k: v for k, v in ok.headers.items() if k.startswith("access-control-") or k == "vary"}
-    assert cors and {k: v for k, v in ok.headers.items() if k not in cors} == SIX
+    assert cors and {k: v for k, v in ok.headers.items() if k not in cors} == {
+        **SIX, "content-length": "256"}
     assert spent.status_code == 404 and all(spent.headers[k] == v for k, v in cors.items())
 
 
@@ -510,7 +511,7 @@ def test_an_html_artifact_goes_out_under_the_six_headers_and_never_as_html(c, do
     assert item.content["mime"] == "text/html"
     r = door.get(_url(door, c.owner, item))
     assert r.status_code == 200 and r.content == page
-    assert dict(r.headers) == SIX
+    assert dict(r.headers) == {**SIX, "content-length": str(len(page))}
 
 
 # -- the throttle ---------------------------------------------------------------------------------

@@ -1989,7 +1989,7 @@ AU. AMENDMENT — A DOWNLOAD IS READ ONCE AND SENT IN PIECES; A FILE LONGER THAN
 
 [NOTE]    2026-12-02, the operator: readings of that ruling; the Chief
           decided nothing here, and each is a1p, his to veto. rest.md §6
-          carries them, marked not running until their code lands.
+          carries them.
 
           (a) One read, a piece of 1 MiB at a time, off the door's loop,
               hashed as it is read.

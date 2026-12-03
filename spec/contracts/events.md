@@ -45,7 +45,7 @@ drift a reader resolves by guessing.
 | `item.add` | an item is written — always at `status: unverified`; where its save replaced a file of its name, `replaces`, the removed item's id (`rest.md` §4.4, v0.7 §AT; **a1p**, running) | running |
 | `blob.put` | blob bytes are stored | running |
 | `context.fetch` | context is read — **reads are audited, not just writes**; a refusal's probe names what the call gave in `details.ref` only where it is text of at most 1024 characters with nothing the door escapes, else as `(name not kept)` (`rest.md` §4; **a1p**) | running |
-| `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch; for a file longer than one piece it is appended before the first byte is sent, and where the bytes then do not hash to their address a `context.fetch` with `check: 8` follows it (`rest.md` §6, v0.7 §AU; **a1p**; not running until its code lands) | running |
+| `blob.pull` | blob bytes are handed to a caller — artifact download IS fetch; for a file longer than one piece it is appended before the first byte is sent, and where the bytes then do not hash to their address a `context.fetch` with `check: 8` follows it (`rest.md` §6, v0.7 §AU; **a1p**) | running |
 | `item.move` | an item's scope changes | running |
 | `gate.pass.silent` | a move with **zero** audience delta, carrying `audience_delta: none`; a move's entry carries `details.reset`, the ids of moved items it reset from `verified` to `unverified`, empty where none (`rest.md` §4.1 item 7; **a1p**, #121) | running |
 | `gate.propose` | a move with a nonzero audience delta is parked as a proposal | running |

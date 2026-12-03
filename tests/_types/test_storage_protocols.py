@@ -53,8 +53,8 @@ CONTAINER_STATE = frozenset(
     }
 )
 
-BLOB_STORE = frozenset({"put", "stage", "stage_as", "settle", "promote", "get", "exists",
-                        "discard", "set_aside", "purge"})
+BLOB_STORE = frozenset({"put", "stage", "stage_as", "settle", "promote", "get", "pieces",
+                        "exists", "discard", "set_aside", "purge"})
 
 
 def _methods(protocol: type) -> frozenset[str]:
@@ -106,7 +106,7 @@ def test_blob_store_exposes_no_read_path_into_staging():
     """
     writers = {"put", "stage", "stage_as", "settle", "promote", "discard", "set_aside", "purge"}
     readers = {name for name in _methods(t.BlobStore) if name not in writers}
-    assert readers == {"get", "exists"}
+    assert readers == {"get", "pieces", "exists"}  # `pieces` reads what `get` reads, no more
 
 
 def test_the_place_for_deleted_bytes_has_a_copy_in_and_a_delete_and_no_reader():

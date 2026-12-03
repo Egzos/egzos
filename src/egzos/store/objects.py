@@ -218,6 +218,10 @@ class ObjectBlobStore:
                 pass
             raise
 
+    def pieces(self, sha: str) -> contextlib.AbstractContextManager[Callable[[], bytes] | None]:
+        """storage.md §4: the promoted bytes a piece at a time, unjudged (`_pieces`)."""
+        return self._pieces(sha)
+
     @contextlib.contextmanager
     def _pieces(self, sha: str) -> Iterator[Callable[[], bytes] | None]:
         """The directory store's `_pieces`, through the operator's reader, whose first piece is
