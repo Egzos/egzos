@@ -725,6 +725,11 @@ and every reader of promoted bytes reads through it (`GET /v1/blobs`, `blob_pull
 inline text). `promote` moves what is staged to its address without re-hashing it, so promoted
 bytes are checked at `get` and not before: on an S3-style store a re-hash there would read every
 staged object, which its server-side copy does not. **a1p** (v0.7 §AF; #340); running.
+Once `rest.md` §6's paragraph on the bytes runs (v0.7 §AU, #564; **a1p**, **not running**),
+`GET /v1/blobs` reads a piece at a time and hashes as it reads in place of reading through `get`:
+a file of one piece or less before a byte of it is sent, a longer one as it is sent, its last piece
+held back until the whole has hashed, so that a store can still lose bytes but never pass other
+bytes off as a whole file.
 
 **Dedup is unobservable. [0.3 · 41]** `put` and `stage` are internal to the storage boundary: no
 external surface calls either or sees its result beyond the content address of the bytes the caller
