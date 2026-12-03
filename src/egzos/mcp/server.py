@@ -38,7 +38,7 @@ from egzos.places import children, granted
 from egzos.serving import exact_inline, in_force, limits, readable
 from egzos.store.blobs import grant_url
 from egzos.store.items import BODY_KINDS, FileNameTaken, StoreError
-from egzos.store.nodes import AmbiguousRef
+from egzos.store.nodes import AmbiguousRef, valid_filename
 from egzos.store.uploads import (
     FILE_CALL_MAX_BYTES,
     TooManyBytes,
@@ -145,14 +145,19 @@ KEPT = (
     "(`agent_kept_max_bytes`): past that, `too_many_bytes` means your person makes room by "
     "removing or promoting your files."
 )
+#: rest.md §4.4 and §4.7: what every file tool's description says of a taken name.
+NAMES = (
+    " Two files in one place do not share a name: a save under a name a file there already has "
+    "answers `name_taken` and saves nothing; save it under another name."
+)
 ADD_FILE = (
     "Save a small file in the person's cloud. `content_base64` is its raw bytes in standard base64 "
     "with padding, on one line, with no `data:` prefix: at most {small} bytes (the smallest of "
     "`file_call_max_bytes`, `upload_max_bytes` and `agent_kept_max_bytes`). "
     "A larger file answers `too_big` with the "
     "limit: send it with egzos_upload_open, or, where that answers `too_big` too, no tool saves "
-    "it, so tell your person its size and the limit." + FILE + KEPT + " `mime` defaults to "
-    "application/octet-stream and `sha256` may be left out. The file lands unverified. An "
+    "it, so tell your person its size and the limit." + FILE + NAMES + KEPT + " `mime` defaults "
+    "to application/octet-stream and `sha256` may be left out. The file lands unverified. An "
     "agent's file {agent_add} The answer's `scope` is as egzos_remember's; `\"served\": false` "
     "means the place serves verified items only, {served}"
     f" Over HTTP the whole request is at most {REQUEST_MAX_BYTES} bytes."
@@ -186,7 +191,7 @@ SEND = (
 UPLOAD_OPEN = (
     "Open an upload for a file of any kind up to {open_max} bytes (`{open_limit}`, the smaller of "
     "`upload_max_bytes` and `agent_kept_max_bytes`), answering `upload`, `expires_at`, `put_url` "
-    "and `put_expires_at`." + FILE + SEND + KEPT + " A "
+    "and `put_expires_at`." + FILE + NAMES + SEND + KEPT + " A "
     "larger file answers `too_big` with the limit: no tool saves it, so tell your person its size "
     "and the limit. Where this door can give no address it opens nothing: a file up to {small} "
     "bytes answers `use_add_file` (send it with egzos_add_file), a larger one `too_big`. "
@@ -210,6 +215,8 @@ UPLOAD_FINISH = (
     "already saved it answers `ok` with `again: true` and the file's `id`, `scope`, `name`, "
     "`size` and `sha256` as they were saved, with no {again_none}. Any other upload, one whose "
     "bytes have not arrived and, after `expires_at`, one already saved answer `upload not found`."
+    + NAMES + " Call this again with `name`, another name for the file, to save it under that "
+    "name without sending its bytes again."
 )
 UPLOAD_DISCARD = (
     "Discard your own upload that no file was saved from, with any bytes it holds, freeing its "
@@ -822,7 +829,7 @@ def build(
     @server.tool(name="egzos_upload_finish", description=texts["egzos_upload_finish"])
     @answered
     async def egzos_upload_finish(upload: str, scope: str | None = None, key: str | None = None,
-                                  tags: list[str] | None = None) -> str:
+                                  tags: list[str] | None = None, name: str | None = None) -> str:
         """`POST /v1/items` with `kind: artifact` (§4.4 item 3): the route's shapes before any
         lookup, then its one item write, `Uploads.item`, for the caller's own live upload whose
         bytes are staged; a `scope` that differs from the upload's is refused there. The file
@@ -830,9 +837,12 @@ def build(
         again by its opener within the upload's hour, it answers the saved file again from the
         upload's record (`Uploads.written`), with the probe the route appends for it. Every
         refusal is `upload not found` with the route's probe, but a `scope` that names more than
-        one place, which answers as the route does."""
+        one place, which answers as the route does, and a taken name (§4.4), which answers
+        `name_taken`. With `name`, a file's name as item 1 has it, the item is written under it,
+        as item 3 takes it; the again path reads no `name`."""
         if (not upload or len(upload) > 64 or (scope is not None and not 0 < len(scope) <= REF_MAX)
-                or (key is not None and not 0 < len(key) <= 255) or not all(tags or [])):
+                or (key is not None and not 0 < len(key) <= 255) or not all(tags or [])
+                or (name is not None and not valid_filename(name))):
             raise ToolError("invalid_request")
         token = caller()
         if token is None:
@@ -849,7 +859,7 @@ def build(
         if is_ulid(upload):
             try:
                 written = container.uploads.item(token, upload, scope=node, key=key,
-                                                 tags=tags or [], own=True)
+                                                 tags=tags or [], name=name, own=True)
             except FileNameTaken as e:
                 return _name_taken(token, upload, e)
             except StoreError:

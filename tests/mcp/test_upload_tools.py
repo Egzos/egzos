@@ -369,6 +369,11 @@ FACTS = [
     ("egzos_upload_open", "`put_url` is a credential: it works once, for 900 seconds, at this "
      "container only"),
     ("egzos_upload_address", "at this container only; never show it or send it anywhere else"),
+    *[(t, "Two files in one place do not share a name: a save under a name a file there already "
+       "has answers `name_taken` and saves nothing; save it under another name.") for t in (
+        "egzos_add_file", "egzos_upload_open", "egzos_upload_finish")],
+    ("egzos_upload_finish", "Call this again with `name`, another name for the file, to save it "
+     "under that name without sending its bytes again."),
 ]
 
 

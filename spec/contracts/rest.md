@@ -1522,15 +1522,14 @@ storage (v0.7 §S).
 that a taken name offers a replace (the Chief, 2026-12-02); **a1p**, every clause below, the
 agent's included. **Running**: the rule, where it is asked and its answer, at item 1's open, at
 item 3, in §4.7's `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish`, and at
-`egzoscore add`, which refuses in one plain line; the open's and item 3's `replace` for a
-person's save, item 3's `name`, `egzoscore add --replace`, which replaces the file the store
-names, where it is its caller's to replace; a title's number, wherever a text item is saved
-into a place: `POST /v1/items`, `egzos_remember` and `egzoscore add`; and the hold below, so
-that no agent's save and no tool replaces a file. **Not running** until the Chief's word and
-their code: an agent's replace, so that nothing it replaced is counted (item 1), and `replace`
-and `name` in a tool's arguments. **Not running** until their code lands: the rule on a move, a
-copy and an approve, with their `replace` and a copy's `name` (v0.7 §AV), and on an item's
-rename (§4.5).
+`egzoscore add`, which refuses in one plain line; the open's and item 3's `replace` for a person's
+save, item 3's `name` and `egzos_upload_finish`'s, `egzoscore add --replace`, which replaces the
+file the store names, where it is its caller's to replace; a title's number, wherever a text item
+is saved into a place: `POST /v1/items`, `egzos_remember` and `egzoscore add`; and the hold below,
+so that no agent's save and no tool replaces a file. **Not running** until the Chief's word and
+their code: an agent's replace, so that nothing it replaced is counted (item 1), and `replace` in
+a tool's arguments. **Not running** until their code lands: the rule on a move, a copy and an
+approve, with their `replace` and a copy's `name` (v0.7 §AV), and on an item's rename (§4.5).
 
 - **The same name.** A file's name is its item's `content.filename`. Two names are the same as
   §4 compares the names of two places (v0.7 §AQ (a)); a name is still kept as given.
@@ -2042,7 +2041,7 @@ reads back to exactly the same values (**a1p**, **running**).
 | `egzos_add_file` | `scope`, `name`, `mime?`, `content_base64`, `sha256?`, `key?`, `tags?`, `replace?` (§4.4; not running) | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | §4.4's open, bytes and item, as one step | `upload.put`, `blob.put`, `item.add`; where it replaces a file of its name (§4.4; not running), then that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` on a refusal |
 | `egzos_upload_open` | `scope`, `name`, `mime`, `size`, `sha256`, `replace?` (§4.4; not running) | `{"ok": true, "upload", "expires_at", "put_url", "put_expires_at"}` | `POST /v1/uploads` | none; `context.fetch` on a refusal |
 | `egzos_upload_address` | `upload` | `{"ok": true, "upload", "put_url", "put_expires_at"}` | `POST /v1/uploads/{id}/address` | none; `context.fetch` on a refusal |
-| `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?`, `name?` and `replace?` (§4.4; not running) | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `blob.put`, `item.add`; where it replaces a file of its name (§4.4; not running), then that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` on a refusal |
+| `egzos_upload_finish` | `upload`, `scope?`, `key?`, `tags?`, `name?` (§4.4; running) and `replace?` (§4.4; not running) | `{"ok": true, "id", "status", "scope", "name", "size", "sha256"}` | `POST /v1/items` (`kind: artifact`) | `blob.put`, `item.add`; where it replaces a file of its name (§4.4; not running), then that file's `item.tombstone`, and `blob.delete` where §4 says; `context.fetch` on a refusal |
 | `egzos_upload_discard` | `upload` | `{"ok": true}` | `DELETE /v1/uploads/{id}` | `upload.discard`; `context.fetch` on a refusal |
 | `egzos_make_place` | `name`, `kind`, `under?` | `{"ok": true, "place": <node>}` | `POST /v1/scopes`, for a thread or a project | `node.create`; `context.fetch` on a refusal |
 | `egzos_move` | `item`, `to` | `{"ok": true, "result": "moved", "item": {"id", "scope"}}` | `POST /v1/items/{id}/move`, never parking a proposal | `item.move` with `gate.pass.silent`; `context.fetch` where it moves nothing, and on a refusal |
@@ -2179,28 +2178,28 @@ concerns, rendered from the limits as they stand each time the list is served (*
   §4.4; not running while held) removes one file its caller's own upload wrote, inside its
   save, as §4.4 says: no tool tombstones what its caller did not save.
 - **`replace`, `name` and `name_taken`** (v0.7 §AT; **a1p**; **running**, the answer to a taken
-  name and its probe; **not running** until their code lands, the two arguments, and what the
-  descriptions say of them). `egzos_add_file`, `egzos_upload_open` and `egzos_upload_finish` take `replace`, an
-  item's id, and `egzos_upload_finish` takes `name`, as their routes do (§4.4); they answer a
-  taken name `{"ok": false, "reason": "name_taken", "replace": <id>}`, `null` where no replace
-  is the caller's, appending the probe their routes append. A tool replaces only a file its
-  caller's own upload wrote, whoever calls it (§4.4). Each one's description says that two files
-  in one place do not share a name; that `name_taken` means saving under another name, or, where
-  `replace` is an id, calling again with that `replace`, which removes that file and saves this
-  one in its place; that only a file the caller saved itself, that nobody has promoted, is
-  replaced; and that the file saved is a new item with a new `id`.
-  `replace` is an item's id of 1 to 64 characters, and `name` a file's name as §4.4 item 1 has
-  it, each read with the call's other shapes before any lookup, anything else `invalid_request`;
-  a `null` is the argument left out, as for every argument a tool takes as optional, though the
-  route answers a `null` `replace` with `400` (**a1p**). `replace` at `egzos_upload_open` lets
-  the open past the name's check and removes nothing: the file is replaced only by
-  `egzos_upload_finish` called with the same `replace`, as at the routes. With `name`, `replace`
-  is held against that name, so a `replace` naming a file of another name is a save without one,
-  as at item 3. The removal is decided at item 3, by the door that writes the item, whichever
-  door opened the upload. `egzos_upload_finish` asked again for an upload already written
-  answers as above, whatever its `replace` and `name` say, and removes and renames nothing
-  (**a1p**). Each description also says that what the caller's own save replaced counts toward
-  its `agent_kept_max_bytes` for 30 days (§4.4) (**a1p**; not running).
+  name and its probe, `name` and what the descriptions say of a taken name; **not running** until
+  the Chief's word and its code (§4.4), `replace` and what they say of it). `egzos_add_file`, `egzos_upload_open` and
+  `egzos_upload_finish` take `replace`, an item's id, and `egzos_upload_finish` takes `name`, as
+  their routes do (§4.4); they answer a taken name
+  `{"ok": false, "reason": "name_taken", "replace": <id>}`, `null` where no replace is the
+  caller's, appending the probe their routes append. A tool replaces only a file its caller's own
+  upload wrote, whoever calls it (§4.4). Each one's description says that two files in one place do
+  not share a name; that `name_taken` means saving under another name, or, where `replace` is an
+  id, calling again with that `replace`, which removes that file and saves this one in its place;
+  that only a file the caller saved itself, that nobody has promoted, is replaced; and that the
+  file saved is a new item with a new `id`. `replace` is an item's id of 1 to 64 characters, and
+  `name` a file's name as §4.4 item 1 has it, each read with the call's other shapes before any
+  lookup, anything else `invalid_request`; a `null` is the argument left out, as for every argument
+  a tool takes as optional, though the route answers a `null` `replace` with `400` (**a1p**).
+  `replace` at `egzos_upload_open` lets the open past the name's check and removes nothing: the
+  file is replaced only by `egzos_upload_finish` called with the same `replace`, as at the routes.
+  With `name`, `replace` is held against that name, so a `replace` naming a file of another name is
+  a save without one, as at item 3. The removal is decided at item 3, by the door that writes the
+  item, whichever door opened the upload. `egzos_upload_finish` asked again for an upload already
+  written answers as above, whatever its `replace` and `name` say, and removes and renames nothing
+  (**a1p**). Each description also says that what the caller's own save replaced counts toward its
+  `agent_kept_max_bytes` for 30 days (§4.4) (**a1p**; not running).
 - **One tool makes a place, and only as §4.8 says.** `egzos_make_place` makes a thread or a
   project for an agent's grant that holds `organize` and `fetch`, within its bound, under the
   agent's name rule, marked as the agent's own; the person keeps or removes it with
