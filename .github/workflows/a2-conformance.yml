@@ -170,7 +170,7 @@ jobs:
           done
           echo "::warning::Bun from npm failed; the action downloads it itself"
 
-      - uses: anthropics/claude-code-action@6d5ae526d25ce88daa2200be073e1a373167f064 # v1
+      - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
         id: review
         if: steps.scope.outputs.applicable == 'true' && steps.live.outputs.draft == 'false'
         with:
@@ -495,7 +495,7 @@ jobs:
           done
           echo "::warning::Bun from npm failed; the action downloads it itself"
 
-      - uses: anthropics/claude-code-action@6d5ae526d25ce88daa2200be073e1a373167f064 # v1
+      - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1
         with:
           path_to_bun_executable: ${{ steps.bun2.outputs.path }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
